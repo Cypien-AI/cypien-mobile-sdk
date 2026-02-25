@@ -26,6 +26,8 @@ internal final class TouchTracker {
     private let moveThrottleMs: TimeInterval = 0.1  // 100ms — mirror of web mousemove throttle
 
     private var isTracking = false
+    /// Hard cap on stored MOVE events — prevents OOM on long sessions.
+    private let maxMoves = 2000
 
     // MARK: - Start / Stop
 
@@ -116,6 +118,11 @@ internal final class TouchTracker {
         )
 
         lock.lock()
+        if type == .touchMove && tracks.count >= maxMoves {
+            // Drop oldest move events in bulk to amortize cost
+            let overflow = tracks.count - maxMoves + 1
+            tracks.removeFirst(overflow)
+        }
         tracks.append(track)
         lock.unlock()
 

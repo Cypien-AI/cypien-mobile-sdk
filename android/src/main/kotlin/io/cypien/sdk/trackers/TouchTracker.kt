@@ -26,6 +26,8 @@ object TouchTracker {
     @Volatile private var isTracking = false
     private var screenWidth  = 1f
     private var screenHeight = 1f
+    /** Hard cap on stored MOVE events — prevents OOM on long sessions. */
+    private const val MAX_MOVES = 2000
 
     // MARK: - Start
 
@@ -73,6 +75,13 @@ object TouchTracker {
             normalizedY = if (screenHeight > 0) y / screenHeight else 0f
         )
 
+        // Drop oldest MOVE events when cap is reached (bulk removal to amortize cost)
+        if (type == CypienTouchType.TOUCH_MOVE && tracks.size >= MAX_MOVES) {
+            val overflow = tracks.size - MAX_MOVES + 1
+            val iter = tracks.iterator()
+            var removed = 0
+            while (iter.hasNext() && removed < overflow) { iter.next(); iter.remove(); removed++ }
+        }
         tracks.add(track)
     }
 

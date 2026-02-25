@@ -93,14 +93,14 @@ object CypienSDK {
     // MARK: - Screen Tracking
 
     fun trackScreen(screenName: String, title: String? = null, params: Map<String, Any>? = null) {
-        if (!checkInit()) return
+        if (!checkTracking()) return
         screenManager?.trackScreen(screenName, title, params)
     }
 
     // MARK: - Event Tracking
 
     fun track(event: String, parameters: Map<String, Any>? = null) {
-        if (!checkInit()) return
+        if (!checkTracking()) return
         conversionManager?.track(event, parameters)
     }
 
@@ -111,12 +111,12 @@ object CypienSDK {
     // MARK: - Form Tracking
 
     fun trackFormStart(formId: String, formName: String? = null) {
-        if (!checkInit()) return
+        if (!checkTracking()) return
         conversionManager?.trackFormStart(formId, formName)
     }
 
     fun trackFormSubmit(formId: String, formName: String? = null, fields: Map<String, String>? = null) {
-        if (!checkInit()) return
+        if (!checkTracking()) return
         conversionManager?.trackFormSubmit(formId, formName, fields)
     }
 
@@ -143,7 +143,7 @@ object CypienSDK {
     // MARK: - Search
 
     fun trackSearch(query: String, params: Map<String, Any>? = null) {
-        if (!checkInit()) return
+        if (!checkTracking()) return
         val merged = mutableMapOf<String, Any>("search_term" to query)
         params?.let { merged.putAll(it) }
         track("search", merged)
@@ -191,7 +191,54 @@ object CypienSDK {
         log("App background")
     }
 
+    // MARK: - GDPR / Privacy
+
+    private const val OPT_OUT_KEY = "cypien_opted_out"
+
+    /** Whether the user has opted out of all tracking. */
+    val isOptedOut: Boolean
+        get() = storage?.prefs?.getString(OPT_OUT_KEY) == "true"
+
+    /** Stop all tracking immediately. Persists across app restarts. */
+    fun optOut() {
+        storage?.prefs?.setString(OPT_OUT_KEY, "true")
+        emitter?.cancelPending()
+        TouchTracker.stop()
+        FormTracker.stop()
+        log("User opted out — tracking stopped.")
+    }
+
+    /** Resume tracking after a previous optOut() call. */
+    fun optIn() {
+        storage?.prefs?.setString(OPT_OUT_KEY, "false")
+        if (!isInitialized) return
+        TouchTracker.start()
+        emitter?.startPeriodicEmit()
+        log("User opted in — tracking resumed.")
+    }
+
+    /**
+     * Delete all locally stored user data (GDPR Article 17 — right to erasure).
+     * Also calls optOut() to halt further collection.
+     */
+    fun deleteUserData() {
+        optOut()
+        storage?.resetUser()
+        storage?.clearSession()
+        ProcessorManager.resetForNewSession()
+        log("User data deleted (GDPR Art. 17).")
+    }
+
     // MARK: - Helpers
+
+    private fun checkTracking(): Boolean {
+        if (!isInitialized) {
+            Log.w("CypienSDK", "SDK not initialized. Call CypienSDK.initialize() first.")
+            return false
+        }
+        if (isOptedOut) return false
+        return true
+    }
 
     private fun checkInit(): Boolean {
         if (!isInitialized) {

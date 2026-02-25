@@ -47,6 +47,10 @@ class CypienSDKPlugin : FlutterPlugin, MethodCallHandler {
             "forceNewSession"    -> { CypienSDK.forceNewSession(); result.success(null) }
             "trackSearch"        -> onTrackSearch(args, result)
             "handleDeepLink"     -> onHandleDeepLink(args, result)
+            // GDPR
+            "optOut"             -> { CypienSDK.optOut(); result.success(null) }
+            "optIn"              -> { CypienSDK.optIn(); result.success(null) }
+            "deleteUserData"     -> { CypienSDK.deleteUserData(); result.success(null) }
             // Form
             "trackFormStart"     -> onTrackFormStart(args, result)
             "trackFormSubmit"    -> onTrackFormSubmit(args, result)

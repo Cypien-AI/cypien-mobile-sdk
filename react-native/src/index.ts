@@ -81,6 +81,23 @@ export function handleDeepLink(url: string): void {
   CypienSDKNative.handleDeepLink(url);
 }
 
+// ── GDPR / Privacy ─────────────────────────────────────────────────────────
+
+/** Stop all tracking immediately. Persists across app restarts. */
+export function optOut(): void {
+  CypienSDKNative.optOut();
+}
+
+/** Resume tracking after a previous optOut() call. */
+export function optIn(): void {
+  CypienSDKNative.optIn();
+}
+
+/** Delete all locally stored user data (GDPR Article 17). Also calls optOut(). */
+export function deleteUserData(): void {
+  CypienSDKNative.deleteUserData();
+}
+
 /**
  * Force-start a new session immediately.
  */

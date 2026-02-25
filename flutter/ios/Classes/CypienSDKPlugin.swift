@@ -30,6 +30,10 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
         case "forceNewSession":    CypienSDK.forceNewSession(); result(nil)
         case "trackSearch":        onTrackSearch(args, result)
         case "handleDeepLink":     onHandleDeepLink(args, result)
+        // MARK: GDPR
+        case "optOut":             CypienSDK.shared.optOut(); result(nil)
+        case "optIn":              CypienSDK.shared.optIn(); result(nil)
+        case "deleteUserData":     CypienSDK.shared.deleteUserData(); result(nil)
 
         // MARK: Form
         case "trackFormStart":     onTrackFormStart(args, result)

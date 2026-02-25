@@ -59,6 +59,20 @@ RCT_EXPORT_METHOD(resetUser) {
     [CypienRNBridge resetUser];
 }
 
+// MARK: - GDPR
+
+RCT_EXPORT_METHOD(optOut) {
+    [[CypienSDK shared] optOut];
+}
+
+RCT_EXPORT_METHOD(optIn) {
+    [[CypienSDK shared] optIn];
+}
+
+RCT_EXPORT_METHOD(deleteUserData) {
+    [[CypienSDK shared] deleteUserData];
+}
+
 // MARK: - Session
 
 RCT_EXPORT_METHOD(forceNewSession) {

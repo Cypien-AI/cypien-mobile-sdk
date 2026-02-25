@@ -62,6 +62,17 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
     @ReactMethod
     fun resetUser() = CypienSDK.resetUser()
 
+    // MARK: - GDPR
+
+    @ReactMethod
+    fun optOut() = CypienSDK.optOut()
+
+    @ReactMethod
+    fun optIn() = CypienSDK.optIn()
+
+    @ReactMethod
+    fun deleteUserData() = CypienSDK.deleteUserData()
+
     // MARK: - Session
 
     @ReactMethod

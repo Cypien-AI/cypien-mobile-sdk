@@ -55,6 +55,21 @@ Future<void> trackSearch(String query, {Map<String, Object>? params}) =>
       if (params != null) 'params': params,
     });
 
+// ── GDPR / Privacy ─────────────────────────────────────────────────────────
+
+/// Stop all tracking immediately. Persists across app restarts.
+/// Call [optIn] to resume.
+Future<void> optOut() => _channel.invokeMethod('optOut');
+
+/// Resume tracking after a previous [optOut] call.
+Future<void> optIn() => _channel.invokeMethod('optIn');
+
+/// Delete all locally stored user data (GDPR Article 17 — right to erasure).
+/// Also calls [optOut] internally.
+Future<void> deleteUserData() => _channel.invokeMethod('deleteUserData');
+
+// ── Deep Link ───────────────────────────────────────────────────────────────
+
 /// Pass an incoming deep-link URL for UTM parsing and override rule matching.
 Future<void> handleDeepLink(String url) =>
     _channel.invokeMethod('handleDeepLink', {'url': url});

@@ -24,25 +24,19 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Cache Gradle
-        uses: actions/cache@v4
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
         with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ hashFiles('android/**/*.gradle*') }}
-          restore-keys: gradle-
-
-      - name: Validate Gradle wrapper
-        uses: gradle/wrapper-validation-action@v3
+          gradle-version: '8.4'
+          cache-read-only: false
 
       - name: Build release AAR
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon
+        run: gradle assembleRelease --no-daemon
 
       - name: Run lint
         working-directory: android
-        run: ./gradlew lint --no-daemon
+        run: gradle lint --no-daemon
 
       - name: Upload AAR artifact
         uses: actions/upload-artifact@v4
@@ -73,12 +67,17 @@ jobs:
         id: version
         run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.4'
+
       - name: Publish to GitHub Packages
         working-directory: android
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ./gradlew publish \
+          gradle publish \
             -Pversion=${{ steps.version.outputs.VERSION }} \
             -PgithubUser=${{ github.actor }} \
             -PgithubToken=${{ secrets.GITHUB_TOKEN }} \

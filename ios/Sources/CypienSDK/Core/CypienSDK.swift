@@ -100,7 +100,7 @@ public final class CypienSDK {
         title: String? = nil,
         params: [String: Any]? = nil
     ) {
-        guard checkInitialized() else { return }
+        guard checkTracking() else { return }
         screenManager?.trackScreen(screenName, title: title, params: params)
     }
 
@@ -112,7 +112,7 @@ public final class CypienSDK {
     ///   - event: GA4 event name (e.g. "generate_lead", "form_submit", "search")
     ///   - parameters: Event-specific parameters.
     public func track(event: String, parameters: [String: Any]? = nil) {
-        guard checkInitialized() else { return }
+        guard checkTracking() else { return }
         conversionManager?.track(event: event, parameters: parameters)
     }
 
@@ -127,13 +127,13 @@ public final class CypienSDK {
 
     /// Notify SDK that a form was started (first field interaction).
     public func trackFormStart(formId: String, formName: String? = nil) {
-        guard checkInitialized() else { return }
+        guard checkTracking() else { return }
         conversionManager?.trackFormStart(formId: formId, formName: formName)
     }
 
     /// Notify SDK that a form was submitted.
     public func trackFormSubmit(formId: String, formName: String? = nil, fields: [String: String]? = nil) {
-        guard checkInitialized() else { return }
+        guard checkTracking() else { return }
         conversionManager?.trackFormSubmit(formId: formId, formName: formName, fields: fields)
     }
 
@@ -164,7 +164,7 @@ public final class CypienSDK {
 
     /// Track a search event (GA4: `search`).
     public func trackSearch(_ query: String, params: [String: Any]? = nil) {
-        guard checkInitialized() else { return }
+        guard checkTracking() else { return }
         var merged: [String: Any] = ["search_term": query]
         params?.forEach { merged[$0.key] = $0.value }
         conversionManager?.track(event: "search", parameters: merged)
@@ -210,7 +210,59 @@ public final class CypienSDK {
         emitter?.flushImmediate()
     }
 
+    // MARK: - GDPR / Privacy
+
+    private static let optOutKey = "cypien_opted_out"
+    private var optOutDefaults: UserDefaults? { UserDefaults(suiteName: "io.cypien.sdk") }
+
+    /// Whether the user has opted out of all tracking.
+    public var isOptedOut: Bool {
+        optOutDefaults?.bool(forKey: CypienSDK.optOutKey) ?? false
+    }
+
+    /// Stop all tracking and data collection immediately.
+    /// Persists across app restarts — call `optIn()` to resume.
+    public func optOut() {
+        optOutDefaults?.set(true, forKey: CypienSDK.optOutKey)
+        emitter?.cancelPending()
+        TouchTracker.shared.stop()
+        ScrollTracker.shared.stop()
+        FormTracker.shared.stop()
+        log("User opted out — tracking stopped.")
+    }
+
+    /// Resume tracking after a previous `optOut()` call.
+    public func optIn() {
+        optOutDefaults?.set(false, forKey: CypienSDK.optOutKey)
+        guard isInitialized else { return }
+        TouchTracker.shared.start()
+        ScrollTracker.shared.start()
+        FormTracker.shared.start()
+        emitter?.startPeriodicEmit()
+        log("User opted in — tracking resumed.")
+    }
+
+    /// Delete all locally stored user data (GDPR Article 17 — right to erasure).
+    /// Also calls `optOut()` to halt further collection.
+    public func deleteUserData() {
+        optOut()
+        storage?.resetUser()
+        storage?.clearSession()
+        ProcessorManager.shared.resetForNewSession()
+        log("User data deleted (GDPR Art. 17).")
+    }
+
     // MARK: - Private helpers
+
+    @discardableResult
+    private func checkTracking() -> Bool {
+        guard isInitialized else {
+            log("WARNING: SDK not initialized. Call CypienSDK.shared.initialize(config:) first.")
+            return false
+        }
+        guard !isOptedOut else { return false }
+        return true
+    }
 
     @discardableResult
     private func checkInitialized() -> Bool {
