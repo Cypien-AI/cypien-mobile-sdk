@@ -1,0 +1,313 @@
+import Foundation
+
+/// Main entry point for the Cypien Mobile SDK.
+/// All SDK functionality is accessed through the `shared` singleton.
+///
+/// Usage:
+/// ```swift
+/// CypienSDK.shared.initialize(config: config)
+/// CypienSDK.shared.trackScreen("ProductDetail", title: "Running Shoes")
+/// CypienSDK.shared.track(event: "add_to_cart", parameters: ["item_id": "SKU-123"])
+/// ```
+public final class CypienSDK {
+
+    // MARK: - Singleton
+
+    public static let shared = CypienSDK()
+    private init() {}
+
+    // MARK: - Internal state
+
+    private(set) var config: CypienConfig?
+    private(set) var isInitialized = false
+
+    // Managers — lazily resolved after initialize()
+    internal var sessionManager: SessionManager?
+    internal var screenManager: ScreenManager?
+    internal var conversionManager: ConversionManager?
+    internal var emitter: Emitter?
+    internal var storage: StorageProvider?
+
+    // MARK: - Initialize
+
+    /// Initialize the SDK. Must be called before any tracking.
+    /// Typically called in `application(_:didFinishLaunchingWithOptions:)`.
+    ///
+    /// - Parameter config: Full SDK configuration including workspace settings.
+    public func initialize(config: CypienConfig) {
+        guard !isInitialized else {
+            log("SDK already initialized — skipping.")
+            return
+        }
+
+        self.config = config
+
+        let storage = StorageProvider()
+        let sessionMgr = SessionManager(storage: storage, config: config)
+        let screenMgr = ScreenManager(config: config)
+        let emitter = Emitter(config: config, storage: storage)
+        let conversionMgr = ConversionManager(
+            config: config,
+            storage: storage,
+            sessionManager: sessionMgr,
+            screenManager: screenMgr,
+            emitter: emitter
+        )
+
+        self.storage = storage
+        self.sessionManager = sessionMgr
+        self.screenManager = screenMgr
+        self.conversionManager = conversionMgr
+        self.emitter = emitter
+
+        sessionMgr.startSession()
+        emitter.startPeriodicEmit()
+
+        isInitialized = true
+        log("SDK initialized. workspaceId=\(config.workspaceId)")
+    }
+
+    // MARK: - Screen Tracking
+
+    /// Track a screen view.
+    ///
+    /// - Parameters:
+    ///   - screenName: Screen identifier — route name, ViewController class name, or deep link path.
+    ///   - title: Human-readable screen title (optional).
+    ///   - params: Additional parameters attached to the `screen_view` event.
+    public func trackScreen(
+        _ screenName: String,
+        title: String? = nil,
+        params: [String: Any]? = nil
+    ) {
+        guard checkInitialized() else { return }
+        screenManager?.trackScreen(screenName, title: title, params: params)
+    }
+
+    // MARK: - Custom Event Tracking
+
+    /// Track a custom or GA4 standard event.
+    ///
+    /// - Parameters:
+    ///   - event: GA4 event name (e.g. "generate_lead", "form_submit", "search")
+    ///   - parameters: Event-specific parameters.
+    public func track(event: String, parameters: [String: Any]? = nil) {
+        guard checkInitialized() else { return }
+        conversionManager?.track(event: event, parameters: parameters)
+    }
+
+    // MARK: - E-Commerce
+
+    /// Convenience namespace for GA4 e-commerce events.
+    public var commerce: CypienCommerceAPI {
+        return CypienCommerceAPI(sdk: self)
+    }
+
+    // MARK: - Form Tracking
+
+    /// Notify SDK that a form was started (first field interaction).
+    public func trackFormStart(formId: String, formName: String? = nil) {
+        guard checkInitialized() else { return }
+        conversionManager?.trackFormStart(formId: formId, formName: formName)
+    }
+
+    /// Notify SDK that a form was submitted.
+    public func trackFormSubmit(formId: String, formName: String? = nil, fields: [String: String]? = nil) {
+        guard checkInitialized() else { return }
+        conversionManager?.trackFormSubmit(formId: formId, formName: formName, fields: fields)
+    }
+
+    // MARK: - User Management
+
+    /// Associate a known user ID with all subsequent events.
+    public func setUserId(_ userId: String) {
+        guard checkInitialized() else { return }
+        storage?.setUserId(userId)
+        log("userId set: \(userId)")
+    }
+
+    /// Set user properties sent with every event payload.
+    public func setUserProperties(_ properties: [String: Any]) {
+        guard checkInitialized() else { return }
+        storage?.setUserProperties(properties)
+    }
+
+    /// Clear user identity (e.g. on logout). New anonymous ID is generated.
+    public func resetUser() {
+        guard checkInitialized() else { return }
+        storage?.resetUser()
+        sessionManager?.forceNewSession()
+        log("User reset — new anonymous ID generated.")
+    }
+
+    // MARK: - Search
+
+    /// Track a search event (GA4: `search`).
+    public func trackSearch(_ query: String, params: [String: Any]? = nil) {
+        guard checkInitialized() else { return }
+        var merged: [String: Any] = ["search_term": query]
+        params?.forEach { merged[$0.key] = $0.value }
+        conversionManager?.track(event: "search", parameters: merged)
+    }
+
+    // MARK: - Session
+
+    /// Force-start a new session (e.g. after login).
+    public func startNewSession() {
+        guard checkInitialized() else { return }
+        sessionManager?.forceNewSession()
+    }
+
+    /// Returns the current session ID or nil if not initialized.
+    public var currentSessionId: String? {
+        sessionManager?.currentSession?.sessionId
+    }
+
+    /// Returns the current user ID (anonymous or identified).
+    public var currentUserId: String? {
+        storage?.getUserId()
+    }
+
+    // MARK: - Lifecycle hooks (call from AppDelegate / SceneDelegate)
+
+    /// Call when app enters foreground.
+    public func applicationDidBecomeActive() {
+        guard isInitialized else { return }
+        sessionManager?.applicationDidBecomeActive()
+        emitter?.startPeriodicEmit()
+    }
+
+    /// Call when app enters background — flushes the emit buffer.
+    public func applicationDidEnterBackground() {
+        guard isInitialized else { return }
+        sessionManager?.applicationDidEnterBackground()
+        emitter?.flushBackground()
+    }
+
+    /// Call on app termination — final flush.
+    public func applicationWillTerminate() {
+        guard isInitialized else { return }
+        emitter?.flushImmediate()
+    }
+
+    // MARK: - Private helpers
+
+    @discardableResult
+    private func checkInitialized() -> Bool {
+        if !isInitialized {
+            log("WARNING: SDK not initialized. Call CypienSDK.shared.initialize(config:) first.")
+            return false
+        }
+        return true
+    }
+
+    internal func log(_ message: String) {
+        guard config?.debugMode == true else { return }
+        print("[CypienSDK] \(message)")
+    }
+}
+
+// MARK: - Commerce API
+
+/// Convenience wrapper for GA4 e-commerce events.
+/// Access via `CypienSDK.shared.commerce`.
+public struct CypienCommerceAPI {
+
+    internal weak var sdk: CypienSDK?
+
+    internal init(sdk: CypienSDK) {
+        self.sdk = sdk
+    }
+
+    // MARK: view_item
+
+    public func viewItem(
+        item: CypienItem,
+        currency: String = "USD",
+        value: Double? = nil,
+        extraParams: [String: Any]? = nil
+    ) {
+        sdk?.conversionManager?.trackViewItem(item: item, currency: currency, value: value, extraParams: extraParams)
+    }
+
+    // MARK: view_item_list
+
+    public func viewItemList(
+        items: [CypienItem],
+        listName: String? = nil,
+        listId: String? = nil
+    ) {
+        sdk?.conversionManager?.trackViewItemList(items: items, listName: listName, listId: listId)
+    }
+
+    // MARK: select_item
+
+    public func selectItem(item: CypienItem, listName: String? = nil) {
+        sdk?.conversionManager?.trackSelectItem(item: item, listName: listName)
+    }
+
+    // MARK: add_to_cart
+
+    public func addToCart(
+        item: CypienItem,
+        currency: String = "USD",
+        value: Double? = nil
+    ) {
+        sdk?.conversionManager?.trackAddToCart(item: item, currency: currency, value: value)
+    }
+
+    // MARK: remove_from_cart
+
+    public func removeFromCart(
+        item: CypienItem,
+        currency: String = "USD",
+        value: Double? = nil
+    ) {
+        sdk?.conversionManager?.trackRemoveFromCart(item: item, currency: currency, value: value)
+    }
+
+    // MARK: view_cart
+
+    public func viewCart(
+        items: [CypienItem],
+        currency: String = "USD",
+        value: Double? = nil
+    ) {
+        sdk?.conversionManager?.trackViewCart(items: items, currency: currency, value: value)
+    }
+
+    // MARK: begin_checkout
+
+    public func beginCheckout(
+        items: [CypienItem],
+        currency: String = "USD",
+        value: Double? = nil,
+        coupon: String? = nil
+    ) {
+        sdk?.conversionManager?.trackBeginCheckout(items: items, currency: currency, value: value, coupon: coupon)
+    }
+
+    // MARK: purchase
+
+    public func purchase(
+        transactionId: String,
+        items: [CypienItem],
+        currency: String = "USD",
+        value: Double,
+        tax: Double? = nil,
+        shipping: Double? = nil,
+        coupon: String? = nil,
+        paymentMethod: String? = nil
+    ) {
+        sdk?.conversionManager?.trackPurchase(
+            transactionId: transactionId,
+            items: items,
+            currency: currency,
+            value: value,
+            tax: tax,
+            shipping: shipping,
+            coupon: coupon,
+            paymentMethod: paymentMethod
+        )
+    }
+}

@@ -1,0 +1,333 @@
+import Foundation
+
+/// Builds GA4 event payloads and routes them through the 3-tier emit strategy.
+///
+/// Direct mirror of `conversionManager.ts`:
+/// - Tier 1 (immediate): purchase, begin_checkout, add_to_cart
+/// - Tier 2 (build now, emit in 15s buffer): view_item, sign_up, form_submit, generate_lead
+/// - Tier 3 (15s periodic buffer): everything else
+///
+/// Duplicate detection: in-memory set (per-session, key = event+params hash).
+internal final class ConversionManager {
+
+    // MARK: - Tier definitions
+    // Mirror of `TIER_1_EVENTS`, `TIER_2_EVENTS` in conversionManager.ts
+
+    private let tier1Events: Set<String> = [
+        "purchase", "begin_checkout", "add_to_cart"
+    ]
+
+    private let tier2Events: Set<String> = [
+        "view_item", "sign_up", "generate_lead", "form_submit",
+        "add_payment_info", "add_shipping_info"
+    ]
+
+    // MARK: - Duplicate detection (in-memory, per-session)
+
+    private var sentEventKeys = Set<String>()
+    private let dedupeWindowMs: Double = 2000   // 2s window — same as web
+
+    // MARK: - Dependencies
+
+    private let config: CypienConfig
+    private let storage: StorageProvider
+    private let sessionManager: SessionManager
+    private let screenManager: ScreenManager
+    private let emitter: Emitter
+
+    // MARK: - Init
+
+    init(
+        config: CypienConfig,
+        storage: StorageProvider,
+        sessionManager: SessionManager,
+        screenManager: ScreenManager,
+        emitter: Emitter
+    ) {
+        self.config = config
+        self.storage = storage
+        self.sessionManager = sessionManager
+        self.screenManager = screenManager
+        self.emitter = emitter
+
+        // Wire back-reference into ScreenManager
+        screenManager.setConversionManager(self)
+
+        // Listen for session_start events fired by SessionManager
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(onSessionStarted(_:)),
+            name: .cypienSessionStarted,
+            object: nil
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    // MARK: - Core track method
+
+    /// Route an arbitrary event through the 3-tier emit system.
+    func track(event: String, parameters: [String: Any]? = nil) {
+        let payload = buildPayload(event: event, parameters: parameters)
+
+        // Dedup check
+        let dedupeKey = "\(event):\(stableHash(parameters))"
+        if sentEventKeys.contains(dedupeKey) {
+            log("Duplicate suppressed: \(event)")
+            return
+        }
+        sentEventKeys.insert(dedupeKey)
+
+        // Clear dedup key after window
+        DispatchQueue.main.asyncAfter(deadline: .now() + dedupeWindowMs / 1000) { [weak self] in
+            self?.sentEventKeys.remove(dedupeKey)
+        }
+
+        sessionManager.updateEngagementTime()
+
+        routeToTier(event: event, payload: payload)
+    }
+
+    private func routeToTier(event: String, payload: [String: Any]) {
+        if tier1Events.contains(event) {
+            log("Tier1 (immediate): \(event)")
+            emitter.emitImmediate(events: [payload])
+            sessionManager.updateGA4EventTracking()
+        } else if tier2Events.contains(event) {
+            log("Tier2 (buffer+15s): \(event)")
+            emitter.enqueue(payload, tier: .tier2)
+        } else {
+            log("Tier3 (15s periodic): \(event)")
+            emitter.enqueue(payload, tier: .tier3)
+        }
+    }
+
+    // MARK: - Payload builder
+
+    private func buildPayload(event: String, parameters: [String: Any]?) -> [String: Any] {
+        var payload: [String: Any] = [
+            "event": event,
+            "timestamp": Date().timeIntervalSince1970 * 1000,
+            "workspace_id": config.workspaceId,
+            "user_id": storage.getOrCreateUserId(),
+        ]
+
+        if let session = sessionManager.currentSession {
+            payload["session_id"] = session.sessionId
+            payload["session_number"] = session.sessionNumber
+            payload["engagement_time_msec"] = session.engagementTimeMs
+        }
+
+        if let screen = screenManager.currentScreen {
+            payload["screen_name"] = screen.screen
+            payload["screen_type"] = screen.screenType.rawValue
+        }
+
+        if let userProps = storage.getUserProperties() {
+            payload["user_properties"] = userProps
+        }
+
+        parameters?.forEach { payload[$0.key] = $0.value }
+
+        return payload
+    }
+
+    // MARK: - Screen view auto-tracking
+    // Mirror of `trackPageView` call in pageManager.ts
+
+    func autoTrackScreenView(track: CypienScreenTrack, extraParams: [String: Any]?) {
+        var params: [String: Any] = [
+            "screen_name": track.screen,
+            "screen_type": track.screenType.rawValue,
+        ]
+        if let title = track.title { params["screen_title"] = title }
+        extraParams?.forEach { params[$0.key] = $0.value }
+        track(event: "screen_view", parameters: params)
+    }
+
+    // Mirror of `autoTrackGA4PageEvents` in pageManager.ts
+    func autoTrackGA4ScreenEvents(track: CypienScreenTrack) {
+        switch track.screenType {
+        case .detail:
+            // auto view_item is fired via commerce.viewItem — not auto-tracked here
+            // (product ID needs to come from app layer, we can't extract DOM)
+            break
+
+        case .list:
+            track(event: "view_item_list", parameters: [
+                "item_list_name": track.title ?? track.screen
+            ])
+
+        case .cart:
+            track(event: "view_cart", parameters: [:])
+
+        case .search:
+            if let query = track.queryParams["q"] ??
+                           track.queryParams["query"] ??
+                           track.queryParams["search"] {
+                track(event: "search", parameters: ["search_term": query])
+            }
+
+        case .checkout:
+            break  // begin_checkout must be fired manually (needs items)
+
+        case .home, .form, .other:
+            break  // no automatic GA4 event
+        }
+    }
+
+    // MARK: - Form tracking
+
+    func trackFormStart(formId: String, formName: String?) {
+        checkFormConversionRule(formId: formId, event: "form_start")
+        var params: [String: Any] = ["form_id": formId]
+        if let name = formName { params["form_name"] = name }
+        track(event: "form_start", parameters: params)
+    }
+
+    func trackFormSubmit(formId: String, formName: String?, fields: [String: String]?) {
+        let rule = config.workspaceSettings.conversionSettings.forms
+            .first { $0.formId == formId }
+
+        var params: [String: Any] = ["form_id": formId]
+        if let name = formName { params["form_name"] = name }
+        if let r = rule, r.trackFieldDetails, let fields = fields {
+            params["form_fields"] = fields
+        }
+
+        let event = rule?.type.rawValue ?? "form_submit"
+        track(event: event, parameters: params)
+    }
+
+    private func checkFormConversionRule(formId: String, event: String) {
+        guard config.workspaceSettings.conversionSettings.forms
+            .contains(where: { $0.formId == formId }) else { return }
+        log("Form rule matched: formId=\(formId) event=\(event)")
+    }
+
+    // MARK: - E-Commerce methods (called from CypienCommerceAPI)
+
+    func trackViewItem(item: CypienItem, currency: String, value: Double?, extraParams: [String: Any]?) {
+        var params: [String: Any] = [
+            "currency": currency,
+            "items": [itemToDict(item)]
+        ]
+        if let v = value { params["value"] = v }
+        extraParams?.forEach { params[$0.key] = $0.value }
+        track(event: "view_item", parameters: params)
+    }
+
+    func trackViewItemList(items: [CypienItem], listName: String?, listId: String?) {
+        var params: [String: Any] = ["items": items.map { itemToDict($0) }]
+        if let n = listName { params["item_list_name"] = n }
+        if let i = listId  { params["item_list_id"] = i }
+        track(event: "view_item_list", parameters: params)
+    }
+
+    func trackSelectItem(item: CypienItem, listName: String?) {
+        var params: [String: Any] = ["items": [itemToDict(item)]]
+        if let n = listName { params["item_list_name"] = n }
+        track(event: "select_item", parameters: params)
+    }
+
+    func trackAddToCart(item: CypienItem, currency: String, value: Double?) {
+        var params: [String: Any] = [
+            "currency": currency,
+            "items": [itemToDict(item)]
+        ]
+        if let v = value { params["value"] = v }
+        track(event: "add_to_cart", parameters: params)
+    }
+
+    func trackRemoveFromCart(item: CypienItem, currency: String, value: Double?) {
+        var params: [String: Any] = [
+            "currency": currency,
+            "items": [itemToDict(item)]
+        ]
+        if let v = value { params["value"] = v }
+        track(event: "remove_from_cart", parameters: params)
+    }
+
+    func trackViewCart(items: [CypienItem], currency: String, value: Double?) {
+        var params: [String: Any] = [
+            "currency": currency,
+            "items": items.map { itemToDict($0) }
+        ]
+        if let v = value { params["value"] = v }
+        track(event: "view_cart", parameters: params)
+    }
+
+    func trackBeginCheckout(items: [CypienItem], currency: String, value: Double?, coupon: String?) {
+        var params: [String: Any] = [
+            "currency": currency,
+            "items": items.map { itemToDict($0) }
+        ]
+        if let v = value  { params["value"] = v }
+        if let c = coupon { params["coupon"] = c }
+        track(event: "begin_checkout", parameters: params)
+    }
+
+    func trackPurchase(
+        transactionId: String,
+        items: [CypienItem],
+        currency: String,
+        value: Double,
+        tax: Double?,
+        shipping: Double?,
+        coupon: String?,
+        paymentMethod: String?
+    ) {
+        var params: [String: Any] = [
+            "transaction_id": transactionId,
+            "currency": currency,
+            "value": value,
+            "items": items.map { itemToDict($0) }
+        ]
+        if let t = tax           { params["tax"] = t }
+        if let s = shipping      { params["shipping"] = s }
+        if let c = coupon        { params["coupon"] = c }
+        if let p = paymentMethod { params["payment_type"] = p }
+        track(event: "purchase", parameters: params)
+    }
+
+    // MARK: - Session event listener
+
+    @objc private func onSessionStarted(_ notification: Notification) {
+        sentEventKeys.removeAll()
+
+        let isNewUser = notification.userInfo?["isNewUser"] as? Bool ?? false
+
+        track(event: "session_start", parameters: nil)
+        if isNewUser {
+            track(event: "first_visit", parameters: nil)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func itemToDict(_ item: CypienItem) -> [String: Any] {
+        var d: [String: Any] = ["item_id": item.itemId]
+        if let v = item.itemName     { d["item_name"] = v }
+        if let v = item.itemCategory { d["item_category"] = v }
+        if let v = item.itemBrand    { d["item_brand"] = v }
+        if let v = item.price        { d["price"] = v }
+        if let v = item.quantity     { d["quantity"] = v }
+        if let v = item.currency     { d["currency"] = v }
+        if let v = item.discount     { d["discount"] = v }
+        if let v = item.index        { d["index"] = v }
+        if let v = item.itemListName { d["item_list_name"] = v }
+        return d
+    }
+
+    private func stableHash(_ params: [String: Any]?) -> String {
+        guard let p = params else { return "nil" }
+        let sorted = p.keys.sorted().map { "\($0)=\(p[$0]!)" }.joined(separator: ",")
+        return String(sorted.hashValue)
+    }
+
+    private func log(_ msg: String) {
+        CypienSDK.shared.log("[ConversionManager] \(msg)")
+    }
+}
