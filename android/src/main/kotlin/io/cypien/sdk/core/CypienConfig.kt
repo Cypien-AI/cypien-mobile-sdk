@@ -17,8 +17,11 @@ data class CypienConfig(
     /** Endpoint that receives emitted payloads */
     val endpointURL: URL,
 
-    /** All screen/conversion rules — client-side processed */
-    val workspaceSettings: CypienWorkspaceSettings,
+    /** Screen/conversion rules — client-side processed.
+     *  Pass `null` to have the SDK fetch settings from the backend automatically.
+     *  Cached settings from the previous launch are used immediately while a fresh
+     *  fetch runs in the background (stale-while-revalidate). */
+    val workspaceSettings: CypienWorkspaceSettings? = null,
 
     /** Print SDK logs to Logcat. Default: false */
     val debugMode: Boolean = false,
@@ -28,4 +31,7 @@ data class CypienConfig(
 
     /** Enable network request interception. Default: false */
     val autoInterceptNetwork: Boolean = false
-)
+) {
+    /** Returns a copy with the given settings applied (used internally after remote fetch). */
+    internal fun resolved(with: CypienWorkspaceSettings) = copy(workspaceSettings = with)
+}

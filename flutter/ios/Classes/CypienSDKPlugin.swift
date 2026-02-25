@@ -26,8 +26,8 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
         case "track":              onTrack(args, result)
         case "setUserId":          onSetUserId(args, result)
         case "setUserProperties":  onSetUserProperties(args, result)
-        case "resetUser":          CypienSDK.resetUser(); result(nil)
-        case "forceNewSession":    CypienSDK.forceNewSession(); result(nil)
+        case "resetUser":          CypienSDK.shared.resetUser(); result(nil)
+        case "forceNewSession":    CypienSDK.shared.startNewSession(); result(nil)
         case "trackSearch":        onTrackSearch(args, result)
         case "handleDeepLink":     onHandleDeepLink(args, result)
         // MARK: GDPR
@@ -63,56 +63,58 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
             let workspaceId = args["workspaceId"] as? String,
             let apiKey      = args["apiKey"]       as? String,
             let endpointStr = args["endpointURL"]  as? String,
-            let endpointURL = URL(string: endpointStr),
-            let wsDict      = args["workspaceSettings"] as? [String: Any]
+            let endpointURL = URL(string: endpointStr)
         else { result(FlutterError(code: "INVALID_ARGS", message: "Missing required config fields", details: nil)); return }
+
+        let workspaceSettings = (args["workspaceSettings"] as? [String: Any])
+            .map { parseWorkspaceSettings($0) }
 
         let config = CypienConfig(
             workspaceId:          workspaceId,
             apiKey:               apiKey,
             endpointURL:          endpointURL,
-            workspaceSettings:    parseWorkspaceSettings(wsDict),
-            debugMode:            args["debugMode"]           as? Bool  ?? false,
-            emitInterval:         args["emitInterval"]        as? TimeInterval ?? 15,
-            autoInterceptNetwork: args["autoInterceptNetwork"] as? Bool ?? false
+            workspaceSettings:    workspaceSettings,
+            debugMode:            args["debugMode"]            as? Bool         ?? false,
+            emitInterval:         args["emitInterval"]         as? TimeInterval ?? 15,
+            autoInterceptNetwork: args["autoInterceptNetwork"] as? Bool         ?? false
         )
-        CypienSDK.initialize(config: config)
+        CypienSDK.shared.initialize(config: config)
         result(nil)
     }
 
     private func onTrackScreen(_ args: [String: Any], _ result: FlutterResult) {
         guard let name = args["screenName"] as? String else { result(nil); return }
-        CypienSDK.trackScreen(name,
-                              title: args["title"] as? String,
-                              params: args["params"] as? [String: Any])
+        CypienSDK.shared.trackScreen(name,
+                                     title: args["title"] as? String,
+                                     params: args["params"] as? [String: Any])
         result(nil)
     }
 
     private func onTrack(_ args: [String: Any], _ result: FlutterResult) {
         guard let event = args["event"] as? String else { result(nil); return }
-        CypienSDK.track(event: event, parameters: args["params"] as? [String: Any])
+        CypienSDK.shared.track(event: event, parameters: args["params"] as? [String: Any])
         result(nil)
     }
 
     private func onSetUserId(_ args: [String: Any], _ result: FlutterResult) {
-        if let uid = args["userId"] as? String { CypienSDK.setUserId(uid) }
+        if let uid = args["userId"] as? String { CypienSDK.shared.setUserId(uid) }
         result(nil)
     }
 
     private func onSetUserProperties(_ args: [String: Any], _ result: FlutterResult) {
-        if let props = args["properties"] as? [String: Any] { CypienSDK.setUserProperties(props) }
+        if let props = args["properties"] as? [String: Any] { CypienSDK.shared.setUserProperties(props) }
         result(nil)
     }
 
     private func onTrackSearch(_ args: [String: Any], _ result: FlutterResult) {
         guard let query = args["query"] as? String else { result(nil); return }
-        CypienSDK.trackSearch(query: query, params: args["params"] as? [String: Any])
+        CypienSDK.shared.trackSearch(query, params: args["params"] as? [String: Any])
         result(nil)
     }
 
     private func onHandleDeepLink(_ args: [String: Any], _ result: FlutterResult) {
         if let urlStr = args["url"] as? String, let url = URL(string: urlStr) {
-            CypienSDK.handleDeepLink(url)
+            CypienSDK.shared.handleDeepLink(url)
         }
         result(nil)
     }
@@ -121,15 +123,15 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
 
     private func onTrackFormStart(_ args: [String: Any], _ result: FlutterResult) {
         guard let formId = args["formId"] as? String else { result(nil); return }
-        CypienSDK.trackFormStart(formId: formId, formName: args["formName"] as? String)
+        CypienSDK.shared.trackFormStart(formId: formId, formName: args["formName"] as? String)
         result(nil)
     }
 
     private func onTrackFormSubmit(_ args: [String: Any], _ result: FlutterResult) {
         guard let formId = args["formId"] as? String else { result(nil); return }
-        CypienSDK.trackFormSubmit(formId: formId,
-                                  formName: args["formName"] as? String,
-                                  fields: args["fields"] as? [String: String])
+        CypienSDK.shared.trackFormSubmit(formId: formId,
+                                         formName: args["formName"] as? String,
+                                         fields: args["fields"] as? [String: String])
         result(nil)
     }
 
@@ -138,8 +140,8 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
     private func onTrackViewItem(_ args: [String: Any], _ result: FlutterResult) {
         guard let itemMap  = args["item"] as? [String: Any],
               let currency = args["currency"] as? String else { result(nil); return }
-        CypienSDK.commerce.trackViewItem(
-            parseItem(itemMap), currency: currency,
+        CypienSDK.shared.commerce.viewItem(
+            item: parseItem(itemMap), currency: currency,
             value: args["value"] as? Double,
             extraParams: args["extraParams"] as? [String: Any])
         result(nil)
@@ -149,43 +151,43 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
         let items    = (args["items"] as? [[String: Any]] ?? []).map(parseItem)
         let listName = args["listName"] as? String
         let listId   = args["listId"]   as? String
-        CypienSDK.commerce.trackViewItemList(items, listName: listName, listId: listId)
+        CypienSDK.shared.commerce.viewItemList(items: items, listName: listName, listId: listId)
         result(nil)
     }
 
     private func onTrackSelectItem(_ args: [String: Any], _ result: FlutterResult) {
         guard let itemMap = args["item"] as? [String: Any] else { result(nil); return }
-        CypienSDK.commerce.trackSelectItem(parseItem(itemMap), listName: args["listName"] as? String)
+        CypienSDK.shared.commerce.selectItem(item: parseItem(itemMap), listName: args["listName"] as? String)
         result(nil)
     }
 
     private func onTrackAddToCart(_ args: [String: Any], _ result: FlutterResult) {
         guard let itemMap  = args["item"] as? [String: Any],
               let currency = args["currency"] as? String else { result(nil); return }
-        CypienSDK.commerce.trackAddToCart(parseItem(itemMap), currency: currency, value: args["value"] as? Double)
+        CypienSDK.shared.commerce.addToCart(item: parseItem(itemMap), currency: currency, value: args["value"] as? Double)
         result(nil)
     }
 
     private func onTrackRemoveFromCart(_ args: [String: Any], _ result: FlutterResult) {
         guard let itemMap  = args["item"] as? [String: Any],
               let currency = args["currency"] as? String else { result(nil); return }
-        CypienSDK.commerce.trackRemoveFromCart(parseItem(itemMap), currency: currency, value: args["value"] as? Double)
+        CypienSDK.shared.commerce.removeFromCart(item: parseItem(itemMap), currency: currency, value: args["value"] as? Double)
         result(nil)
     }
 
     private func onTrackViewCart(_ args: [String: Any], _ result: FlutterResult) {
         guard let currency = args["currency"] as? String else { result(nil); return }
         let items = (args["items"] as? [[String: Any]] ?? []).map(parseItem)
-        CypienSDK.commerce.trackViewCart(items, currency: currency, value: args["value"] as? Double)
+        CypienSDK.shared.commerce.viewCart(items: items, currency: currency, value: args["value"] as? Double)
         result(nil)
     }
 
     private func onTrackBeginCheckout(_ args: [String: Any], _ result: FlutterResult) {
         guard let currency = args["currency"] as? String else { result(nil); return }
         let items = (args["items"] as? [[String: Any]] ?? []).map(parseItem)
-        CypienSDK.commerce.trackBeginCheckout(items, currency: currency,
-                                              value: args["value"] as? Double,
-                                              coupon: args["coupon"] as? String)
+        CypienSDK.shared.commerce.beginCheckout(items: items, currency: currency,
+                                                value: args["value"] as? Double,
+                                                coupon: args["coupon"] as? String)
         result(nil)
     }
 
@@ -194,7 +196,7 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
               let currency = args["currency"]      as? String,
               let value    = args["value"]         as? Double else { result(nil); return }
         let items = (args["items"] as? [[String: Any]] ?? []).map(parseItem)
-        CypienSDK.commerce.trackPurchase(
+        CypienSDK.shared.commerce.purchase(
             transactionId: txId, items: items, currency: currency, value: value,
             tax:           args["tax"]           as? Double,
             shipping:      args["shipping"]      as? Double,
@@ -206,18 +208,18 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
     private func onTrackAddPaymentInfo(_ args: [String: Any], _ result: FlutterResult) {
         guard let currency = args["currency"] as? String else { result(nil); return }
         let items = (args["items"] as? [[String: Any]] ?? []).map(parseItem)
-        CypienSDK.commerce.trackAddPaymentInfo(items, currency: currency,
-                                               value: args["value"] as? Double,
-                                               paymentType: args["paymentType"] as? String)
+        CypienSDK.shared.commerce.addPaymentInfo(items: items, currency: currency,
+                                                 value: args["value"] as? Double,
+                                                 paymentType: args["paymentType"] as? String)
         result(nil)
     }
 
     private func onTrackAddShippingInfo(_ args: [String: Any], _ result: FlutterResult) {
         guard let currency = args["currency"] as? String else { result(nil); return }
         let items = (args["items"] as? [[String: Any]] ?? []).map(parseItem)
-        CypienSDK.commerce.trackAddShippingInfo(items, currency: currency,
-                                                value: args["value"] as? Double,
-                                                shippingTier: args["shippingTier"] as? String)
+        CypienSDK.shared.commerce.addShippingInfo(items: items, currency: currency,
+                                                  value: args["value"] as? Double,
+                                                  shippingTier: args["shippingTier"] as? String)
         result(nil)
     }
 
@@ -251,29 +253,30 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
                                   type: parseScreenType(typeStr))
         }
 
-        let convDict  = d["conversionSettings"] as? [String: Any] ?? [:]
-        let formsRaw  = convDict["forms"] as? [[String: Any]] ?? []
-        let forms: [CypienFormRule] = formsRaw.compactMap { f in
+        let convDict = d["conversionSettings"] as? [String: Any] ?? [:]
+
+        let screensRaw = convDict["conversionEvents"] as? [[String: Any]] ?? []
+        let screens: [CypienScreenConversionRule] = screensRaw.compactMap { c in
+            guard let rawType = c["event"] as? String,
+                  let eventType = CypienGA4EventType(rawValue: rawType),
+                  let path = c["path"] as? String else { return nil }
+            return CypienScreenConversionRule(type: eventType, path: path,
+                                              matchType: parseMatchType(c["matchType"] as? String))
+        }
+
+        let formsRaw = convDict["forms"] as? [[String: Any]] ?? []
+        let forms: [CypienFormConversionRule] = formsRaw.compactMap { f in
             guard let formId = f["formId"] as? String,
                   let rawType = f["type"] as? String,
                   let eventType = CypienGA4EventType(rawValue: rawType) else { return nil }
-            return CypienFormRule(formId: formId, type: eventType,
-                                  trackFieldDetails: f["trackFieldDetails"] as? Bool ?? false)
-        }
-
-        let convEventsRaw = convDict["conversionEvents"] as? [[String: Any]] ?? []
-        let convEvents: [CypienConversionRule] = convEventsRaw.compactMap { c in
-            guard let rawType = c["event"] as? String,
-                  let eventType = CypienGA4EventType(rawValue: rawType) else { return nil }
-            return CypienConversionRule(event: eventType,
-                                        path: c["path"] as? String,
-                                        matchType: parseMatchType(c["matchType"] as? String))
+            return CypienFormConversionRule(type: eventType, formId: formId,
+                                            name: f["name"] as? String,
+                                            trackFieldDetails: f["trackFieldDetails"] as? Bool ?? false)
         }
 
         return CypienWorkspaceSettings(
             pageSettings: CypienWorkspacePageSettings(pages: pages),
-            conversionSettings: CypienWorkspaceConversionSettings(conversionEvents: convEvents, forms: forms),
-            networkPattern: d["networkPattern"] as? String
+            conversionSettings: CypienWorkspaceConversionSettings(screens: screens, forms: forms)
         )
     }
 

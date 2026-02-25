@@ -2,10 +2,10 @@ name: Android SDK
 
 on:
   push:
-    branches: [main]
+    branches: [master]
     paths: ['android/**']
   pull_request:
-    branches: [main]
+    branches: [master]
     paths: ['android/**']
   release:
     types: [published]

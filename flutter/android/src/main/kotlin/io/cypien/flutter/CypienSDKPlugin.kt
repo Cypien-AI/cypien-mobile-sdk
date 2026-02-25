@@ -44,7 +44,7 @@ class CypienSDKPlugin : FlutterPlugin, MethodCallHandler {
             "setUserId"          -> { CypienSDK.setUserId(args["userId"] as? String ?: ""); result.success(null) }
             "setUserProperties"  -> onSetUserProperties(args, result)
             "resetUser"          -> { CypienSDK.resetUser(); result.success(null) }
-            "forceNewSession"    -> { CypienSDK.forceNewSession(); result.success(null) }
+            "forceNewSession"    -> { CypienSDK.startNewSession(); result.success(null) }
             "trackSearch"        -> onTrackSearch(args, result)
             "handleDeepLink"     -> onHandleDeepLink(args, result)
             // GDPR
@@ -76,13 +76,15 @@ class CypienSDKPlugin : FlutterPlugin, MethodCallHandler {
         val workspaceId = args["workspaceId"] as? String ?: return result.error("INVALID", "workspaceId missing", null)
         val apiKey      = args["apiKey"]      as? String ?: return result.error("INVALID", "apiKey missing", null)
         val endpointURL = args["endpointURL"] as? String ?: return result.error("INVALID", "endpointURL missing", null)
-        val wsMap       = args["workspaceSettings"] as? Map<String, Any?> ?: return result.error("INVALID", "workspaceSettings missing", null)
+
+        val workspaceSettings = (args["workspaceSettings"] as? Map<String, Any?>)
+            ?.let { parseWorkspaceSettings(it) }
 
         val config = CypienConfig(
             workspaceId          = workspaceId,
             apiKey               = apiKey,
             endpointURL          = endpointURL,
-            workspaceSettings    = parseWorkspaceSettings(wsMap),
+            workspaceSettings    = workspaceSettings,
             debugMode            = args["debugMode"]            as? Boolean ?: false,
             emitInterval         = (args["emitInterval"]        as? Number)?.toLong() ?: 15L,
             autoInterceptNetwork = args["autoInterceptNetwork"] as? Boolean ?: false
@@ -148,23 +150,23 @@ class CypienSDKPlugin : FlutterPlugin, MethodCallHandler {
     private fun onTrackViewItem(args: Map<String, Any?>, result: Result) {
         val itemMap  = args["item"] as? Map<String, Any?> ?: return result.success(null)
         val currency = args["currency"] as? String ?: return result.success(null)
-        CypienSDK.commerce.trackViewItem(parseItem(itemMap), currency,
-                                         (args["value"] as? Number)?.toDouble(),
-                                         args["extraParams"] as? Map<String, Any>)
+        CypienSDK.commerce.viewItem(parseItem(itemMap), currency,
+                                    (args["value"] as? Number)?.toDouble(),
+                                    args["extraParams"] as? Map<String, Any>)
         result.success(null)
     }
 
     @Suppress("UNCHECKED_CAST")
     private fun onTrackViewItemList(args: Map<String, Any?>, result: Result) {
         val items = parseItems(args["items"])
-        CypienSDK.commerce.trackViewItemList(items, args["listName"] as? String, args["listId"] as? String)
+        CypienSDK.commerce.viewItemList(items, args["listName"] as? String, args["listId"] as? String)
         result.success(null)
     }
 
     @Suppress("UNCHECKED_CAST")
     private fun onTrackSelectItem(args: Map<String, Any?>, result: Result) {
         val itemMap = args["item"] as? Map<String, Any?> ?: return result.success(null)
-        CypienSDK.commerce.trackSelectItem(parseItem(itemMap), args["listName"] as? String)
+        CypienSDK.commerce.selectItem(parseItem(itemMap), args["listName"] as? String)
         result.success(null)
     }
 
@@ -172,7 +174,7 @@ class CypienSDKPlugin : FlutterPlugin, MethodCallHandler {
     private fun onTrackAddToCart(args: Map<String, Any?>, result: Result) {
         val itemMap  = args["item"] as? Map<String, Any?> ?: return result.success(null)
         val currency = args["currency"] as? String ?: return result.success(null)
-        CypienSDK.commerce.trackAddToCart(parseItem(itemMap), currency, (args["value"] as? Number)?.toDouble())
+        CypienSDK.commerce.addToCart(parseItem(itemMap), currency, (args["value"] as? Number)?.toDouble())
         result.success(null)
     }
 
@@ -180,23 +182,23 @@ class CypienSDKPlugin : FlutterPlugin, MethodCallHandler {
     private fun onTrackRemoveFromCart(args: Map<String, Any?>, result: Result) {
         val itemMap  = args["item"] as? Map<String, Any?> ?: return result.success(null)
         val currency = args["currency"] as? String ?: return result.success(null)
-        CypienSDK.commerce.trackRemoveFromCart(parseItem(itemMap), currency, (args["value"] as? Number)?.toDouble())
+        CypienSDK.commerce.removeFromCart(parseItem(itemMap), currency, (args["value"] as? Number)?.toDouble())
         result.success(null)
     }
 
     @Suppress("UNCHECKED_CAST")
     private fun onTrackViewCart(args: Map<String, Any?>, result: Result) {
         val currency = args["currency"] as? String ?: return result.success(null)
-        CypienSDK.commerce.trackViewCart(parseItems(args["items"]), currency, (args["value"] as? Number)?.toDouble())
+        CypienSDK.commerce.viewCart(parseItems(args["items"]), currency, (args["value"] as? Number)?.toDouble())
         result.success(null)
     }
 
     @Suppress("UNCHECKED_CAST")
     private fun onTrackBeginCheckout(args: Map<String, Any?>, result: Result) {
         val currency = args["currency"] as? String ?: return result.success(null)
-        CypienSDK.commerce.trackBeginCheckout(parseItems(args["items"]), currency,
-                                              (args["value"] as? Number)?.toDouble(),
-                                              args["coupon"] as? String)
+        CypienSDK.commerce.beginCheckout(parseItems(args["items"]), currency,
+                                         (args["value"] as? Number)?.toDouble(),
+                                         args["coupon"] as? String)
         result.success(null)
     }
 
@@ -205,7 +207,7 @@ class CypienSDKPlugin : FlutterPlugin, MethodCallHandler {
         val txId     = args["transactionId"] as? String ?: return result.success(null)
         val currency = args["currency"]      as? String ?: return result.success(null)
         val value    = (args["value"] as? Number)?.toDouble() ?: return result.success(null)
-        CypienSDK.commerce.trackPurchase(
+        CypienSDK.commerce.purchase(
             txId, parseItems(args["items"]), currency, value,
             (args["tax"]      as? Number)?.toDouble(),
             (args["shipping"] as? Number)?.toDouble(),
@@ -217,18 +219,18 @@ class CypienSDKPlugin : FlutterPlugin, MethodCallHandler {
     @Suppress("UNCHECKED_CAST")
     private fun onTrackAddPaymentInfo(args: Map<String, Any?>, result: Result) {
         val currency = args["currency"] as? String ?: return result.success(null)
-        CypienSDK.commerce.trackAddPaymentInfo(parseItems(args["items"]), currency,
-                                               (args["value"] as? Number)?.toDouble(),
-                                               args["paymentType"] as? String)
+        CypienSDK.commerce.addPaymentInfo(parseItems(args["items"]), currency,
+                                          (args["value"] as? Number)?.toDouble(),
+                                          args["paymentType"] as? String)
         result.success(null)
     }
 
     @Suppress("UNCHECKED_CAST")
     private fun onTrackAddShippingInfo(args: Map<String, Any?>, result: Result) {
         val currency = args["currency"] as? String ?: return result.success(null)
-        CypienSDK.commerce.trackAddShippingInfo(parseItems(args["items"]), currency,
-                                                (args["value"] as? Number)?.toDouble(),
-                                                args["shippingTier"] as? String)
+        CypienSDK.commerce.addShippingInfo(parseItems(args["items"]), currency,
+                                           (args["value"] as? Number)?.toDouble(),
+                                           args["shippingTier"] as? String)
         result.success(null)
     }
 
@@ -266,26 +268,28 @@ class CypienSDKPlugin : FlutterPlugin, MethodCallHandler {
                            type = parseScreenType(p["type"] as? String ?: "other"))
         }
 
-        val convMap    = map["conversionSettings"] as? Map<String, Any?> ?: emptyMap()
-        val formsRaw   = convMap["forms"] as? List<Map<String, Any?>> ?: emptyList()
+        val convMap = map["conversionSettings"] as? Map<String, Any?> ?: emptyMap()
+
+        val formsRaw = convMap["forms"] as? List<Map<String, Any?>> ?: emptyList()
         val forms = formsRaw.mapNotNull { f ->
             val formId = f["formId"] as? String ?: return@mapNotNull null
             val type   = parseGA4EventType(f["type"] as? String ?: "") ?: return@mapNotNull null
-            CypienFormRule(formId = formId, type = type,
-                           trackFieldDetails = f["trackFieldDetails"] as? Boolean ?: false)
+            CypienFormConversionRule(type = type, formId = formId,
+                name = f["name"] as? String,
+                trackFieldDetails = f["trackFieldDetails"] as? Boolean ?: false)
         }
 
         val convEventsRaw = convMap["conversionEvents"] as? List<Map<String, Any?>> ?: emptyList()
-        val convEvents = convEventsRaw.mapNotNull { c ->
+        val screens = convEventsRaw.mapNotNull { c ->
             val type = parseGA4EventType(c["event"] as? String ?: "") ?: return@mapNotNull null
-            CypienConversionRule(event = type, path = c["path"] as? String,
-                                 matchType = parseMatchType(c["matchType"] as? String))
+            val path = c["path"] as? String ?: return@mapNotNull null
+            CypienScreenConversionRule(type = type, path = path,
+                matchType = parseMatchType(c["matchType"] as? String))
         }
 
         return CypienWorkspaceSettings(
             pageSettings = CypienWorkspacePageSettings(pages = pages),
-            conversionSettings = CypienWorkspaceConversionSettings(conversionEvents = convEvents, forms = forms),
-            networkPattern = map["networkPattern"] as? String
+            conversionSettings = CypienWorkspaceConversionSettings(screens = screens, forms = forms)
         )
     }
 

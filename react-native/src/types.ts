@@ -84,7 +84,8 @@ export interface CypienConfig {
   workspaceId: string;
   apiKey: string;
   endpointURL: string;
-  workspaceSettings: CypienWorkspaceSettings;
+  /** Pass null/undefined to have the SDK fetch settings from the backend automatically. */
+  workspaceSettings?: CypienWorkspaceSettings;
   debugMode?: boolean;
   /** Emit interval in seconds (default 15) */
   emitInterval?: number;

@@ -145,6 +145,7 @@ internal class Emitter(
             put("workspace_id", config.workspaceId)
             put("api_key",      config.apiKey)
             put("device",       mapToJson(io.cypien.sdk.trackers.DeviceTracker.payloadDict(ctx)))
+            put("mobile",       true)
         }
     }
 

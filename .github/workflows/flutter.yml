@@ -2,10 +2,10 @@ name: Flutter SDK
 
 on:
   push:
-    branches: [main]
+    branches: [master]
     paths: ['flutter/**']
   pull_request:
-    branches: [main]
+    branches: [master]
     paths: ['flutter/**']
   release:
     types: [published]

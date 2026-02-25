@@ -2,10 +2,10 @@ name: React Native SDK
 
 on:
   push:
-    branches: [main]
+    branches: [master]
     paths: ['react-native/**']
   pull_request:
-    branches: [main]
+    branches: [master]
     paths: ['react-native/**']
   release:
     types: [published]

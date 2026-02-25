@@ -146,7 +146,8 @@ class CypienConfig {
   final String workspaceId;
   final String apiKey;
   final String endpointURL;
-  final CypienWorkspaceSettings workspaceSettings;
+  /// Pass null to have the SDK fetch settings from the backend automatically.
+  final CypienWorkspaceSettings? workspaceSettings;
   final bool debugMode;
   final int emitInterval;
   final bool autoInterceptNetwork;
@@ -155,7 +156,7 @@ class CypienConfig {
     required this.workspaceId,
     required this.apiKey,
     required this.endpointURL,
-    required this.workspaceSettings,
+    this.workspaceSettings,
     this.debugMode = false,
     this.emitInterval = 15,
     this.autoInterceptNetwork = false,
@@ -165,7 +166,8 @@ class CypienConfig {
         'workspaceId': workspaceId,
         'apiKey': apiKey,
         'endpointURL': endpointURL,
-        'workspaceSettings': workspaceSettings.toMap(),
+        if (workspaceSettings != null)
+          'workspaceSettings': workspaceSettings!.toMap(),
         'debugMode': debugMode,
         'emitInterval': emitInterval,
         'autoInterceptNetwork': autoInterceptNetwork,

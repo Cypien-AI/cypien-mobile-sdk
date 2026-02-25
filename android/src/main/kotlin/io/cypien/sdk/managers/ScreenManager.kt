@@ -23,7 +23,7 @@ internal class ScreenManager(private val config: CypienConfig) {
     // MARK: - Track
 
     fun trackScreen(screenName: String, title: String?, params: Map<String, Any>?) {
-        val settings = config.workspaceSettings.pageSettings
+        val settings = CypienSDK.workspaceSettings.pageSettings
 
         val isExcluded = settings.excludePaths.any { matchPath(screenName, it, CypienPathMatchType.REGEX) }
         if (isExcluded) { log("Excluded: $screenName"); return }
@@ -65,7 +65,7 @@ internal class ScreenManager(private val config: CypienConfig) {
     // MARK: - Screen type resolution
 
     fun resolveScreenType(screenName: String): CypienScreenType {
-        val rule = config.workspaceSettings.pageSettings.pages
+        val rule = CypienSDK.workspaceSettings.pageSettings.pages
             .firstOrNull { matchPath(screenName, it.path, it.matchType) }
         return rule?.type ?: CypienScreenType.OTHER
     }
@@ -89,7 +89,7 @@ internal class ScreenManager(private val config: CypienConfig) {
     // MARK: - Conversion rule checks
 
     private fun checkScreenConversionRules(screenName: String) {
-        config.workspaceSettings.conversionSettings.screens.forEach { rule ->
+        CypienSDK.workspaceSettings.conversionSettings.screens.forEach { rule ->
             if (matchPath(screenName, rule.path, rule.matchType)) {
                 log("Auto-conversion: $screenName → ${rule.type.value}")
                 conversionManager?.track(rule.type.value, mapOf("screen_name" to screenName))
@@ -98,7 +98,7 @@ internal class ScreenManager(private val config: CypienConfig) {
     }
 
     fun trackElementTap(elementId: String, params: Map<String, Any>? = null) {
-        config.workspaceSettings.conversionSettings.elements.forEach { rule ->
+        CypienSDK.workspaceSettings.conversionSettings.elements.forEach { rule ->
             if (rule.elementId == elementId) {
                 val merged = mutableMapOf<String, Any>("element_id" to elementId)
                 params?.let { merged.putAll(it) }
@@ -108,7 +108,7 @@ internal class ScreenManager(private val config: CypienConfig) {
     }
 
     fun checkNetworkPattern(url: String) {
-        config.workspaceSettings.conversionSettings.networkPatterns.forEach { rule ->
+        CypienSDK.workspaceSettings.conversionSettings.networkPatterns.forEach { rule ->
             if (matchPath(url, rule.urlPattern, CypienPathMatchType.CONTAINS)) {
                 rule.type?.let { conversionManager?.track(it.value, mapOf("network_url" to url)) }
             }

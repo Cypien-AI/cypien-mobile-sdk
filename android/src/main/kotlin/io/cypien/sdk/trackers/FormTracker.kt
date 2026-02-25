@@ -122,12 +122,10 @@ object FormTracker {
     }
 
     private fun isRegisteredFormId(formId: String): Boolean =
-        CypienSDK.config?.workspaceSettings?.conversionSettings?.forms
-            ?.any { it.formId == formId } == true
+        CypienSDK.workspaceSettings.conversionSettings.forms.any { it.formId == formId }
 
     private fun findRule(formId: String) =
-        CypienSDK.config?.workspaceSettings?.conversionSettings?.forms
-            ?.firstOrNull { it.formId == formId }
+        CypienSDK.workspaceSettings.conversionSettings.forms.firstOrNull { it.formId == formId }
 }
 
 // resource ID stub (in a real build this comes from R.id)

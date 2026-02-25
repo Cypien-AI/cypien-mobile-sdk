@@ -12,6 +12,10 @@ import io.cypien.sdk.processors.ProcessorManager
 import io.cypien.sdk.storage.StorageProvider
 import io.cypien.sdk.trackers.*
 import android.net.Uri
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * Main entry point for the Cypien Android SDK.
@@ -31,6 +35,7 @@ object CypienSDK {
     @Volatile private var config: CypienConfig? = null
     @Volatile var isInitialized: Boolean = false
         private set
+    @Volatile private var application: Application? = null
 
     internal var storage: StorageProvider? = null
     internal var sessionManager: SessionManager? = null
@@ -38,29 +43,50 @@ object CypienSDK {
     internal var conversionManager: ConversionManager? = null
     internal var emitter: Emitter? = null
 
+    /** Resolved workspace settings — starts as provided or cached, refreshed in background. */
+    @Volatile internal var workspaceSettings: CypienWorkspaceSettings = CypienWorkspaceSettings.empty
+
+    private val sdkScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
     // MARK: - Initialize
 
     /**
      * Initialize the SDK. Must be called from [Application.onCreate].
      * @param application Application context (never use Activity context here)
-     * @param config Full SDK configuration
+     * @param config Full SDK configuration. If [CypienConfig.workspaceSettings] is null,
+     *   the SDK fetches settings from the backend automatically using cached settings
+     *   from the previous launch while the network request is in flight (stale-while-revalidate).
      */
     fun initialize(application: Application, config: CypienConfig) {
         if (isInitialized) { log("SDK already initialized — skipping."); return }
+        this.application = application
 
         if (Environment.shouldSuppressTracking(application)) {
             Log.i("CypienSDK", "Tracking suppressed in ${Environment.describe(application)} environment.")
             return
         }
 
-        this.config = config
         val ctx = application.applicationContext
 
+        // ── Resolve workspace settings (stale-while-revalidate) ───────────────
+        val fetcher = WorkspaceSettingsFetcher(
+            workspaceId  = config.workspaceId,
+            endpointURL  = config.endpointURL.toString(),
+            prefs        = ctx.getSharedPreferences("io.cypien.sdk", Context.MODE_PRIVATE)
+        )
+        val initial = config.workspaceSettings
+            ?: fetcher.cachedSettings()
+            ?: CypienWorkspaceSettings.empty
+        workspaceSettings = initial
+
+        val resolvedConfig = config.resolved(initial)
+        this.config = resolvedConfig
+
         val storage      = StorageProvider(ctx)
-        val sessionMgr   = SessionManager(storage, config)
-        val screenMgr    = ScreenManager(config)
-        val emitter      = Emitter(ctx, config, storage)
-        val conversionMgr = ConversionManager(config, storage, sessionMgr, screenMgr, emitter)
+        val sessionMgr   = SessionManager(storage, resolvedConfig)
+        val screenMgr    = ScreenManager(resolvedConfig)
+        val emitter      = Emitter(ctx, resolvedConfig, storage)
+        val conversionMgr = ConversionManager(resolvedConfig, storage, sessionMgr, screenMgr, emitter)
 
         this.storage          = storage
         this.sessionManager   = sessionMgr
@@ -79,6 +105,7 @@ object CypienSDK {
 
         // Trackers
         TouchTracker.start()
+        ScrollTracker.start()
         FormTracker.start(application)
         ErrorTracker.start(ctx)
         if (config.autoInterceptNetwork) NetworkInterceptor.register()
@@ -88,6 +115,15 @@ object CypienSDK {
 
         isInitialized = true
         log("SDK initialized. workspaceId=${config.workspaceId}")
+
+        // ── Background settings refresh ────────────────────────────────────────
+        if (config.workspaceSettings == null && !fetcher.isCacheFresh) {
+            sdkScope.launch {
+                val fresh = fetcher.fetch() ?: return@launch
+                workspaceSettings = fresh
+                log("WorkspaceSettings refreshed from remote.")
+            }
+        }
     }
 
     // MARK: - Screen Tracking
@@ -202,8 +238,9 @@ object CypienSDK {
     /** Stop all tracking immediately. Persists across app restarts. */
     fun optOut() {
         storage?.prefs?.setString(OPT_OUT_KEY, "true")
-        emitter?.cancelPending()
+        emitter?.stopPeriodicEmit()
         TouchTracker.stop()
+        ScrollTracker.stop()
         FormTracker.stop()
         log("User opted out — tracking stopped.")
     }
@@ -213,6 +250,8 @@ object CypienSDK {
         storage?.prefs?.setString(OPT_OUT_KEY, "false")
         if (!isInitialized) return
         TouchTracker.start()
+        ScrollTracker.start()
+        application?.let { FormTracker.start(it) }
         emitter?.startPeriodicEmit()
         log("User opted in — tracking resumed.")
     }
@@ -295,5 +334,13 @@ object CypienCommerceAPI {
         paymentMethod: String? = null
     ) {
         CypienSDK.conversionManager?.trackPurchase(transactionId, items, currency, value, tax, shipping, coupon, paymentMethod)
+    }
+
+    fun addPaymentInfo(items: List<CypienItem>, currency: String = "USD", value: Double? = null, paymentType: String? = null) {
+        CypienSDK.conversionManager?.trackAddPaymentInfo(items, currency, value, paymentType)
+    }
+
+    fun addShippingInfo(items: List<CypienItem>, currency: String = "USD", value: Double? = null, shippingTier: String? = null) {
+        CypienSDK.conversionManager?.trackAddShippingInfo(items, currency, value, shippingTier)
     }
 }

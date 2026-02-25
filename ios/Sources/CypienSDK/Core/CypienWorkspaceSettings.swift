@@ -19,6 +19,12 @@ public struct CypienWorkspaceSettings {
         self.pageSettings = pageSettings
         self.conversionSettings = conversionSettings
     }
+
+    /// Empty settings — used as initial value while remote fetch is in flight.
+    public static let empty = CypienWorkspaceSettings(
+        pageSettings: CypienWorkspacePageSettings(excludePaths: [], pages: []),
+        conversionSettings: CypienWorkspaceConversionSettings()
+    )
 }
 
 // MARK: - Page Settings

@@ -2,10 +2,10 @@ name: iOS SDK
 
 on:
   push:
-    branches: [main]
+    branches: [master]
     paths: ['ios/**']
   pull_request:
-    branches: [main]
+    branches: [master]
     paths: ['ios/**']
   release:
     types: [published]

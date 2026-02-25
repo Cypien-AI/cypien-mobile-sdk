@@ -28,12 +28,19 @@ public final class CypienSDK {
     internal var emitter: Emitter?
     internal var storage: StorageProvider?
 
+    /// Resolved workspace settings — starts as provided value or cached, then
+    /// refreshed from remote in the background (stale-while-revalidate).
+    internal private(set) var workspaceSettings: CypienWorkspaceSettings = .empty
+
     // MARK: - Initialize
 
     /// Initialize the SDK. Must be called before any tracking.
     /// Typically called in `application(_:didFinishLaunchingWithOptions:)`.
     ///
-    /// - Parameter config: Full SDK configuration including workspace settings.
+    /// - Parameter config: SDK configuration. If `workspaceSettings` is nil the SDK
+    ///   fetches them from `{endpointURL host}/script/workspace/conversion-settings`
+    ///   automatically, using cached settings from the previous launch while the
+    ///   network request is in flight.
     public func initialize(config: CypienConfig) {
         guard !isInitialized else {
             log("SDK already initialized — skipping.")
@@ -46,14 +53,26 @@ public final class CypienSDK {
             return
         }
 
-        self.config = config
+        // ── Resolve workspace settings (stale-while-revalidate) ───────────────
+        let fetcher = WorkspaceSettingsFetcher(
+            workspaceId: config.workspaceId,
+            endpointURL: config.endpointURL
+        )
+        let initial = config.workspaceSettings
+            ?? fetcher.cachedSettings()
+            ?? .empty
+        self.workspaceSettings = initial
+
+        // Build a resolved config with the initial settings for managers
+        let resolvedConfig = config.resolved(with: initial)
+        self.config = resolvedConfig
 
         let storage = StorageProvider()
-        let sessionMgr = SessionManager(storage: storage, config: config)
-        let screenMgr = ScreenManager(config: config)
-        let emitter = Emitter(config: config, storage: storage)
+        let sessionMgr = SessionManager(storage: storage, config: resolvedConfig)
+        let screenMgr = ScreenManager(config: resolvedConfig)
+        let emitter = Emitter(config: resolvedConfig, storage: storage)
         let conversionMgr = ConversionManager(
-            config: config,
+            config: resolvedConfig,
             storage: storage,
             sessionManager: sessionMgr,
             screenManager: screenMgr,
@@ -76,7 +95,7 @@ public final class CypienSDK {
         ErrorTracker.shared.start()
 
         // Network interceptor (opt-in only)
-        if CypienConfig.autoInterceptNetwork {
+        if resolvedConfig.autoInterceptNetwork {
             NetworkInterceptor.register()
         }
 
@@ -85,6 +104,18 @@ public final class CypienSDK {
 
         isInitialized = true
         log("SDK initialized. workspaceId=\(config.workspaceId) env=\(Environment.description)")
+
+        // ── Background settings refresh ────────────────────────────────────────
+        // Skip fetch if settings were provided manually or cache is still fresh
+        if config.workspaceSettings == nil && !fetcher.isCacheFresh {
+            Task.detached(priority: .utility) { [weak self] in
+                guard let fresh = await fetcher.fetch() else { return }
+                await MainActor.run { [weak self] in
+                    self?.workspaceSettings = fresh
+                    self?.log("WorkspaceSettings refreshed from remote.")
+                }
+            }
+        }
     }
 
     // MARK: - Screen Tracking
@@ -381,5 +412,27 @@ public struct CypienCommerceAPI {
             coupon: coupon,
             paymentMethod: paymentMethod
         )
+    }
+
+    // MARK: add_payment_info
+
+    public func addPaymentInfo(
+        items: [CypienItem],
+        currency: String = "USD",
+        value: Double? = nil,
+        paymentType: String? = nil
+    ) {
+        sdk?.conversionManager?.trackAddPaymentInfo(items: items, currency: currency, value: value, paymentType: paymentType)
+    }
+
+    // MARK: add_shipping_info
+
+    public func addShippingInfo(
+        items: [CypienItem],
+        currency: String = "USD",
+        value: Double? = nil,
+        shippingTier: String? = nil
+    ) {
+        sdk?.conversionManager?.trackAddShippingInfo(items: items, currency: currency, value: value, shippingTier: shippingTier)
     }
 }

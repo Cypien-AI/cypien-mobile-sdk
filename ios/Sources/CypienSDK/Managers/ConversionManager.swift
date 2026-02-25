@@ -299,6 +299,26 @@ internal final class ConversionManager {
         track(event: "purchase", parameters: params)
     }
 
+    func trackAddPaymentInfo(items: [CypienItem], currency: String, value: Double?, paymentType: String?) {
+        var params: [String: Any] = [
+            "currency": currency,
+            "items": items.map { itemToDict($0) }
+        ]
+        if let v = value       { params["value"] = v }
+        if let p = paymentType { params["payment_type"] = p }
+        track(event: "add_payment_info", parameters: params)
+    }
+
+    func trackAddShippingInfo(items: [CypienItem], currency: String, value: Double?, shippingTier: String?) {
+        var params: [String: Any] = [
+            "currency": currency,
+            "items": items.map { itemToDict($0) }
+        ]
+        if let v = value        { params["value"] = v }
+        if let s = shippingTier { params["shipping_tier"] = s }
+        track(event: "add_shipping_info", parameters: params)
+    }
+
     // MARK: - Session event listener
 
     @objc private func onSessionStarted(_ notification: Notification) {

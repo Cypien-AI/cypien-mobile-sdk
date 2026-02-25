@@ -59,7 +59,7 @@ Server deploy edildikten sonra SDK'yı endpointURL ile initialize et:
 let config = CypienConfig(
     workspaceId: "ws_yourid",
     apiKey: "ak_yoursecretkey",
-    endpointURL: URL(string: "https://your-server.com/v1/events")!,
+    endpointURL: URL(string: "https://client-watch.cypien.ai/user-watch/register")!,
     workspaceSettings: settings
 )
 CypienSDK.shared.initialize(config: config)
@@ -70,7 +70,7 @@ CypienSDK.shared.initialize(config: config)
 val config = CypienConfig(
     workspaceId = "ws_yourid",
     apiKey = "ak_yoursecretkey",
-    endpointURL = "https://your-server.com/v1/events",
+    endpointURL = "https://client-watch.cypien.ai/user-watch/register",
     workspaceSettings = settings
 )
 CypienSDK.initialize(application, config)
@@ -81,7 +81,7 @@ CypienSDK.initialize(application, config)
 await initialize({
   workspaceId: 'ws_yourid',
   apiKey: 'ak_yoursecretkey',
-  endpointURL: 'https://your-server.com/v1/events',
+  endpointURL: 'https://client-watch.cypien.ai/user-watch/register',
   workspaceSettings: settings,
 });
 ```
@@ -91,7 +91,7 @@ await initialize({
 await initialize(CypienConfig(
   workspaceId: 'ws_yourid',
   apiKey: 'ak_yoursecretkey',
-  endpointURL: 'https://your-server.com/v1/events',
+  endpointURL: 'https://client-watch.cypien.ai/user-watch/register',
   workspaceSettings: settings,
 ));
 ```

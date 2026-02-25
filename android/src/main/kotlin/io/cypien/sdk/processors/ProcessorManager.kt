@@ -2,6 +2,8 @@ package io.cypien.sdk.processors
 
 import io.cypien.sdk.core.CypienSDK
 import io.cypien.sdk.core.CypienTouchType
+import io.cypien.sdk.trackers.TouchTracker
+import io.cypien.sdk.trackers.ScrollTracker
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -89,8 +91,8 @@ internal object ProcessorManager {
             val sessionMgr = CypienSDK.sessionManager ?: return
 
             val screens = screenMgr.screenHistory
-            val touches = CypienSDK.touchTracker?.touches   ?: emptyList()
-            val scrolls = CypienSDK.scrollTracker?.scrolls  ?: emptyList()
+            val touches = TouchTracker.getTracks()
+            val scrolls = ScrollTracker.getTracks()
             val events  = synchronized(this) { eventHistory.toList() }
 
             // Segment — incremental update

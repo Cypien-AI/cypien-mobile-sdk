@@ -125,7 +125,7 @@ internal class ConversionManager(
     }
 
     fun trackFormSubmit(formId: String, formName: String?, fields: Map<String, String>?) {
-        val rule = config.workspaceSettings.conversionSettings.forms.firstOrNull { it.formId == formId }
+        val rule = CypienSDK.workspaceSettings.conversionSettings.forms.firstOrNull { it.formId == formId }
         val params = mutableMapOf<String, Any>("form_id" to formId)
         formName?.let { params["form_name"] = it }
         if (rule?.trackFieldDetails == true) fields?.let { params["form_fields"] = it }
@@ -190,6 +190,20 @@ internal class ConversionManager(
         coupon?.let        { p["coupon"]       = it }
         paymentMethod?.let { p["payment_type"] = it }
         track("purchase", p)
+    }
+
+    fun trackAddPaymentInfo(items: List<CypienItem>, currency: String, value: Double?, paymentType: String?) {
+        val p = mutableMapOf<String, Any>("currency" to currency, "items" to items.map { it.toMap() })
+        value?.let       { p["value"]        = it }
+        paymentType?.let { p["payment_type"] = it }
+        track("add_payment_info", p)
+    }
+
+    fun trackAddShippingInfo(items: List<CypienItem>, currency: String, value: Double?, shippingTier: String?) {
+        val p = mutableMapOf<String, Any>("currency" to currency, "items" to items.map { it.toMap() })
+        value?.let        { p["value"]         = it }
+        shippingTier?.let { p["shipping_tier"] = it }
+        track("add_shipping_info", p)
     }
 
     private fun log(msg: String) = io.cypien.sdk.core.CypienSDK.log("[ConversionManager] $msg")

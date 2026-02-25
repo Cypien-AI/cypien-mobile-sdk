@@ -4,7 +4,15 @@ package io.cypien.sdk.core
 data class CypienWorkspaceSettings(
     val pageSettings: CypienWorkspacePageSettings,
     val conversionSettings: CypienWorkspaceConversionSettings
-)
+) {
+    companion object {
+        /** Empty settings — used as initial value while remote fetch is in flight. */
+        val empty = CypienWorkspaceSettings(
+            pageSettings = CypienWorkspacePageSettings(pages = emptyList()),
+            conversionSettings = CypienWorkspaceConversionSettings()
+        )
+    }
+}
 
 // ── Page settings ─────────────────────────────────────────────────────────────
 

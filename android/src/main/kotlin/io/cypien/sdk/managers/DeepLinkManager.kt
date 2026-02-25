@@ -57,8 +57,8 @@ internal object DeepLinkManager {
     private fun checkOverrideRules(uri: Uri) {
         val path = uri.path ?: return
         val screenMgr = CypienSDK.screenManager ?: return
-        val rule = CypienSDK.config?.workspaceSettings?.pageSettings?.pages
-            ?.firstOrNull { screenMgr.matchPath(path, it.path, it.matchType) } ?: return
+        val rule = CypienSDK.workspaceSettings.pageSettings.pages
+            .firstOrNull { screenMgr.matchPath(path, it.path, it.matchType) } ?: return
 
         CypienSDK.log("[DeepLinkManager] Matched rule: ${rule.path} → ${rule.type}")
         val params = uri.queryParameterNames.associateWith { uri.getQueryParameter(it) as Any }

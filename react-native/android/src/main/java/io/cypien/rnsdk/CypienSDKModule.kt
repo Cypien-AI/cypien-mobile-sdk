@@ -21,17 +21,18 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
         val workspaceId = config.getString("workspaceId") ?: return
         val apiKey      = config.getString("apiKey")      ?: return
         val endpointURL = config.getString("endpointURL") ?: return
-        val wsMap       = config.getMap("workspaceSettings") ?: return
 
-        val workspaceSettings = parseWorkspaceSettings(wsMap)
+        val workspaceSettings = config.getMap("workspaceSettings")
+            ?.let { parseWorkspaceSettings(it) }
+
         val sdkConfig = CypienConfig(
-            workspaceId       = workspaceId,
-            apiKey            = apiKey,
-            endpointURL       = endpointURL,
-            workspaceSettings = workspaceSettings,
-            debugMode         = if (config.hasKey("debugMode"))    config.getBoolean("debugMode")    else false,
-            emitInterval      = if (config.hasKey("emitInterval")) config.getDouble("emitInterval").toLong() else 15L,
-            autoInterceptNetwork = if (config.hasKey("autoInterceptNetwork")) config.getBoolean("autoInterceptNetwork") else false
+            workspaceId          = workspaceId,
+            apiKey               = apiKey,
+            endpointURL          = endpointURL,
+            workspaceSettings    = workspaceSettings,
+            debugMode            = if (config.hasKey("debugMode"))             config.getBoolean("debugMode")             else false,
+            emitInterval         = if (config.hasKey("emitInterval"))          config.getDouble("emitInterval").toLong()  else 15L,
+            autoInterceptNetwork = if (config.hasKey("autoInterceptNetwork"))  config.getBoolean("autoInterceptNetwork")  else false
         )
         CypienSDK.initialize(reactApplicationContext.applicationContext
             .let { it as android.app.Application }, sdkConfig)
@@ -76,7 +77,7 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
     // MARK: - Session
 
     @ReactMethod
-    fun forceNewSession() = CypienSDK.forceNewSession()
+    fun forceNewSession() = CypienSDK.startNewSession()
 
     // MARK: - Search
 
@@ -109,39 +110,39 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun trackViewItem(item: ReadableMap, currency: String, value: Double?, extraParams: ReadableMap?) {
-        CypienSDK.commerce.trackViewItem(
+        CypienSDK.commerce.viewItem(
             parseItem(item), currency, value,
             extraParams?.toHashMap() as? Map<String, Any>)
     }
 
     @ReactMethod
     fun trackViewItemList(items: ReadableArray, listName: String?, listId: String?) {
-        CypienSDK.commerce.trackViewItemList(parseItems(items), listName, listId)
+        CypienSDK.commerce.viewItemList(parseItems(items), listName, listId)
     }
 
     @ReactMethod
     fun trackSelectItem(item: ReadableMap, listName: String?) {
-        CypienSDK.commerce.trackSelectItem(parseItem(item), listName)
+        CypienSDK.commerce.selectItem(parseItem(item), listName)
     }
 
     @ReactMethod
     fun trackAddToCart(item: ReadableMap, currency: String, value: Double?) {
-        CypienSDK.commerce.trackAddToCart(parseItem(item), currency, value)
+        CypienSDK.commerce.addToCart(parseItem(item), currency, value)
     }
 
     @ReactMethod
     fun trackRemoveFromCart(item: ReadableMap, currency: String, value: Double?) {
-        CypienSDK.commerce.trackRemoveFromCart(parseItem(item), currency, value)
+        CypienSDK.commerce.removeFromCart(parseItem(item), currency, value)
     }
 
     @ReactMethod
     fun trackViewCart(items: ReadableArray, currency: String, value: Double?) {
-        CypienSDK.commerce.trackViewCart(parseItems(items), currency, value)
+        CypienSDK.commerce.viewCart(parseItems(items), currency, value)
     }
 
     @ReactMethod
     fun trackBeginCheckout(items: ReadableArray, currency: String, value: Double?, coupon: String?) {
-        CypienSDK.commerce.trackBeginCheckout(parseItems(items), currency, value, coupon)
+        CypienSDK.commerce.beginCheckout(parseItems(items), currency, value, coupon)
     }
 
     @ReactMethod
@@ -149,19 +150,19 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
         transactionId: String, items: ReadableArray, currency: String, value: Double,
         tax: Double?, shipping: Double?, coupon: String?, paymentMethod: String?
     ) {
-        CypienSDK.commerce.trackPurchase(
+        CypienSDK.commerce.purchase(
             transactionId, parseItems(items), currency, value,
             tax, shipping, coupon, paymentMethod)
     }
 
     @ReactMethod
     fun trackAddPaymentInfo(items: ReadableArray, currency: String, value: Double?, paymentType: String?) {
-        CypienSDK.commerce.trackAddPaymentInfo(parseItems(items), currency, value, paymentType)
+        CypienSDK.commerce.addPaymentInfo(parseItems(items), currency, value, paymentType)
     }
 
     @ReactMethod
     fun trackAddShippingInfo(items: ReadableArray, currency: String, value: Double?, shippingTier: String?) {
-        CypienSDK.commerce.trackAddShippingInfo(parseItems(items), currency, value, shippingTier)
+        CypienSDK.commerce.addShippingInfo(parseItems(items), currency, value, shippingTier)
     }
 
     // MARK: - Private helpers
@@ -200,37 +201,35 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
         }
 
         val convMap  = map.getMap("conversionSettings")
+
         val formsArr = convMap?.getArray("forms")
-        val forms = mutableListOf<CypienFormRule>()
+        val forms = mutableListOf<CypienFormConversionRule>()
         if (formsArr != null) {
             for (i in 0 until formsArr.size()) {
                 val f = formsArr.getMap(i) ?: continue
                 val formId = f.getString("formId") ?: continue
                 val type   = parseGA4EventType(f.getString("type") ?: "") ?: continue
                 val trackFields = if (f.hasKey("trackFieldDetails")) f.getBoolean("trackFieldDetails") else false
-                forms += CypienFormRule(formId = formId, type = type, trackFieldDetails = trackFields)
+                forms += CypienFormConversionRule(type = type, formId = formId,
+                    name = f.getString("name"), trackFieldDetails = trackFields)
             }
         }
 
         val convEventsArr = convMap?.getArray("conversionEvents")
-        val convEvents = mutableListOf<CypienConversionRule>()
+        val screens = mutableListOf<CypienScreenConversionRule>()
         if (convEventsArr != null) {
             for (i in 0 until convEventsArr.size()) {
                 val c = convEventsArr.getMap(i) ?: continue
                 val event = parseGA4EventType(c.getString("event") ?: "") ?: continue
-                convEvents += CypienConversionRule(
-                    event = event,
-                    path = c.getString("path"),
-                    matchType = parseMatchType(c.getString("matchType"))
-                )
+                val path  = c.getString("path") ?: continue
+                screens += CypienScreenConversionRule(type = event, path = path,
+                    matchType = parseMatchType(c.getString("matchType")))
             }
         }
 
         return CypienWorkspaceSettings(
             pageSettings = CypienWorkspacePageSettings(pages = pages),
-            conversionSettings = CypienWorkspaceConversionSettings(
-                conversionEvents = convEvents, forms = forms),
-            networkPattern = map.getString("networkPattern")
+            conversionSettings = CypienWorkspaceConversionSettings(screens = screens, forms = forms)
         )
     }
 
