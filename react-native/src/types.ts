@@ -1,0 +1,115 @@
+// ── Enums ─────────────────────────────────────────────────────────────────────
+
+export type CypienPathMatchType =
+  | 'contains'
+  | 'exact'
+  | 'startsWith'
+  | 'endsWith'
+  | 'regex';
+
+export type CypienScreenType =
+  | 'detail'
+  | 'list'
+  | 'cart'
+  | 'checkout'
+  | 'search'
+  | 'home'
+  | 'form'
+  | 'other';
+
+export type CypienGA4EventType =
+  | 'purchase'
+  | 'begin_checkout'
+  | 'add_to_cart'
+  | 'remove_from_cart'
+  | 'view_cart'
+  | 'view_item'
+  | 'view_item_list'
+  | 'select_item'
+  | 'add_payment_info'
+  | 'add_shipping_info'
+  | 'add_to_wishlist'
+  | 'sign_up'
+  | 'login'
+  | 'search'
+  | 'share'
+  | 'generate_lead'
+  | 'form_start'
+  | 'form_submit'
+  | 'form_input_fill'
+  | 'screen_view'
+  | 'element_tap';
+
+// ── Workspace settings ─────────────────────────────────────────────────────
+
+export interface CypienPageRule {
+  path: string;
+  matchType: CypienPathMatchType;
+  type: CypienScreenType;
+  /** GA4 event to fire automatically on matching screen */
+  autoEvent?: CypienGA4EventType;
+}
+
+export interface CypienFormRule {
+  formId: string;
+  type: CypienGA4EventType;
+  trackFieldDetails?: boolean;
+}
+
+export interface CypienConversionRule {
+  event: CypienGA4EventType;
+  path?: string;
+  matchType?: CypienPathMatchType;
+}
+
+export interface CypienWorkspacePageSettings {
+  pages: CypienPageRule[];
+}
+
+export interface CypienWorkspaceConversionSettings {
+  conversionEvents: CypienConversionRule[];
+  forms: CypienFormRule[];
+}
+
+export interface CypienWorkspaceSettings {
+  pageSettings: CypienWorkspacePageSettings;
+  conversionSettings: CypienWorkspaceConversionSettings;
+  /** URL pattern for automatic network tracking (opt-in) */
+  networkPattern?: string;
+}
+
+// ── Config ─────────────────────────────────────────────────────────────────
+
+export interface CypienConfig {
+  workspaceId: string;
+  apiKey: string;
+  endpointURL: string;
+  workspaceSettings: CypienWorkspaceSettings;
+  debugMode?: boolean;
+  /** Emit interval in seconds (default 15) */
+  emitInterval?: number;
+  /** Automatically intercept network requests (default false) */
+  autoInterceptNetwork?: boolean;
+}
+
+// ── E-Commerce ─────────────────────────────────────────────────────────────
+
+export interface CypienItem {
+  itemId: string;
+  itemName: string;
+  currency?: string;
+  price?: number;
+  quantity?: number;
+  itemBrand?: string;
+  itemCategory?: string;
+  itemVariant?: string;
+  index?: number;
+  itemListId?: string;
+  itemListName?: string;
+  discount?: number;
+  coupon?: string;
+}
+
+// ── Params ─────────────────────────────────────────────────────────────────
+
+export type Params = Record<string, string | number | boolean | null>;
