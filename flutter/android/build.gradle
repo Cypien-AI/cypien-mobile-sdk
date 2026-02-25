@@ -1,0 +1,31 @@
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+
+android {
+    compileSdkVersion 34
+    namespace 'io.cypien.flutter'
+
+    defaultConfig {
+        minSdkVersion 21
+        targetSdkVersion 34
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    kotlinOptions { jvmTarget = "1.8" }
+}
+
+repositories {
+    mavenCentral()
+    google()
+}
+
+dependencies {
+    // Flutter embedding — provided by the host app
+    compileOnly 'io.flutter:flutter_embedding_release:+'
+    // Cypien native Android SDK (local project)
+    implementation project(':cypien-sdk-android')
+}

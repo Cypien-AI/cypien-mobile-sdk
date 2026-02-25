@@ -1,0 +1,26 @@
+name: cypien_sdk
+description: Cypien CRO SDK — Flutter thin wrapper over native iOS/Android implementations.
+version: 1.0.0
+homepage: https://cypien.io
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+  flutter: ">=3.10.0"
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: io.cypien.flutter
+        pluginClass: CypienSDKPlugin
+      ios:
+        pluginClass: CypienSDKPlugin
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
