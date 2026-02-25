@@ -68,6 +68,9 @@ public final class CypienSDK {
         ScrollTracker.shared.start()
         FormTracker.shared.start()
 
+        // Start processors
+        ProcessorManager.shared.start()
+
         isInitialized = true
         log("SDK initialized. workspaceId=\(config.workspaceId)")
     }

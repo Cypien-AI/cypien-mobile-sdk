@@ -87,6 +87,9 @@ internal final class ConversionManager {
 
         sessionManager.updateEngagementTime()
 
+        // Register event for conversion intent calculation
+        ProcessorManager.shared.registerEvent(event)
+
         routeToTier(event: event, payload: payload)
     }
 
@@ -128,6 +131,10 @@ internal final class ConversionManager {
         if let userProps = storage.getUserProperties() {
             payload["user_properties"] = userProps
         }
+
+        // Attach latest segment/pattern/risk scores
+        let analytics = ProcessorManager.shared.analyticsPayload()
+        analytics.forEach { payload[$0.key] = $0.value }
 
         parameters?.forEach { payload[$0.key] = $0.value }
 
