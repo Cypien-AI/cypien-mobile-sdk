@@ -40,6 +40,12 @@ public final class CypienSDK {
             return
         }
 
+        // Suppress tracking on simulator / test environment (mirror: bot detection on web)
+        if Environment.shouldSuppressTracking {
+            print("[CypienSDK] Tracking suppressed in \(Environment.description) environment.")
+            return
+        }
+
         self.config = config
 
         let storage = StorageProvider()
@@ -67,12 +73,18 @@ public final class CypienSDK {
         TouchTracker.shared.start()
         ScrollTracker.shared.start()
         FormTracker.shared.start()
+        ErrorTracker.shared.start()
+
+        // Network interceptor (opt-in only)
+        if CypienConfig.autoInterceptNetwork {
+            NetworkInterceptor.register()
+        }
 
         // Start processors
         ProcessorManager.shared.start()
 
         isInitialized = true
-        log("SDK initialized. workspaceId=\(config.workspaceId)")
+        log("SDK initialized. workspaceId=\(config.workspaceId) env=\(Environment.description)")
     }
 
     // MARK: - Screen Tracking
