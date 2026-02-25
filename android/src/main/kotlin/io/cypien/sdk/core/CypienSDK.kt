@@ -1,0 +1,252 @@
+package io.cypien.sdk.core
+
+import android.app.Application
+import android.content.Context
+import android.util.Log
+import io.cypien.sdk.emitters.Emitter
+import io.cypien.sdk.managers.ConversionManager
+import io.cypien.sdk.managers.DeepLinkManager
+import io.cypien.sdk.managers.ScreenManager
+import io.cypien.sdk.managers.SessionManager
+import io.cypien.sdk.processors.ProcessorManager
+import io.cypien.sdk.storage.StorageProvider
+import io.cypien.sdk.trackers.*
+import android.net.Uri
+
+/**
+ * Main entry point for the Cypien Android SDK.
+ * Android equivalent of iOS `CypienSDK`.
+ *
+ * Usage:
+ * ```kotlin
+ * CypienSDK.initialize(application, config)
+ * CypienSDK.trackScreen("ProductDetail")
+ * CypienSDK.track("add_to_cart", mapOf("item_id" to "SKU-123"))
+ * ```
+ */
+object CypienSDK {
+
+    // MARK: - Internal state
+
+    @Volatile private var config: CypienConfig? = null
+    @Volatile var isInitialized: Boolean = false
+        private set
+
+    internal var storage: StorageProvider? = null
+    internal var sessionManager: SessionManager? = null
+    internal var screenManager: ScreenManager? = null
+    internal var conversionManager: ConversionManager? = null
+    internal var emitter: Emitter? = null
+
+    // MARK: - Initialize
+
+    /**
+     * Initialize the SDK. Must be called from [Application.onCreate].
+     * @param application Application context (never use Activity context here)
+     * @param config Full SDK configuration
+     */
+    fun initialize(application: Application, config: CypienConfig) {
+        if (isInitialized) { log("SDK already initialized — skipping."); return }
+
+        if (Environment.shouldSuppressTracking(application)) {
+            Log.i("CypienSDK", "Tracking suppressed in ${Environment.describe(application)} environment.")
+            return
+        }
+
+        this.config = config
+        val ctx = application.applicationContext
+
+        val storage      = StorageProvider(ctx)
+        val sessionMgr   = SessionManager(storage, config)
+        val screenMgr    = ScreenManager(config)
+        val emitter      = Emitter(ctx, config, storage)
+        val conversionMgr = ConversionManager(config, storage, sessionMgr, screenMgr, emitter)
+
+        this.storage          = storage
+        this.sessionManager   = sessionMgr
+        this.screenManager    = screenMgr
+        this.conversionManager = conversionMgr
+        this.emitter          = emitter
+
+        // Wire back-reference
+        screenMgr.setConversionManager(conversionMgr)
+
+        sessionMgr.startSession()
+        emitter.startPeriodicEmit()
+
+        // Lifecycle observer — foreground/background detection
+        AppLifecycleObserver.register(application)
+
+        // Trackers
+        TouchTracker.start()
+        FormTracker.start(application)
+        ErrorTracker.start(ctx)
+        if (config.autoInterceptNetwork) NetworkInterceptor.register()
+
+        // Processors
+        ProcessorManager.start()
+
+        isInitialized = true
+        log("SDK initialized. workspaceId=${config.workspaceId}")
+    }
+
+    // MARK: - Screen Tracking
+
+    fun trackScreen(screenName: String, title: String? = null, params: Map<String, Any>? = null) {
+        if (!checkInit()) return
+        screenManager?.trackScreen(screenName, title, params)
+    }
+
+    // MARK: - Event Tracking
+
+    fun track(event: String, parameters: Map<String, Any>? = null) {
+        if (!checkInit()) return
+        conversionManager?.track(event, parameters)
+    }
+
+    // MARK: - E-Commerce
+
+    val commerce: CypienCommerceAPI get() = CypienCommerceAPI
+
+    // MARK: - Form Tracking
+
+    fun trackFormStart(formId: String, formName: String? = null) {
+        if (!checkInit()) return
+        conversionManager?.trackFormStart(formId, formName)
+    }
+
+    fun trackFormSubmit(formId: String, formName: String? = null, fields: Map<String, String>? = null) {
+        if (!checkInit()) return
+        conversionManager?.trackFormSubmit(formId, formName, fields)
+    }
+
+    // MARK: - User Management
+
+    fun setUserId(userId: String) {
+        if (!checkInit()) return
+        storage?.setUserId(userId)
+        log("userId set: $userId")
+    }
+
+    fun setUserProperties(properties: Map<String, Any>) {
+        if (!checkInit()) return
+        storage?.setUserProperties(properties)
+    }
+
+    fun resetUser() {
+        if (!checkInit()) return
+        storage?.resetUser()
+        sessionManager?.forceNewSession()
+        log("User reset.")
+    }
+
+    // MARK: - Search
+
+    fun trackSearch(query: String, params: Map<String, Any>? = null) {
+        if (!checkInit()) return
+        val merged = mutableMapOf<String, Any>("search_term" to query)
+        params?.let { merged.putAll(it) }
+        track("search", merged)
+    }
+
+    // MARK: - Session
+
+    fun startNewSession() {
+        if (!checkInit()) return
+        sessionManager?.forceNewSession()
+    }
+
+    val currentSessionId: String? get() = sessionManager?.currentSession?.sessionId
+    val currentUserId: String?    get() = storage?.getUserId()
+
+    // MARK: - Deep Link
+
+    fun handleDeepLink(uri: Uri) {
+        if (!checkInit()) return
+        DeepLinkManager.handle(uri)
+    }
+
+    val deepLinkUTMParams: Map<String, String>? get() = DeepLinkManager.getStoredUTMParams()
+
+    // MARK: - Error tracking
+
+    fun trackError(name: String, message: String, isFatal: Boolean = false, params: Map<String, Any>? = null) {
+        if (!checkInit()) return
+        ErrorTracker.trackError(name, message, isFatal, params)
+    }
+
+    // MARK: - Lifecycle (called by AppLifecycleObserver)
+
+    internal fun onForeground() {
+        if (!isInitialized) return
+        sessionManager?.onForeground()
+        emitter?.startPeriodicEmit()
+        log("App foreground")
+    }
+
+    internal fun onBackground() {
+        if (!isInitialized) return
+        sessionManager?.onBackground()
+        emitter?.flushBackground()
+        log("App background")
+    }
+
+    // MARK: - Helpers
+
+    private fun checkInit(): Boolean {
+        if (!isInitialized) {
+            Log.w("CypienSDK", "SDK not initialized. Call CypienSDK.initialize() first.")
+        }
+        return isInitialized
+    }
+
+    internal fun log(msg: String) {
+        if (config?.debugMode == true) Log.d("CypienSDK", msg)
+    }
+}
+
+// MARK: - Commerce API
+
+object CypienCommerceAPI {
+
+    fun viewItem(item: CypienItem, currency: String = "USD", value: Double? = null, extraParams: Map<String, Any>? = null) {
+        CypienSDK.conversionManager?.trackViewItem(item, currency, value, extraParams)
+    }
+
+    fun viewItemList(items: List<CypienItem>, listName: String? = null, listId: String? = null) {
+        CypienSDK.conversionManager?.trackViewItemList(items, listName, listId)
+    }
+
+    fun selectItem(item: CypienItem, listName: String? = null) {
+        CypienSDK.conversionManager?.trackSelectItem(item, listName)
+    }
+
+    fun addToCart(item: CypienItem, currency: String = "USD", value: Double? = null) {
+        CypienSDK.conversionManager?.trackAddToCart(item, currency, value)
+    }
+
+    fun removeFromCart(item: CypienItem, currency: String = "USD", value: Double? = null) {
+        CypienSDK.conversionManager?.trackRemoveFromCart(item, currency, value)
+    }
+
+    fun viewCart(items: List<CypienItem>, currency: String = "USD", value: Double? = null) {
+        CypienSDK.conversionManager?.trackViewCart(items, currency, value)
+    }
+
+    fun beginCheckout(items: List<CypienItem>, currency: String = "USD", value: Double? = null, coupon: String? = null) {
+        CypienSDK.conversionManager?.trackBeginCheckout(items, currency, value, coupon)
+    }
+
+    fun purchase(
+        transactionId: String,
+        items: List<CypienItem>,
+        currency: String = "USD",
+        value: Double,
+        tax: Double? = null,
+        shipping: Double? = null,
+        coupon: String? = null,
+        paymentMethod: String? = null
+    ) {
+        CypienSDK.conversionManager?.trackPurchase(transactionId, items, currency, value, tax, shipping, coupon, paymentMethod)
+    }
+}

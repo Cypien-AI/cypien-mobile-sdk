@@ -1,0 +1,50 @@
+plugins {
+    id 'com.android.library'
+    id 'kotlin-android'
+    id 'maven-publish'
+}
+
+android {
+    namespace 'io.cypien.sdk'
+    compileSdk 34
+
+    defaultConfig {
+        minSdk 21
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    kotlinOptions {
+        jvmTarget = '1.8'
+    }
+}
+
+dependencies {
+    // Encrypted storage (Keychain equivalent)
+    implementation "androidx.security:security-crypto:1.1.0-alpha06"
+
+    // WorkManager — guaranteed background delivery (willTerminate equivalent)
+    implementation "androidx.work:work-runtime-ktx:2.9.0"
+
+    // Lifecycle — foreground/background detection
+    implementation "androidx.lifecycle:lifecycle-process:2.7.0"
+    implementation "androidx.lifecycle:lifecycle-common-java8:2.7.0"
+
+    // Coroutines
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3"
+}
+
+publishing {
+    publications {
+        release(MavenPublication) {
+            groupId    = 'io.cypien'
+            artifactId = 'sdk'
+            version    = '1.0.0'
+        }
+    }
+}

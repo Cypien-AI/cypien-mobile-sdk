@@ -1,0 +1,37 @@
+package io.cypien.sdk.core
+
+import android.content.Context
+import android.os.Build
+
+/**
+ * Detects emulator and test environments.
+ * Android equivalent of iOS `Environment.swift`.
+ */
+internal object Environment {
+
+    /** True when running on Android emulator */
+    fun isEmulator(): Boolean = (
+        Build.FINGERPRINT.startsWith("generic")
+            || Build.FINGERPRINT.startsWith("unknown")
+            || Build.MODEL.contains("google_sdk")
+            || Build.MODEL.contains("Emulator")
+            || Build.MODEL.contains("Android SDK built for x86")
+            || Build.MANUFACTURER.contains("Genymotion")
+            || Build.BRAND.startsWith("generic") && Build.DEVICE.startsWith("generic")
+            || "google_sdk" == Build.PRODUCT
+        )
+
+    /** True when running under instrumented tests */
+    fun isRunningTests(): Boolean = try {
+        Class.forName("androidx.test.espresso.Espresso")
+        true
+    } catch (_: ClassNotFoundException) { false }
+
+    fun shouldSuppressTracking(context: Context): Boolean = isEmulator() || isRunningTests()
+
+    fun describe(context: Context): String = when {
+        isEmulator()     -> "emulator"
+        isRunningTests() -> "test"
+        else             -> "device"
+    }
+}
