@@ -13,6 +13,8 @@ android {
         targetSdk 34
         versionCode 1
         versionName "1.0.0"
+        // Consumers automatically inherit these rules — no manual config needed
+        consumerProguardFiles "proguard-rules.pro"
     }
 
     compileOptions {
@@ -39,12 +41,37 @@ dependencies {
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3"
 }
 
-publishing {
-    publications {
-        release(MavenPublication) {
-            groupId    = 'io.cypien'
-            artifactId = 'sdk'
-            version    = '1.0.0'
+afterEvaluate {
+    publishing {
+        publications {
+            release(MavenPublication) {
+                from components.release
+                groupId    = 'io.cypien'
+                artifactId = 'sdk-android'
+                version    = project.findProperty('version') ?: '1.0.0'
+
+                pom {
+                    name        = 'Cypien SDK Android'
+                    description = 'Client-side CRO SDK for Android'
+                    url         = 'https://github.com/cypien/mobile-sdk'
+                    licenses {
+                        license { name = 'MIT'; url = 'https://opensource.org/licenses/MIT' }
+                    }
+                    developers {
+                        developer { id = 'cypien'; name = 'Cypien'; email = 'sdk@cypien.io' }
+                    }
+                }
+            }
+        }
+        repositories {
+            maven {
+                name = 'GitHubPackages'
+                url  = uri('https://maven.pkg.github.com/cypien/mobile-sdk')
+                credentials {
+                    username = project.findProperty('githubUser') ?: System.getenv('GITHUB_ACTOR')
+                    password = project.findProperty('githubToken') ?: System.getenv('GITHUB_TOKEN')
+                }
+            }
         }
     }
 }

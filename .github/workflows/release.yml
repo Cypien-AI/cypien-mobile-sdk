@@ -1,0 +1,47 @@
+name: Release — all platforms
+
+# Triggered manually or by pushing a vX.Y.Z tag
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (e.g. 1.2.0)'
+        required: true
+
+jobs:
+  # Delegate to per-platform workflows via repository_dispatch
+  ios:
+    uses: ./.github/workflows/ios.yml
+    secrets: inherit
+
+  android:
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+
+  react-native:
+    uses: ./.github/workflows/react-native.yml
+    secrets: inherit
+
+  flutter:
+    uses: ./.github/workflows/flutter.yml
+    secrets: inherit
+
+  # Collect all results and post a summary
+  summary:
+    name: Release summary
+    runs-on: ubuntu-latest
+    needs: [ios, android, react-native, flutter]
+    if: always()
+
+    steps:
+      - name: Print release summary
+        run: |
+          echo "## Release ${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "| Platform     | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|--------------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| iOS (SPM)    | ${{ needs.ios.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Android (Maven) | ${{ needs.android.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| React Native (npm) | ${{ needs.react-native.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Flutter (pub.dev) | ${{ needs.flutter.result }} |" >> $GITHUB_STEP_SUMMARY

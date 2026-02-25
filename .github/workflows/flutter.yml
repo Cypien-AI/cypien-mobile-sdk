@@ -1,0 +1,69 @@
+name: Flutter SDK
+
+on:
+  push:
+    branches: [main]
+    paths: ['flutter/**']
+  pull_request:
+    branches: [main]
+    paths: ['flutter/**']
+  release:
+    types: [published]
+
+jobs:
+  build:
+    name: Dart analyze & format
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.22.x'
+          channel: 'stable'
+          cache: true
+
+      - name: Get dependencies
+        working-directory: flutter
+        run: flutter pub get
+
+      - name: Analyze
+        working-directory: flutter
+        run: flutter analyze
+
+      - name: Format check
+        working-directory: flutter
+        run: dart format --output=none --set-exit-if-changed lib/
+
+  publish-pub:
+    name: Publish to pub.dev
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.event_name == 'release'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.22.x'
+          channel: 'stable'
+
+      - name: Extract version from tag
+        id: version
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+
+      - name: Bump pubspec version
+        working-directory: flutter
+        run: |
+          sed -i "s/^version: .*/version: ${{ steps.version.outputs.VERSION }}/" pubspec.yaml
+
+      - name: Publish (dry-run on PR, real on release)
+        working-directory: flutter
+        env:
+          PUB_TOKEN: ${{ secrets.PUB_TOKEN }}
+        run: |
+          flutter pub publish --force
