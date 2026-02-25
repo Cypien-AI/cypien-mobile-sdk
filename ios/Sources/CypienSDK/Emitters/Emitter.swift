@@ -176,7 +176,8 @@ internal final class Emitter {
             "events": events,
             "sent_at": Date().timeIntervalSince1970 * 1000,
             "workspace_id": config.workspaceId,
-            "api_key": config.apiKey
+            "api_key": config.apiKey,
+            "device": DeviceTracker.shared.payloadDict()
         ]
 
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }

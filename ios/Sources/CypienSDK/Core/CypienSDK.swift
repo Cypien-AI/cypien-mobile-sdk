@@ -63,6 +63,11 @@ public final class CypienSDK {
         sessionMgr.startSession()
         emitter.startPeriodicEmit()
 
+        // Start trackers
+        TouchTracker.shared.start()
+        ScrollTracker.shared.start()
+        FormTracker.shared.start()
+
         isInitialized = true
         log("SDK initialized. workspaceId=\(config.workspaceId)")
     }
