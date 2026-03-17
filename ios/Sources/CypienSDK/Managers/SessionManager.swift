@@ -45,6 +45,9 @@ internal final class SessionManager {
     // MARK: - Session Creation
 
     private func createNewSession(source: CypienSessionSource) {
+        // Reset GA4Bridge session state for new session
+        GA4Bridge.shared.onNewSession()
+
         let now = Date().timeIntervalSince1970 * 1000
         let sessionNumber = storage.incrementAndGetSessionNumber()
         let userId = storage.getOrCreateUserId()

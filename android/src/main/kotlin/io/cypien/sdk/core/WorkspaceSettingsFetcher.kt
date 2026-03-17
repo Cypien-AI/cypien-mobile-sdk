@@ -135,6 +135,10 @@ internal class WorkspaceSettingsFetcher(
                 CypienNetworkConversionRule(type = evt, urlPattern = obj.optString("query"))
             }
 
+        // sdkSettings (remote-controlled behavior)
+        val sdk = root.optJSONObject("sdkSettings")
+        val sdkSettings = if (sdk != null) parseSdkSettings(sdk) else CypienSDKSettings()
+
         return CypienWorkspaceSettings(
             pageSettings = CypienWorkspacePageSettings(excludePaths = excludeList, pages = pages),
             conversionSettings = CypienWorkspaceConversionSettings(
@@ -142,7 +146,58 @@ internal class WorkspaceSettingsFetcher(
                 elements = elements,
                 forms = forms,
                 networkPatterns = networkPatterns
-            )
+            ),
+            sdkSettings = sdkSettings
+        )
+    }
+
+    // ── SDK Settings parser ────────────────────────────────────────────────────
+
+    private fun parseSdkSettings(sdk: JSONObject): CypienSDKSettings {
+        val trackers = sdk.optJSONObject("enabledTrackers")
+        val segment = sdk.optJSONObject("segmentConfig")
+        val pattern = sdk.optJSONObject("patternConfig")
+        val bounceRisk = sdk.optJSONObject("bounceRiskThresholds")
+        val intent = sdk.optJSONObject("intentThresholds")
+
+        return CypienSDKSettings(
+            emitMode = sdk.optString("emitMode").takeIf { it.isNotEmpty() },
+            emitInterval = if (sdk.has("emitInterval")) sdk.optLong("emitInterval") else null,
+            enabledTrackers = CypienTrackerConfig(
+                touch = trackers?.optBoolean("touch", true) ?: true,
+                scroll = trackers?.optBoolean("scroll", true) ?: true,
+                form = trackers?.optBoolean("form", true) ?: true,
+                error = trackers?.optBoolean("error", true) ?: true,
+                network = trackers?.optBoolean("network", false) ?: false,
+                device = trackers?.optBoolean("device", true) ?: true
+            ),
+            segmentConfig = CypienSegmentConfig(
+                detailOrientedMinDuration = segment?.optLong("detailOrientedMinDuration", 120_000L) ?: 120_000L,
+                quickScannerMaxPagesPerMin = segment?.optDouble("quickScannerMaxPagesPerMin", 4.0) ?: 4.0,
+                decayFactor = segment?.optDouble("decayFactor", 0.85) ?: 0.85,
+                minConfidence = segment?.optDouble("minConfidence", 0.3) ?: 0.3
+            ),
+            patternConfig = CypienPatternConfig(
+                decayFactor = pattern?.optDouble("decayFactor", 0.85) ?: 0.85,
+                minConfidence = pattern?.optDouble("minConfidence", 0.3) ?: 0.3,
+                adaptiveTargetSize = pattern?.optInt("adaptiveTargetSize", 100) ?: 100
+            ),
+            bounceRiskThresholds = CypienThresholds(
+                low = bounceRisk?.optDouble("low", 0.4) ?: 0.4,
+                high = bounceRisk?.optDouble("high", 0.7) ?: 0.7
+            ),
+            intentThresholds = CypienThresholds(
+                low = intent?.optDouble("low", 0.3) ?: 0.3,
+                high = intent?.optDouble("high", 0.6) ?: 0.6
+            ),
+            ga4CustomParams = sdk.optJSONArray("ga4CustomParams")?.let { arr ->
+                (0 until arr.length()).map { arr.getString(it) }
+            } ?: CypienSDKSettings().ga4CustomParams,
+            searchParams = sdk.optJSONArray("searchParams")?.let { arr ->
+                (0 until arr.length()).map { arr.getString(it) }
+            } ?: CypienSDKSettings().searchParams,
+            maxTouchMoveEvents = sdk.optInt("maxTouchMoveEvents", 2000),
+            processorInterval = sdk.optLong("processorInterval", 30L)
         )
     }
 

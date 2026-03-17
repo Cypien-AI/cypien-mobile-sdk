@@ -255,7 +255,8 @@ public final class CypienSDK {
     /// Persists across app restarts — call `optIn()` to resume.
     public func optOut() {
         optOutDefaults?.set(true, forKey: CypienSDK.optOutKey)
-        emitter?.cancelPending()
+        emitter?.stopPeriodicEmit()
+        emitter?.flushBuffer()
         TouchTracker.shared.stop()
         ScrollTracker.shared.stop()
         FormTracker.shared.stop()

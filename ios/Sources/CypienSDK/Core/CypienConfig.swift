@@ -1,5 +1,17 @@
 import Foundation
 
+/// Event emission mode — controls where Cypien SDK sends events.
+///
+/// - `dual`: Send to both Firebase GA4 and Cypien backend (default, safest)
+/// - `ga4Only`: Send only to Firebase GA4, skip backend HTTP calls.
+///   Falls back to `backendOnly` if Firebase is not available at runtime.
+/// - `backendOnly`: Send only to Cypien backend, skip Firebase GA4.
+public enum EmitMode {
+    case dual
+    case ga4Only
+    case backendOnly
+}
+
 /// Root configuration passed to `CypienSDK.initialize(config:)`.
 /// Mobile equivalent of `SCRIPT_CONSTANTS` in the web script.
 public struct CypienConfig {
@@ -12,7 +24,9 @@ public struct CypienConfig {
     /// API key for authenticating emit requests
     public let apiKey: String
 
-    /// Endpoint that receives emitted payloads (e.g. "https://api.cypien.io/v1/track")
+    /// Endpoint that receives emitted payloads (e.g. "https://api.cypien.io/v1/track").
+    /// Also used to fetch workspace settings (screen rules, conversion rules).
+    /// Required even in ga4Only mode for settings fetch.
     public let endpointURL: URL
 
     /// Screen/conversion rules — client-side processed.
@@ -32,6 +46,12 @@ public struct CypienConfig {
     /// Enable automatic network request interception. Default: false
     public var autoInterceptNetwork: Bool
 
+    /// Event emission mode. Default: .dual (both GA4 + backend).
+    /// - .dual: Send to both Firebase GA4 and Cypien backend
+    /// - .ga4Only: Send only to Firebase GA4 (falls back to .backendOnly if Firebase unavailable)
+    /// - .backendOnly: Send only to Cypien backend
+    public var emitMode: EmitMode
+
     // MARK: - Init
 
     public init(
@@ -41,7 +61,8 @@ public struct CypienConfig {
         workspaceSettings: CypienWorkspaceSettings? = nil,
         debugMode: Bool = false,
         emitInterval: TimeInterval = 15.0,
-        autoInterceptNetwork: Bool = false
+        autoInterceptNetwork: Bool = false,
+        emitMode: EmitMode = .dual
     ) {
         self.workspaceId = workspaceId
         self.apiKey = apiKey
@@ -50,6 +71,7 @@ public struct CypienConfig {
         self.debugMode = debugMode
         self.emitInterval = emitInterval
         self.autoInterceptNetwork = autoInterceptNetwork
+        self.emitMode = emitMode
     }
 
     /// Returns a copy with the given settings applied (used internally after remote fetch).
@@ -61,7 +83,8 @@ public struct CypienConfig {
             workspaceSettings: settings,
             debugMode: debugMode,
             emitInterval: emitInterval,
-            autoInterceptNetwork: autoInterceptNetwork
+            autoInterceptNetwork: autoInterceptNetwork,
+            emitMode: emitMode
         )
     }
 }

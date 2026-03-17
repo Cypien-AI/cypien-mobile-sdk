@@ -12,12 +12,17 @@ public struct CypienWorkspaceSettings {
     /// Conversion rules — auto-fires GA4 events when screens/elements/forms/network match
     public let conversionSettings: CypienWorkspaceConversionSettings
 
+    /// Remote-controlled SDK behavior settings — tunable from dashboard
+    public let sdkSettings: CypienSDKSettings
+
     public init(
         pageSettings: CypienWorkspacePageSettings,
-        conversionSettings: CypienWorkspaceConversionSettings
+        conversionSettings: CypienWorkspaceConversionSettings,
+        sdkSettings: CypienSDKSettings = CypienSDKSettings()
     ) {
         self.pageSettings = pageSettings
         self.conversionSettings = conversionSettings
+        self.sdkSettings = sdkSettings
     }
 
     /// Empty settings — used as initial value while remote fetch is in flight.
@@ -25,6 +30,127 @@ public struct CypienWorkspaceSettings {
         pageSettings: CypienWorkspacePageSettings(excludePaths: [], pages: []),
         conversionSettings: CypienWorkspaceConversionSettings()
     )
+}
+
+// MARK: - SDK Remote Settings
+
+/// Remote-controlled SDK behavior settings.
+/// All values have sensible defaults. Dashboard overrides are applied on next fetch.
+/// This eliminates the need for app updates when changing SDK behavior.
+public struct CypienSDKSettings {
+
+    /// Event emission mode: "dual", "ga4_only", "backend_only". Overrides CypienConfig.emitMode
+    public let emitMode: String?
+
+    /// Periodic emit interval in seconds. Overrides CypienConfig.emitInterval
+    public let emitInterval: TimeInterval?
+
+    /// Which trackers are enabled
+    public let enabledTrackers: CypienTrackerConfig
+
+    /// Segment classification thresholds
+    public let segmentConfig: CypienSegmentConfig
+
+    /// Pattern detection weights
+    public let patternConfig: CypienPatternConfig
+
+    /// Bounce risk thresholds (0.0 - 1.0)
+    public let bounceRiskThresholds: CypienThresholds
+
+    /// Conversion intent thresholds (0.0 - 1.0)
+    public let intentThresholds: CypienThresholds
+
+    /// GA4 custom parameters to send. Add new params without SDK update
+    public let ga4CustomParams: [String]
+
+    /// Site search URL parameter names (web SDK)
+    public let searchParams: [String]
+
+    /// Maximum touch move events stored per screen
+    public let maxTouchMoveEvents: Int
+
+    /// Processor calculation interval in seconds
+    public let processorInterval: TimeInterval
+
+    public init(
+        emitMode: String? = nil,
+        emitInterval: TimeInterval? = nil,
+        enabledTrackers: CypienTrackerConfig = CypienTrackerConfig(),
+        segmentConfig: CypienSegmentConfig = CypienSegmentConfig(),
+        patternConfig: CypienPatternConfig = CypienPatternConfig(),
+        bounceRiskThresholds: CypienThresholds = CypienThresholds(low: 0.4, high: 0.7),
+        intentThresholds: CypienThresholds = CypienThresholds(low: 0.3, high: 0.6),
+        ga4CustomParams: [String] = ["cypien_active", "cypien_segment", "cypien_intent", "cypien_pattern", "cypien_bounce_risk", "cypien_user_id", "cypien_interest", "cypien_variant"],
+        searchParams: [String] = ["q", "query", "search", "keyword", "search_term", "k", "s", "term"],
+        maxTouchMoveEvents: Int = 2000,
+        processorInterval: TimeInterval = 30.0
+    ) {
+        self.emitMode = emitMode
+        self.emitInterval = emitInterval
+        self.enabledTrackers = enabledTrackers
+        self.segmentConfig = segmentConfig
+        self.patternConfig = patternConfig
+        self.bounceRiskThresholds = bounceRiskThresholds
+        self.intentThresholds = intentThresholds
+        self.ga4CustomParams = ga4CustomParams
+        self.searchParams = searchParams
+        self.maxTouchMoveEvents = maxTouchMoveEvents
+        self.processorInterval = processorInterval
+    }
+}
+
+/// Controls which trackers are active — toggle from dashboard
+public struct CypienTrackerConfig {
+    public let touch: Bool
+    public let scroll: Bool
+    public let form: Bool
+    public let error: Bool
+    public let network: Bool
+    public let device: Bool
+
+    public init(touch: Bool = true, scroll: Bool = true, form: Bool = true,
+                error: Bool = true, network: Bool = false, device: Bool = true) {
+        self.touch = touch; self.scroll = scroll; self.form = form
+        self.error = error; self.network = network; self.device = device
+    }
+}
+
+/// Segment classification config — tunable from dashboard
+public struct CypienSegmentConfig {
+    public let detailOrientedMinDuration: TimeInterval
+    public let quickScannerMaxPagesPerMin: Double
+    public let decayFactor: Double
+    public let minConfidence: Double
+
+    public init(detailOrientedMinDuration: TimeInterval = 120_000,
+                quickScannerMaxPagesPerMin: Double = 4.0,
+                decayFactor: Double = 0.85, minConfidence: Double = 0.3) {
+        self.detailOrientedMinDuration = detailOrientedMinDuration
+        self.quickScannerMaxPagesPerMin = quickScannerMaxPagesPerMin
+        self.decayFactor = decayFactor; self.minConfidence = minConfidence
+    }
+}
+
+/// Pattern detection config — tunable from dashboard
+public struct CypienPatternConfig {
+    public let decayFactor: Double
+    public let minConfidence: Double
+    public let adaptiveTargetSize: Int
+
+    public init(decayFactor: Double = 0.85, minConfidence: Double = 0.3, adaptiveTargetSize: Int = 100) {
+        self.decayFactor = decayFactor; self.minConfidence = minConfidence
+        self.adaptiveTargetSize = adaptiveTargetSize
+    }
+}
+
+/// Generic low/high thresholds for bucketing scores into low/medium/high
+public struct CypienThresholds {
+    public let low: Double
+    public let high: Double
+
+    public init(low: Double = 0.3, high: Double = 0.7) {
+        self.low = low; self.high = high
+    }
 }
 
 // MARK: - Page Settings

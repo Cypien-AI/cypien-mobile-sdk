@@ -102,7 +102,7 @@ internal final class DeepLinkManager {
     // Rule types: QUERY (match query params) | PATH (match path segments)
 
     private func checkOverrideRules(url: URL, components: URLComponents?) {
-        guard let overrides = CypienSDK.shared.config?.workspaceSettings.pageSettings.pages else { return }
+        guard let overrides = CypienSDK.shared.config?.workspaceSettings?.pageSettings.pages else { return }
         // UTM overrides are stored separately — for now apply segmentOverrides via UTM source match
         // Full override system: use deep link parameters to set segment override via server call
         // (same as web: fetch checkUtmOverrides, apply segmentData.segment / segmentData.interest)

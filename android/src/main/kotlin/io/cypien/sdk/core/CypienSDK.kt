@@ -37,6 +37,9 @@ object CypienSDK {
         private set
     @Volatile private var application: Application? = null
 
+    /** Application context — exposed for GA4Bridge Firebase Analytics access */
+    internal val appContext: Context? get() = application?.applicationContext
+
     internal var storage: StorageProvider? = null
     internal var sessionManager: SessionManager? = null
     internal var screenManager: ScreenManager? = null

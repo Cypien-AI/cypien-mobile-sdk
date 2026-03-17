@@ -79,20 +79,20 @@ internal final class TouchTracker {
         let now = Date().timeIntervalSince1970
         guard (now - lastMoveTime) >= moveThrottleMs else { return }
         lastMoveTime = now
-        record(touch: touch, type: .touchMove)
+        record(touch: touch, touchType: .touchMove)
     }
 
     // MARK: - Tap recording
 
     private func recordTap(touch: UITouch) {
-        record(touch: touch, type: .touchTap)
+        record(touch: touch, touchType: .touchTap)
         // Taps update engagement time — mirror of click handler in mouseManager.ts
         CypienSDK.shared.sessionManager?.updateEngagementTime()
     }
 
     // MARK: - Build and store track
 
-    private func record(touch: UITouch, type: CypienTouchType) {
+    private func record(touch: UITouch, touchType: CypienTouchType) {
         guard let window = touch.window else { return }
 
         let point = touch.location(in: window)
@@ -104,10 +104,10 @@ internal final class TouchTracker {
         // Get topmost view for element identification
         let hitView = window.hitTest(point, with: nil)
         let elementId = hitView?.accessibilityIdentifier
-        let viewClass = hitView.map { String(describing: type(of: $0)) }
+        let viewClass = hitView.map { String(describing: Swift.type(of: $0)) }
 
         let track = CypienTouchTrack(
-            type: type,
+            type: touchType,
             x: Float(point.x),
             y: Float(point.y),
             elementId: elementId,
@@ -118,7 +118,7 @@ internal final class TouchTracker {
         )
 
         lock.lock()
-        if type == .touchMove && tracks.count >= maxMoves {
+        if touchType == .touchMove && tracks.count >= maxMoves {
             // Drop oldest move events in bulk to amortize cost
             let overflow = tracks.count - maxMoves + 1
             tracks.removeFirst(overflow)
@@ -127,7 +127,7 @@ internal final class TouchTracker {
         lock.unlock()
 
         // Check element-based conversion rules on tap
-        if type == .touchTap, let eid = elementId {
+        if touchType == .touchTap, let eid = elementId {
             CypienSDK.shared.screenManager?.trackElementTap(elementId: eid)
         }
     }

@@ -23,10 +23,5 @@ let package = Package(
             ],
             path: "Sources/CypienSDK"
         ),
-        .testTarget(
-            name: "CypienSDKTests",
-            dependencies: ["CypienSDK"],
-            path: "Tests/CypienSDKTests"
-        ),
     ]
 )

@@ -202,14 +202,14 @@ internal final class FormTracker {
     // Mirror of `conversionSettings.forms.find(r => r.formId === formId)` in formTracker.ts
 
     private func findRule(for formId: String) -> CypienFormConversionRule? {
-        CypienSDK.shared.config?.workspaceSettings.conversionSettings.forms
+        CypienSDK.shared.config?.workspaceSettings?.conversionSettings.forms
             .first { $0.formId == formId }
     }
 
     /// Walk up the view hierarchy to find the first container whose
     /// accessibilityIdentifier matches a form rule.
     private func findFormId(for view: UIView) -> String? {
-        let rules = CypienSDK.shared.config?.workspaceSettings.conversionSettings.forms ?? []
+        let rules = CypienSDK.shared.config?.workspaceSettings?.conversionSettings.forms ?? []
         return walkHierarchy(view: view, rules: rules)
     }
 

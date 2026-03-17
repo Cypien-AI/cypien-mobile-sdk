@@ -27,3 +27,4 @@ flutter/.flutter-plugins-dependencies
 # General
 .DS_Store
 *.log
+**/.gradle/

@@ -2,19 +2,10 @@ import Foundation
 
 /// Implements the 3-tier emit strategy, mirroring `src/emitters/index.ts`.
 ///
-/// Tier 1 — Immediate: `emitImmediate()` — no buffering, fire-and-forget right now.
-///           Web equivalent: direct `fetch()` call for critical events.
-///
-/// Tier 2 — Buffer + 15s: `enqueue(.tier2)` — event is built now and placed in buffer.
-///           Flushed with Tier 3 on the 15s timer, or immediately on Tier 1 flush.
-///           Web equivalent: events added to queue, sent in next 15s cycle.
-///
-/// Tier 3 — 15s periodic: `enqueue(.tier3)` — collected and flushed every 15s.
-///           Web equivalent: setInterval 15s flush + sendBeacon on unload.
-///
-/// iOS-specific additions:
-/// - URLSession background task for app-backgrounding flush
-/// - `willTerminate` synchronous flush
+/// Supports 3 emit modes via `EmitMode`:
+/// - `.dual`: Send to both Firebase GA4 and Cypien backend (default)
+/// - `.ga4Only`: Send only to Firebase GA4 (auto-fallback to `.backendOnly` if Firebase unavailable)
+/// - `.backendOnly`: Send only to Cypien backend
 internal final class Emitter {
 
     // MARK: - Tier
@@ -35,6 +26,26 @@ internal final class Emitter {
         cfg.timeoutIntervalForRequest = 10
         return URLSession(configuration: cfg)
     }()
+
+    /// Resolved emit mode — ga4Only falls back to backendOnly if Firebase unavailable
+    private lazy var resolvedMode: EmitMode = {
+        switch config.emitMode {
+        case .ga4Only:
+            if GA4Bridge.shared.isAvailable() {
+                log("EmitMode: ga4Only — Firebase available")
+                return .ga4Only
+            } else {
+                log("EmitMode: ga4Only requested but Firebase unavailable — falling back to backendOnly")
+                return .backendOnly
+            }
+        default:
+            log("EmitMode: \(config.emitMode)")
+            return config.emitMode
+        }
+    }()
+
+    private var shouldSendGA4: Bool { resolvedMode == .dual || resolvedMode == .ga4Only }
+    private var shouldSendBackend: Bool { resolvedMode == .dual || resolvedMode == .backendOnly }
 
     // MARK: - Init
 
@@ -74,10 +85,7 @@ internal final class Emitter {
 
     // MARK: - Tier 1: Immediate
 
-    /// Fire-and-forget for critical events (purchase, begin_checkout, add_to_cart).
-    /// Also drains the Tier 2/3 buffer alongside the critical event.
     func emitImmediate(events: [[String: Any]]) {
-        // Drain current buffer alongside the critical event
         var toSend = events
         bufferLock.lock()
         toSend.append(contentsOf: buffer)
@@ -102,7 +110,7 @@ internal final class Emitter {
         send(events: toSend)
     }
 
-    // MARK: - Background flush (iOS URLSession background task)
+    // MARK: - Background flush
 
     func flushBackground() {
         bufferLock.lock()
@@ -114,7 +122,17 @@ internal final class Emitter {
         buffer.removeAll()
         bufferLock.unlock()
 
-        sendBackground(events: toSend)
+        // GA4
+        if shouldSendGA4 {
+            GA4Bridge.shared.logEvents(toSend)
+        }
+
+        // Backend
+        if shouldSendBackend {
+            sendBackground(events: toSend)
+        } else {
+            log("Background: \(toSend.count) event(s) sent to GA4 only")
+        }
     }
 
     // MARK: - Termination flush (synchronous sendBeacon equivalent)
@@ -127,7 +145,6 @@ internal final class Emitter {
 
         guard !toSend.isEmpty else { return }
 
-        // Synchronous send using semaphore — mirror of sendBeacon on unload
         let semaphore = DispatchSemaphore(value: 0)
         send(events: toSend, completion: { semaphore.signal() })
         semaphore.wait()
@@ -136,25 +153,36 @@ internal final class Emitter {
     // MARK: - HTTP Send
 
     private func send(events: [[String: Any]], completion: (() -> Void)? = nil) {
-        guard let request = buildRequest(events: events) else {
-            completion?()
-            return
+        guard !events.isEmpty else { completion?(); return }
+
+        // GA4
+        if shouldSendGA4 {
+            GA4Bridge.shared.logEvents(events)
         }
 
-        let task = session.dataTask(with: request) { [weak self] _, response, error in
-            if let error = error {
-                self?.log("Send failed: \(error.localizedDescription)")
-                self?.requeue(events: events)
-            } else {
-                self?.log("Sent \(events.count) event(s)")
+        // Backend
+        if shouldSendBackend {
+            guard let request = buildRequest(events: events) else {
+                completion?()
+                return
             }
+
+            let task = session.dataTask(with: request) { [weak self] _, response, error in
+                if let error = error {
+                    self?.log("Send failed: \(error.localizedDescription)")
+                    self?.requeue(events: events)
+                } else {
+                    self?.log("Sent \(events.count) event(s)")
+                }
+                completion?()
+            }
+            task.resume()
+        } else {
+            log("\(events.count) event(s) sent to GA4 only")
             completion?()
         }
-        task.resume()
     }
 
-    /// Uses URLSession background configuration for app-backgrounded sends.
-    /// Mirror of iOS `URLSession` background task pattern.
     private func sendBackground(events: [[String: Any]]) {
         guard let request = buildRequest(events: events) else { return }
 
@@ -191,7 +219,6 @@ internal final class Emitter {
         return request
     }
 
-    /// Re-enqueue failed events back to buffer (best-effort retry)
     private func requeue(events: [[String: Any]]) {
         bufferLock.lock()
         buffer.insert(contentsOf: events, at: 0)
