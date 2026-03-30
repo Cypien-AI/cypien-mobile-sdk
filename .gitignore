@@ -1,30 +1,99 @@
-# iOS / Swift
+# ── macOS ─────────────────────────────────────────────────────────────────────
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Icon?
+Thumbs.db
+
+# ── Editors / IDEs ────────────────────────────────────────────────────────────
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.fleet/
+
+# ── Logs ──────────────────────────────────────────────────────────────────────
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# ── iOS / Swift ───────────────────────────────────────────────────────────────
 ios/.build/
+ios/DerivedData/
+ios/.swiftpm/
 ios/*.xcodeproj
 ios/*.xcworkspace
-ios/.swiftpm/
-ios/DerivedData/
+ios/*.xcuserstate
+ios/*.xcscheme
+ios/Pods/
+ios/Podfile.lock
 *.resolved
 
-# Android
+# ── Android ───────────────────────────────────────────────────────────────────
 android/.gradle/
 android/build/
 android/local.properties
 android/*.iml
 android/.idea/
+android/captures/
+android/.externalNativeBuild/
+android/.cxx/
+**/.gradle/
 
-# React Native
+# ── React Native ──────────────────────────────────────────────────────────────
 react-native/node_modules/
 react-native/dist/
 react-native/.expo/
+react-native/.expo-shared/
+react-native/coverage/
+react-native/.jest-cache/
 
-# Flutter
+# ── Flutter ───────────────────────────────────────────────────────────────────
 flutter/.dart_tool/
 flutter/build/
 flutter/.flutter-plugins
 flutter/.flutter-plugins-dependencies
+flutter/.packages
+flutter/pubspec.lock
+flutter/coverage/
+flutter/.fvm/
 
-# General
-.DS_Store
-*.log
-**/.gradle/
+# ── Server (Node.js) ──────────────────────────────────────────────────────────
+server/node_modules/
+server/dist/
+server/.env
+server/coverage/
+
+# ── Root Node ─────────────────────────────────────────────────────────────────
+node_modules/
+
+# ── Environment & Secrets ─────────────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.p12
+*.p8
+*.mobileprovision
+GoogleService-Info.plist
+google-services.json
+
+# ── CI / CD ───────────────────────────────────────────────────────────────────
+.gradle/
+*.aar
+*.apk
+*.aab
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# ── Test & Coverage ───────────────────────────────────────────────────────────
+coverage/
+.nyc_output/
+*.lcov
