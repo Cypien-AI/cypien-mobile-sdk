@@ -1,5 +1,6 @@
 import Foundation
 import CypienSDK   // native iOS SDK module
+import React       // RCTEventEmitter
 
 // ── CypienRNBridge ─────────────────────────────────────────────────────────
 // @objc class exposed to Objective-C so CypienSDKModule.mm can call it.
@@ -180,6 +181,132 @@ import CypienSDK   // native iOS SDK module
         CypienSDK.shared.commerce.addShippingInfo(
             items: items.compactMap { parseItem($0 as? NSDictionary) },
             currency: currency, value: value?.doubleValue, shippingTier: shippingTier)
+    }
+
+    // MARK: - Interest (Phase 2)
+
+    @objc public static func getCurrentInterest(_ resolve: @escaping RCTPromiseResolveBlock,
+                                                  rejecter reject: RCTPromiseRejectBlock) {
+        resolve(CypienSDK.shared.currentInterest)
+    }
+
+    @objc public static func getCurrentSubInterests(_ resolve: @escaping RCTPromiseResolveBlock,
+                                                      rejecter reject: RCTPromiseRejectBlock) {
+        resolve(CypienSDK.shared.currentSubInterests)
+    }
+
+    @objc public static func interestDetect(_ source: String,
+                                              userType: String,
+                                              trigger: String) {
+        CypienSDK.shared.interestDetect(source: source, userType: userType, trigger: trigger)
+    }
+
+    // MARK: - Content (Phase 2)
+
+    @objc public static func fetchDescription(_ sku: String,
+                                                tag: String,
+                                                category: String?,
+                                                lang: String?,
+                                                resolver resolve: @escaping RCTPromiseResolveBlock,
+                                                rejecter reject: @escaping RCTPromiseRejectBlock) {
+        // Register one-shot callback, then trigger fetch
+        let rnTag = "__rn_desc_\(UUID().uuidString)"
+        CypienSDK.shared.content.onContentReady(tag: rnTag) { result in
+            resolve(Self.contentResultToDict(result))
+        }
+        CypienSDK.shared.content.fetchDescription(sku: sku, tag: rnTag, category: category, lang: lang)
+    }
+
+    @objc public static func fetchImage(_ tag: String,
+                                          lang: String?,
+                                          resolver resolve: @escaping RCTPromiseResolveBlock,
+                                          rejecter reject: @escaping RCTPromiseRejectBlock) {
+        let rnTag = "__rn_img_\(UUID().uuidString)"
+        CypienSDK.shared.content.onContentReady(tag: rnTag) { result in
+            resolve(Self.contentResultToDict(result))
+        }
+        CypienSDK.shared.content.fetchImage(tag: rnTag, lang: lang)
+    }
+
+    // MARK: - A/B Test (Phase 3)
+
+    @objc public static func abTestIsInVariant(_ testUid: String,
+                                                resolver resolve: @escaping RCTPromiseResolveBlock,
+                                                rejecter reject: RCTPromiseRejectBlock) {
+        resolve(CypienSDK.shared.abTest.isInVariant(testUid))
+    }
+
+    @objc public static func abTestGetVariant(_ testUid: String,
+                                               resolver resolve: @escaping RCTPromiseResolveBlock,
+                                               rejecter reject: RCTPromiseRejectBlock) {
+        resolve(CypienSDK.shared.abTest.getVariant(testUid))
+    }
+
+    @objc public static func abTestEvaluate(_ screenName: String, sku: String?) {
+        CypienSDK.shared.abTest.evaluate(screenName: screenName, sku: sku)
+    }
+
+    // MARK: - Event Listeners (Phase 2-4)
+
+    @objc public static func wireEventListeners(emitter: RCTEventEmitter) {
+        // Interest updates
+        CypienSDK.shared.onInterestUpdated { interest in
+            emitter.sendEvent(withName: "CypienInterestUpdated", body: interest)
+        }
+
+        // Dynamic content actions
+        CypienSDK.shared.dynamicContent.onAction { action in
+            var dict: [String: Any] = [:]
+            switch action {
+            case .show(let tag, let content):
+                dict["type"] = "show"
+                dict["tag"] = tag
+                if let c = content {
+                    dict["content"] = ["type": c.type, "url": c.url as Any, "text": c.text as Any, "link": c.link as Any]
+                }
+            case .hide(let tag):
+                dict["type"] = "hide"
+                dict["tag"] = tag
+            case .replace(let tag, let content):
+                dict["type"] = "replace"
+                dict["tag"] = tag
+                if let c = content {
+                    dict["content"] = ["type": c.type, "url": c.url as Any, "text": c.text as Any, "link": c.link as Any]
+                }
+            }
+            emitter.sendEvent(withName: "CypienDynamicAction", body: dict)
+        }
+
+        // Trigger events
+        CypienSDK.shared.triggers.onTrigger { trigger in
+            let dict: [String: Any] = [
+                "uid": trigger.uid,
+                "type": trigger.type,
+                "content": [
+                    "title": trigger.content.title as Any,
+                    "body": trigger.content.body as Any,
+                    "imageUrl": trigger.content.imageUrl as Any,
+                    "ctaText": trigger.content.ctaText as Any,
+                    "ctaLink": trigger.content.ctaLink as Any
+                ]
+            ]
+            emitter.sendEvent(withName: "CypienTrigger", body: dict)
+        }
+    }
+
+    // MARK: - Content result conversion
+
+    private static func contentResultToDict(_ result: CypienContentResult) -> [String: Any?] {
+        switch result {
+        case .description(let text):
+            return ["type": "description", "text": text]
+        case .image(let url):
+            return ["type": "image", "imageUrl": url]
+        case .empty:
+            return ["type": "empty"]
+        case .error(let err):
+            return ["type": "error", "error": err.localizedDescription]
+        }
     }
 
     // MARK: - Private helpers

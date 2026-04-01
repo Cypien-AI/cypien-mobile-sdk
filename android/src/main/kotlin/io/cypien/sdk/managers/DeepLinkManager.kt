@@ -56,12 +56,134 @@ internal object DeepLinkManager {
 
     private fun checkOverrideRules(uri: Uri) {
         val path = uri.path ?: return
-        val screenMgr = CypienSDK.screenManager ?: return
-        val rule = CypienSDK.workspaceSettings.pageSettings.pages
-            .firstOrNull { screenMgr.matchPath(path, it.path, it.matchType) } ?: return
 
-        CypienSDK.log("[DeepLinkManager] Matched rule: ${rule.path} → ${rule.type}")
-        val params = uri.queryParameterNames.associateWith { uri.getQueryParameter(it) as Any }
-        CypienSDK.trackScreen(path, null, params)
+        // ── 1. Page rule matching (existing) ──
+        val screenMgr = CypienSDK.screenManager
+        if (screenMgr != null) {
+            val rule = CypienSDK.workspaceSettings.pageSettings.pages
+                .firstOrNull { screenMgr.matchPath(path, it.path, it.matchType) }
+            if (rule != null) {
+                CypienSDK.log("[DeepLinkManager] Matched rule: ${rule.path} → ${rule.type}")
+                val params = uri.queryParameterNames.associateWith { uri.getQueryParameter(it) as Any }
+                CypienSDK.trackScreen(path, null, params)
+            }
+        }
+
+        // ── 2. UTM Override rules (Phase 4) ──
+        val overrides = CypienSDK.workspaceSettings.overrides
+        if (overrides.isEmpty()) return
+
+        for (override in overrides) {
+            val isHit = when (override.type.uppercase()) {
+                "QUERY" -> matchQueryOverride(override.keys, uri)
+                "PATH" -> matchPathOverride(override.keys, path)
+                "STORAGE" -> matchStorageOverride(override.keys)
+                else -> false
+            }
+
+            if (!isHit) continue
+
+            // Interest child validation (same as web)
+            val overrideInterest = override.interest
+            if (!overrideInterest.isNullOrEmpty()) {
+                val current = CypienSDK.interestManager?.effectiveInterest
+                if (current != null) {
+                    val interests = CypienSDK.workspaceSettings.interestHierarchy?.interests ?: emptyList()
+                    val isChild = interests.any { it.id == overrideInterest && it.parentId == current }
+                    if (!isChild) continue
+                } else {
+                    continue
+                }
+            }
+
+            CypienSDK.log("[DeepLinkManager] UTM override hit: uid=${override.uid} type=${override.type}")
+
+            // Apply overrides locally
+            if (!overrideInterest.isNullOrEmpty()) {
+                CypienSDK.interestManager?.setOverride(overrideInterest, 30)
+            }
+            val overrideSegment = override.segment
+            if (!overrideSegment.isNullOrEmpty()) {
+                ProcessorManager.setSegmentOverride(overrideSegment)
+            }
+
+            // Server sync (fire-and-forget)
+            kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                syncOverrideToBackend(override.uid)
+            }
+        }
     }
+
+    // MARK: - Override matching helpers
+
+    private fun matchQueryOverride(keys: Map<String, String>, uri: Uri): Boolean {
+        if (keys.isEmpty()) return false
+        return keys.all { (key, pattern) ->
+            matchValue(pattern, uri.getQueryParameter(key))
+        }
+    }
+
+    private fun matchPathOverride(keys: Map<String, String>, path: String): Boolean {
+        if (keys.isEmpty()) return false
+        val segments = path.split("/").filter { it.isNotEmpty() }
+        return keys.all { (key, pattern) ->
+            val index = key.toIntOrNull() ?: return@all false
+            index < segments.size && matchValue(pattern, segments[index])
+        }
+    }
+
+    private fun matchStorageOverride(keys: Map<String, String>): Boolean {
+        if (keys.isEmpty()) return false
+        val prefs = CypienSDK.storage?.prefs ?: return false
+        return keys.all { (key, pattern) ->
+            matchValue(pattern, prefs.getString(key))
+        }
+    }
+
+    /** Supports exact match and regex patterns (e.g. "/^foo/i") */
+    private fun matchValue(pattern: String, value: String?): Boolean {
+        if (value == null) return false
+        if (pattern.startsWith("/") && pattern.lastIndexOf("/") > 0) {
+            val lastSlash = pattern.lastIndexOf("/")
+            val regexStr = pattern.substring(1, lastSlash)
+            val flags = pattern.substring(lastSlash + 1)
+            try {
+                val options = mutableSetOf<RegexOption>()
+                if ("i" in flags) options.add(RegexOption.IGNORE_CASE)
+                return Regex(regexStr, options).containsMatchIn(value)
+            } catch (_: Exception) { /* fall through to exact match */ }
+        }
+        return value == pattern
+    }
+
+    // MARK: - Server sync
+
+    private suspend fun syncOverrideToBackend(overrideUid: String) {
+        try {
+            val url = "$baseURL/script/utm-overrides"
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 10_000
+            conn.doOutput = true
+
+            val body = org.json.JSONObject().apply { put("overrideUid", overrideUid) }
+            java.io.OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+
+            val code = conn.responseCode
+            conn.disconnect()
+            CypienSDK.log("[DeepLinkManager] Override synced uid=$overrideUid (status=$code)")
+        } catch (e: Exception) {
+            CypienSDK.log("[DeepLinkManager] Override sync error: ${e.message}")
+        }
+    }
+
+    /** Base URL derived from endpoint */
+    private val baseURL: String
+        get() {
+            val endpoint = CypienSDK.config?.endpointURL ?: return ""
+            return "${endpoint.protocol}://${endpoint.host}" +
+                (if (endpoint.port != -1 && endpoint.port != endpoint.defaultPort) ":${endpoint.port}" else "")
+        }
 }

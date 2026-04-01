@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cypien Mobile SDK - Test Panel</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f1117; color: #e1e4e8; padding: 20px; }
+  h1 { font-size: 20px; margin-bottom: 16px; color: #58a6ff; }
+  h2 { font-size: 15px; margin-bottom: 8px; color: #8b949e; text-transform: uppercase; letter-spacing: 1px; }
+
+  .config-bar { display: flex; gap: 12px; align-items: center; background: #161b22; padding: 12px 16px; border-radius: 8px; margin-bottom: 20px; flex-wrap: wrap; }
+  .config-bar label { font-size: 12px; color: #8b949e; }
+  .config-bar input { background: #0d1117; border: 1px solid #30363d; color: #e1e4e8; padding: 6px 10px; border-radius: 4px; font-size: 13px; font-family: monospace; }
+  .config-bar input.wide { width: 360px; }
+  .config-bar input.narrow { width: 80px; }
+
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; }
+  .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .card-header .method { font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 3px; }
+  .card-header .get { background: #238636; color: #fff; }
+  .card-header .post { background: #da3633; color: #fff; }
+  .card-header .endpoint { font-size: 12px; color: #8b949e; font-family: monospace; }
+
+  .params { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+  .params label { font-size: 11px; color: #8b949e; }
+  .params input, .params textarea { background: #0d1117; border: 1px solid #30363d; color: #e1e4e8; padding: 6px 8px; border-radius: 4px; font-size: 12px; font-family: monospace; width: 100%; }
+  .params textarea { min-height: 80px; resize: vertical; }
+
+  button.send { background: #238636; border: none; color: #fff; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 600; width: 100%; }
+  button.send:hover { background: #2ea043; }
+  button.send:active { background: #196c2e; }
+  button.send.loading { opacity: 0.6; cursor: wait; }
+
+  .status { font-size: 12px; margin-top: 8px; font-family: monospace; }
+  .status.ok { color: #3fb950; }
+  .status.err { color: #f85149; }
+
+  .response-panel { grid-column: 1 / -1; }
+  .response-panel pre { background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 12px; font-size: 12px; max-height: 400px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+
+  .log-panel { grid-column: 1 / -1; margin-top: 8px; }
+  .log-panel .log-entry { font-size: 11px; font-family: monospace; padding: 4px 0; border-bottom: 1px solid #21262d; display: flex; gap: 8px; }
+  .log-entry .ts { color: #484f58; min-width: 80px; }
+  .log-entry .st { min-width: 32px; font-weight: 700; }
+  .log-entry .st.s2 { color: #3fb950; }
+  .log-entry .st.s4, .log-entry .st.s5 { color: #f85149; }
+  .log-entry .url { color: #58a6ff; }
+
+  .clear-btn { background: #21262d; border: 1px solid #30363d; color: #8b949e; padding: 4px 10px; border-radius: 4px; cursor: pointer; font-size: 11px; }
+</style>
+</head>
+<body>
+
+<h1>Cypien Mobile SDK Test Panel</h1>
+
+<div class="config-bar">
+  <div>
+    <label>Calc Engine (track + settings)</label><br>
+    <input id="baseUrl" class="wide" value="http://localhost:3000/api/v1">
+  </div>
+  <div>
+    <label>Gateway (interest, desc, ab)</label><br>
+    <input id="gatewayUrl" class="wide" value="https://client-watch.cypien.ai">
+  </div>
+  <div>
+    <label>Workspace ID</label><br>
+    <input id="workspaceId" class="narrow" value="34">
+  </div>
+  <div>
+    <label>User ID</label><br>
+    <input id="userId" value="sdk-test-user-001">
+  </div>
+  <div>
+    <label>Session ID</label><br>
+    <input id="sessionId" value="">
+  </div>
+</div>
+
+<div class="grid">
+
+  <!-- 1. Mobile Settings -->
+  <div class="card">
+    <div class="card-header">
+      <h2>Mobile Settings</h2>
+      <div><span class="method get">GET</span> <span class="endpoint">/workspace/mobile-settings</span></div>
+    </div>
+    <button class="send" onclick="fetchMobileSettings(this)">Fetch Config</button>
+    <div id="status-settings" class="status"></div>
+  </div>
+
+  <!-- 2. Track Event iOS -->
+  <div class="card">
+    <div class="card-header">
+      <h2>Track Event (iOS)</h2>
+      <div><span class="method post">POST</span> <span class="endpoint">/track</span></div>
+    </div>
+    <div class="params">
+      <label>Screen Name</label>
+      <input id="ios-screen" value="/product/detail">
+    </div>
+    <button class="send" onclick="trackEvent('ios', this)">Send iOS Event</button>
+    <div id="status-ios" class="status"></div>
+  </div>
+
+  <!-- 3. Track Event Android -->
+  <div class="card">
+    <div class="card-header">
+      <h2>Track Event (Android)</h2>
+      <div><span class="method post">POST</span> <span class="endpoint">/track</span></div>
+    </div>
+    <div class="params">
+      <label>Screen Name</label>
+      <input id="android-screen" value="/category/shoes">
+    </div>
+    <button class="send" onclick="trackEvent('android', this)">Send Android Event</button>
+    <div id="status-android" class="status"></div>
+  </div>
+
+  <!-- 4. Interest Fetch -->
+  <div class="card">
+    <div class="card-header">
+      <h2>Interest Fetch</h2>
+      <div><span class="method get">GET</span> <span class="endpoint">/script/user/insterest-data/{userId}</span></div>
+    </div>
+    <button class="send" onclick="fetchInterest(this)">Fetch Interest</button>
+    <div id="status-interest" class="status"></div>
+  </div>
+
+  <!-- 5. Description -->
+  <div class="card">
+    <div class="card-header">
+      <h2>Description</h2>
+      <div><span class="method get">GET</span> <span class="endpoint">/script/description/...</span></div>
+    </div>
+    <div class="params">
+      <label>SKU</label>
+      <input id="desc-sku" value="TEST-SKU-001">
+      <label>Segment</label>
+      <input id="desc-segment" value="DETAIL_ORIENTED">
+      <label>Interest</label>
+      <input id="desc-interest" value="-1">
+      <label>Category</label>
+      <input id="desc-category" value="shoes">
+    </div>
+    <button class="send" onclick="fetchDescription(this)">Fetch Description</button>
+    <div id="status-desc" class="status"></div>
+  </div>
+
+  <!-- 6. A/B Test Save -->
+  <div class="card">
+    <div class="card-header">
+      <h2>A/B Test Save</h2>
+      <div><span class="method post">POST</span> <span class="endpoint">/script/ab-test/save</span></div>
+    </div>
+    <div class="params">
+      <label>Test UID</label>
+      <input id="ab-uid" value="test-ab-001">
+    </div>
+    <button class="send" onclick="saveABTest(this)">Save A/B Test</button>
+    <div id="status-ab" class="status"></div>
+  </div>
+
+  <!-- Response Viewer -->
+  <div class="card response-panel">
+    <div class="card-header">
+      <h2>Last Response</h2>
+      <button class="clear-btn" onclick="clearResponse()">Clear</button>
+    </div>
+    <pre id="response-viewer">Click a button above to see the response here...</pre>
+  </div>
+
+  <!-- Log -->
+  <div class="card log-panel">
+    <div class="card-header">
+      <h2>Request Log</h2>
+      <button class="clear-btn" onclick="clearLog()">Clear</button>
+    </div>
+    <div id="log-entries"></div>
+  </div>
+
+</div>
+
+<script>
+// ── Helpers ──────────────────────────────────────────────────────────────
+
+function getBase()       { return document.getElementById('baseUrl').value.replace(/\/$/, ''); }
+function getGateway()    { return document.getElementById('gatewayUrl').value.replace(/\/$/, ''); }
+function getWorkspace()  { return document.getElementById('workspaceId').value; }
+function getUserId()     { return document.getElementById('userId').value; }
+function getSessionId()  {
+  let sid = document.getElementById('sessionId').value;
+  if (!sid) { sid = 'sess_' + Math.random().toString(36).substring(2, 10); document.getElementById('sessionId').value = sid; }
+  return sid;
+}
+
+function showResponse(data) {
+  document.getElementById('response-viewer').textContent = JSON.stringify(data, null, 2);
+}
+
+function setStatus(id, ok, msg) {
+  const el = document.getElementById(id);
+  el.className = 'status ' + (ok ? 'ok' : 'err');
+  el.textContent = msg;
+}
+
+function addLog(method, url, status) {
+  const container = document.getElementById('log-entries');
+  const now = new Date().toLocaleTimeString();
+  const statusClass = status >= 200 && status < 300 ? 's2' : status >= 400 ? 's4' : 's5';
+  const entry = document.createElement('div');
+  entry.className = 'log-entry';
+  entry.innerHTML = `<span class="ts">${now}</span><span class="st ${statusClass}">${status}</span><span>${method}</span><span class="url">${url}</span>`;
+  container.prepend(entry);
+}
+
+function clearResponse() { document.getElementById('response-viewer').textContent = ''; }
+function clearLog() { document.getElementById('log-entries').innerHTML = ''; }
+
+async function request(method, path, body, statusId, btnEl) {
+  const url = getBase() + path;
+  if (btnEl) btnEl.classList.add('loading');
+
+  try {
+    const opts = { method, headers: { 'Content-Type': 'application/json' } };
+    if (body) opts.body = JSON.stringify(body);
+
+    const res = await fetch(url, opts);
+    let data;
+    try { data = await res.json(); } catch (_) { data = { raw: res.statusText }; }
+
+    addLog(method, path, res.status);
+    showResponse(data);
+    setStatus(statusId, res.ok, res.status + ' ' + res.statusText);
+    return data;
+  } catch (err) {
+    addLog(method, path, 'ERR');
+    showResponse({ error: err.message });
+    setStatus(statusId, false, err.message);
+  } finally {
+    if (btnEl) btnEl.classList.remove('loading');
+  }
+}
+
+async function requestGw(method, path, body, statusId, btnEl) {
+  const url = getGateway() + path;
+  if (btnEl) btnEl.classList.add('loading');
+
+  try {
+    const opts = { method, headers: { 'Content-Type': 'application/json' } };
+    if (body) opts.body = JSON.stringify(body);
+
+    const res = await fetch(url, opts);
+    let data;
+    try { data = await res.json(); } catch (_) { data = { raw: res.statusText }; }
+
+    addLog(method, path, res.status);
+    showResponse(data);
+    setStatus(statusId, res.ok, res.status + ' ' + res.statusText);
+    return data;
+  } catch (err) {
+    addLog(method, path, 'ERR');
+    showResponse({ error: err.message });
+    setStatus(statusId, false, err.message);
+  } finally {
+    if (btnEl) btnEl.classList.remove('loading');
+  }
+}
+
+// ── API Calls ────────────────────────────────────────────────────────────
+
+function fetchMobileSettings(btn) {
+  request('GET', `/workspace/mobile-settings?workspace_id=${getWorkspace()}`, null, 'status-settings', btn);
+}
+
+function trackEvent(platform, btn) {
+  const screen = document.getElementById(platform === 'ios' ? 'ios-screen' : 'android-screen').value;
+  const body = {
+    workspaceId: parseInt(getWorkspace()),
+    platform: platform,
+    temp_uid: 'tmp_' + Math.random().toString(36).substring(2, 12),
+    userId: getUserId(),
+    sessionId: getSessionId(),
+    session: {
+      session_id: getSessionId(),
+      session_start: Date.now() - 5000,
+      is_new_session: true,
+      session_source: 'direct',
+      session_number: 1
+    },
+    sessionMetrics: {
+      total_duration_ms: 5000,
+      engagement_time_ms: 3000,
+      engagement_event_count: 2,
+      ga4_event_count: 1,
+      session_start_time: Date.now() - 5000,
+      session_last_activity_time: Date.now()
+    },
+    pageData: [{
+      screen: screen,
+      type: 'detail',
+      startTime: Date.now() - 3000,
+      endTime: null
+    }],
+    segmentScores: {
+      QUICK_SCANNER: 0.2,
+      SIMPLE_VISITOR: 0.3,
+      DETAIL_ORIENTED: 0.5,
+      dominant_segment: 'DETAIL_ORIENTED',
+      confidence: 0.5,
+      count: 1
+    },
+    patternScores: {
+      F_PATTERN: 0.4,
+      Z_PATTERN: 0.3,
+      LAYER_CAKE_PATTERN: 0.1,
+      SPOTTED_PATTERN: 0.1,
+      MARKING_PATTERN: 0.05,
+      BYPASSING_PATTERN: 0.05,
+      dominant_pattern: 'F_PATTERN',
+      confidence: 0.4,
+      count: 1
+    },
+    bounceRisk: 0.3,
+    conversionIntent: 0.6,
+    interest: '',
+    mobile: true,
+    deviceData: {
+      platform: platform,
+      os: platform === 'ios' ? 'iOS 18.0' : 'Android 15',
+      model: platform === 'ios' ? 'iPhone 16' : 'Pixel 9',
+      screenWidth: 393,
+      screenHeight: 852
+    }
+  };
+  request('POST', '/track', body, `status-${platform}`, btn);
+}
+
+function fetchInterest(btn) {
+  requestGw('GET', `/script/user/insterest-data/${getUserId()}`, null, 'status-interest', btn);
+}
+
+function fetchDescription(btn) {
+  const sku = document.getElementById('desc-sku').value;
+  const seg = document.getElementById('desc-segment').value;
+  const interest = document.getElementById('desc-interest').value;
+  const cat = document.getElementById('desc-category').value;
+  requestGw('GET', `/script/description/${sku}/${seg}/${interest}/${cat}`, null, 'status-desc', btn);
+}
+
+function saveABTest(btn) {
+  const uid = document.getElementById('ab-uid').value;
+  requestGw('POST', '/script/ab-test/save', { uid, userId: getUserId() }, 'status-ab', btn);
+}
+</script>
+
+</body>
+</html>

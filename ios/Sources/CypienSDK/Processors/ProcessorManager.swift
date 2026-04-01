@@ -143,6 +143,57 @@ internal final class ProcessorManager {
         return dict
     }
 
+    // MARK: - TrackEventDto-compatible payloads (calculation engine format)
+
+    /// Segment scores in calculation engine `TrackEventDto.segmentScores` format.
+    func segmentPayload() -> [String: Any]? {
+        guard let seg = latestSegment else { return nil }
+        return [
+            "QUICK_SCANNER": seg.quickScanner,
+            "SIMPLE_VISITOR": seg.simpleVisitor,
+            "DETAIL_ORIENTED": seg.detailOriented,
+            "dominant_segment": seg.dominantSegment.rawValue,
+            "confidence": seg.confidence,
+            "count": seg.count
+        ]
+    }
+
+    /// Pattern scores in calculation engine `TrackEventDto.patternScores` format.
+    func patternPayload() -> [String: Any]? {
+        guard let pat = latestPattern else { return nil }
+        return [
+            "F_PATTERN": pat.fPattern,
+            "Z_PATTERN": pat.zPattern,
+            "LAYER_CAKE_PATTERN": pat.layerCakePattern,
+            "SPOTTED_PATTERN": pat.spottedPattern,
+            "MARKING_PATTERN": pat.markingPattern,
+            "BYPASSING_PATTERN": pat.bypassingPattern,
+            "dominant_pattern": pat.dominantPattern.rawValue,
+            "confidence": pat.confidence
+        ]
+    }
+
+    // MARK: - Segment Override (Phase 4 — UTM override)
+
+    /// Override dominant segment from UTM deep link rules.
+    /// Web equivalent: `segmentManager.registerSegmentData({ override_segment })`.
+    func setSegmentOverride(_ segment: String) {
+        guard let segType = CypienSegmentType(rawValue: segment) else {
+            CypienSDK.shared.log("[ProcessorManager] Unknown segment override: \(segment)")
+            return
+        }
+        let current = latestSegment
+        latestSegment = CypienSegmentData(
+            quickScanner: current?.quickScanner ?? 0,
+            simpleVisitor: current?.simpleVisitor ?? 0,
+            detailOriented: current?.detailOriented ?? 0,
+            dominantSegment: segType,
+            confidence: 1.0,
+            count: max(current?.count ?? 1, 1)
+        )
+        CypienSDK.shared.log("[ProcessorManager] Segment overridden to: \(segment)")
+    }
+
     // MARK: - Session reset
 
     func resetForNewSession() {

@@ -119,6 +119,7 @@ internal final class GA4Bridge {
             "cypien_active": "true",
             "cypien_segment": sampleEvent["segment_dominant"] as? String ?? "",
             "cypien_intent": mapIntent(sampleEvent["conversion_intent"]),
+            "cypien_workspace": CypienSDK.shared.config?.workspaceId ?? "",
             "non_interaction": "true"
         ]
 
@@ -143,6 +144,11 @@ internal final class GA4Bridge {
         var params: [String: Any] = [
             "cypien_active": "true"
         ]
+
+        // Workspace — required for GA4 sync filtering in calculation engine
+        if let workspaceId = CypienSDK.shared.config?.workspaceId, !workspaceId.isEmpty {
+            params["cypien_workspace"] = workspaceId
+        }
 
         // Segment
         if let segment = event["segment_dominant"] as? String, !segment.isEmpty {

@@ -35,6 +35,32 @@ internal object ProcessorManager {
         CypienSDK.log("[ProcessorManager] Started (30s timer)")
     }
 
+    /** Returns the dominant segment name, or null if no data yet. Used by ContentManager. */
+    fun latestSegmentName(): String? {
+        val seg = lastSegmentData
+        return if (seg.count == 0) null else seg.dominantSegment.name
+    }
+
+    /** Override dominant segment from UTM deep link rules. */
+    fun setSegmentOverride(segment: String) {
+        val segType = try {
+            io.cypien.sdk.core.CypienSegmentType.valueOf(segment)
+        } catch (_: Exception) {
+            CypienSDK.log("[ProcessorManager] Unknown segment override: $segment")
+            return
+        }
+        val current = lastSegmentData
+        lastSegmentData = io.cypien.sdk.core.CypienSegmentData(
+            quickScanner = current.quickScanner,
+            simpleVisitor = current.simpleVisitor,
+            detailOriented = current.detailOriented,
+            dominantSegment = segType,
+            confidence = 1.0,
+            count = maxOf(current.count, 1)
+        )
+        CypienSDK.log("[ProcessorManager] Segment overridden to: $segment")
+    }
+
     fun resetForNewSession() {
         sessionStartMs  = System.currentTimeMillis()
         lastSegmentData = io.cypien.sdk.core.CypienSegmentData()
@@ -80,6 +106,38 @@ internal object ProcessorManager {
             // Risk / intent
             "bounce_risk"             to lastBounceRisk,
             "conversion_intent"       to lastConvIntent
+        )
+    }
+
+    // MARK: - TrackEventDto-compatible payloads (calculation engine format)
+
+    /** Segment scores in calculation engine `TrackEventDto.segmentScores` format. */
+    fun segmentPayload(): Map<String, Any>? {
+        val seg = lastSegmentData
+        if (seg.count == 0) return null
+        return mapOf(
+            "QUICK_SCANNER"    to seg.quickScanner,
+            "SIMPLE_VISITOR"   to seg.simpleVisitor,
+            "DETAIL_ORIENTED"  to seg.detailOriented,
+            "dominant_segment" to seg.dominantSegment.name,
+            "confidence"       to seg.confidence,
+            "count"            to seg.count
+        )
+    }
+
+    /** Pattern scores in calculation engine `TrackEventDto.patternScores` format. */
+    fun patternPayload(): Map<String, Any>? {
+        val pat = lastPatternData
+        if (pat.count == 0) return null
+        return mapOf(
+            "F_PATTERN"            to pat.fPattern,
+            "Z_PATTERN"            to pat.zPattern,
+            "LAYER_CAKE_PATTERN"   to pat.layerCakePattern,
+            "SPOTTED_PATTERN"      to pat.spottedPattern,
+            "MARKING_PATTERN"      to pat.markingPattern,
+            "BYPASSING_PATTERN"    to pat.bypassingPattern,
+            "dominant_pattern"     to pat.dominantPattern.name,
+            "confidence"           to pat.confidence
         )
     }
 

@@ -200,14 +200,63 @@ internal final class Emitter {
     private func buildRequest(events: [[String: Any]]) -> URLRequest? {
         guard !events.isEmpty else { return nil }
 
-        let body: [String: Any] = [
+        let sdk = CypienSDK.shared
+
+        var body: [String: Any] = [
             "events": events,
             "sent_at": Date().timeIntervalSince1970 * 1000,
             "workspace_id": config.workspaceId,
             "api_key": config.apiKey,
             "device": DeviceTracker.shared.payloadDict(),
-            "mobile": true
+            "mobile": true,
+            "platform": "ios",
+            // TrackEventDto required fields
+            "temp_uid": UUID().uuidString,
+            "userId": storage.getUserId() ?? "",
+            "sessionId": sdk.sessionManager?.currentSession?.sessionId ?? "",
         ]
+
+        // Session payload (TrackEventDto.session)
+        if let session = sdk.sessionManager?.currentSession {
+            body["session"] = [
+                "session_id": session.sessionId,
+                "is_new_session": session.isNewSession,
+                "session_source": session.sessionSource.rawValue,
+                "session_number": session.sessionNumber,
+            ]
+            body["sessionMetrics"] = [
+                "total_duration_ms": session.engagementTimeMs,
+                "engagement_time_ms": session.engagementTimeMs,
+                "engagement_event_count": session.engagementEventCount,
+                "ga4_event_count": session.ga4EventCount,
+                "session_start_time": session.sessionStart,
+                "session_last_activity_time": session.lastActivityTime,
+            ]
+        }
+
+        // Processor data (TrackEventDto.segmentScores, patternScores, etc.)
+        let processor = ProcessorManager.shared
+        if let segmentScores = processor.segmentPayload() {
+            body["segmentScores"] = segmentScores
+        }
+        if let patternScores = processor.patternPayload() {
+            body["patternScores"] = patternScores
+        }
+        body["bounceRisk"] = processor.latestBounceRisk
+        body["conversionIntent"] = processor.latestConversionIntent
+
+        // Interest (from InterestManager — FAZ 2)
+        if let interest = sdk.interestManager?.effectiveInterest, !interest.isEmpty {
+            body["interest"] = interest
+        }
+
+        // A/B test variant assignments and exposures (FAZ 3)
+        if let assignments = sdk.abTestManager?.variantAssignments, !assignments.isEmpty {
+            body["cyVariant"] = assignments
+        }
+        if let exposures = sdk.abTestManager?.exposures, !exposures.isEmpty {
+            body["abTestExposures"] = exposures
+        }
 
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
 

@@ -1,7 +1,10 @@
 package io.cypien.rnsdk
 
 import com.facebook.react.bridge.*
+import com.facebook.react.modules.core.DeviceEventManagerModule
 import io.cypien.sdk.core.*
+import io.cypien.sdk.content.CypienDynamicAction
+import io.cypien.sdk.content.CypienTriggerEvent
 import io.cypien.sdk.managers.DeepLinkManager
 import android.net.Uri
 
@@ -36,6 +39,78 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
         )
         CypienSDK.initialize(reactApplicationContext.applicationContext
             .let { it as android.app.Application }, sdkConfig)
+
+        // Wire up event emitters for RN listeners
+        wireEventListeners()
+    }
+
+    private var listenersWired = false
+
+    private fun wireEventListeners() {
+        if (listenersWired) return
+        listenersWired = true
+
+        // Interest updates
+        CypienSDK.onInterestUpdated { interest ->
+            sendEvent("CypienInterestUpdated", interest)
+        }
+
+        // Dynamic content actions
+        CypienSDK.dynamicContent.onAction { action ->
+            val map = Arguments.createMap()
+            when (action) {
+                is CypienDynamicAction.Show -> {
+                    map.putString("type", "show")
+                    map.putString("tag", action.tag)
+                    action.content?.let { c ->
+                        val content = Arguments.createMap()
+                        content.putString("type", c.type)
+                        c.url?.let { content.putString("url", it) }
+                        c.text?.let { content.putString("text", it) }
+                        c.link?.let { content.putString("link", it) }
+                        map.putMap("content", content)
+                    }
+                }
+                is CypienDynamicAction.Hide -> {
+                    map.putString("type", "hide")
+                    map.putString("tag", action.tag)
+                }
+                is CypienDynamicAction.Replace -> {
+                    map.putString("type", "replace")
+                    map.putString("tag", action.tag)
+                    action.content?.let { c ->
+                        val content = Arguments.createMap()
+                        content.putString("type", c.type)
+                        c.url?.let { content.putString("url", it) }
+                        c.text?.let { content.putString("text", it) }
+                        c.link?.let { content.putString("link", it) }
+                        map.putMap("content", content)
+                    }
+                }
+            }
+            sendEvent("CypienDynamicAction", map)
+        }
+
+        // Trigger events
+        CypienSDK.triggers.onTrigger { trigger ->
+            val map = Arguments.createMap()
+            map.putString("uid", trigger.uid)
+            map.putString("type", trigger.type)
+            val content = Arguments.createMap()
+            trigger.content.title?.let { content.putString("title", it) }
+            trigger.content.body?.let { content.putString("body", it) }
+            trigger.content.imageUrl?.let { content.putString("imageUrl", it) }
+            trigger.content.ctaText?.let { content.putString("ctaText", it) }
+            trigger.content.ctaLink?.let { content.putString("ctaLink", it) }
+            map.putMap("content", content)
+            sendEvent("CypienTrigger", map)
+        }
+    }
+
+    private fun sendEvent(name: String, data: Any?) {
+        reactApplicationContext
+            .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+            .emit(name, data)
     }
 
     // MARK: - Screen / Event
@@ -163,6 +238,89 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
     @ReactMethod
     fun trackAddShippingInfo(items: ReadableArray, currency: String, value: Double?, shippingTier: String?) {
         CypienSDK.commerce.addShippingInfo(parseItems(items), currency, value, shippingTier)
+    }
+
+    // MARK: - Interest (Phase 2)
+
+    @ReactMethod
+    fun getCurrentInterest(promise: Promise) {
+        promise.resolve(CypienSDK.currentInterest)
+    }
+
+    @ReactMethod
+    fun getCurrentSubInterests(promise: Promise) {
+        val subs = CypienSDK.currentSubInterests
+        val arr = Arguments.createArray()
+        subs.forEach { arr.pushString(it) }
+        promise.resolve(arr)
+    }
+
+    @ReactMethod
+    fun interestDetect(source: String, userType: String, trigger: String) {
+        CypienSDK.interestDetect(source, userType, trigger)
+    }
+
+    // MARK: - Content (Phase 2)
+
+    @ReactMethod
+    fun fetchDescription(sku: String, tag: String, category: String?, lang: String?, promise: Promise) {
+        // Register one-shot callback with unique tag, then trigger fetch
+        val rnTag = "__rn_desc_${java.util.UUID.randomUUID()}"
+        CypienSDK.content.onContentReady(rnTag) { result ->
+            promise.resolve(contentResultToMap(result))
+        }
+        CypienSDK.content.fetchDescription(sku, rnTag, category, lang)
+    }
+
+    @ReactMethod
+    fun fetchImage(tag: String, lang: String?, promise: Promise) {
+        val rnTag = "__rn_img_${java.util.UUID.randomUUID()}"
+        CypienSDK.content.onContentReady(rnTag) { result ->
+            promise.resolve(contentResultToMap(result))
+        }
+        CypienSDK.content.fetchImage(rnTag, lang)
+    }
+
+    // MARK: - A/B Test (Phase 3)
+
+    @ReactMethod
+    fun abTestIsInVariant(testUid: String, promise: Promise) {
+        val result = CypienSDK.abTest.isInVariant(testUid)
+        if (result == null) promise.resolve(null) else promise.resolve(result)
+    }
+
+    @ReactMethod
+    fun abTestGetVariant(testUid: String, promise: Promise) {
+        promise.resolve(CypienSDK.abTest.getVariant(testUid))
+    }
+
+    @ReactMethod
+    fun abTestEvaluate(screenName: String, sku: String?) {
+        CypienSDK.abTest.evaluate(screenName, sku)
+    }
+
+    // MARK: - Content result conversion
+
+    private fun contentResultToMap(result: io.cypien.sdk.content.CypienContentResult): WritableMap {
+        val map = Arguments.createMap()
+        when (result) {
+            is io.cypien.sdk.content.CypienContentResult.Description -> {
+                map.putString("type", "description")
+                map.putString("text", result.text)
+            }
+            is io.cypien.sdk.content.CypienContentResult.Image -> {
+                map.putString("type", "image")
+                map.putString("imageUrl", result.url)
+            }
+            is io.cypien.sdk.content.CypienContentResult.Empty -> {
+                map.putString("type", "empty")
+            }
+            is io.cypien.sdk.content.CypienContentResult.Error -> {
+                map.putString("type", "error")
+                map.putString("error", result.error.message)
+            }
+        }
+        return map
     }
 
     // MARK: - Private helpers

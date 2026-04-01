@@ -80,10 +80,17 @@ export interface CypienWorkspaceSettings {
 
 // ── Config ─────────────────────────────────────────────────────────────────
 
+export type CypienEnvironment = 'production' | 'staging';
+
 export interface CypienConfig {
+  /** Workspace identifier — get from Cypien dashboard */
   workspaceId: string;
-  apiKey: string;
-  endpointURL: string;
+  /** API key — optional, not enforced yet. Will be used in a future security phase. */
+  apiKey?: string;
+  /** Backend environment. Default: 'production'. Developer doesn't need to enter a URL. */
+  environment?: CypienEnvironment;
+  /** Override endpoint URL (for custom/self-hosted backends). If omitted, uses environment default. */
+  endpointURL?: string;
   /** Pass null/undefined to have the SDK fetch settings from the backend automatically. */
   workspaceSettings?: CypienWorkspaceSettings;
   debugMode?: boolean;
@@ -114,3 +121,63 @@ export interface CypienItem {
 // ── Params ─────────────────────────────────────────────────────────────────
 
 export type Params = Record<string, string | number | boolean | null>;
+
+// ── Interest (Phase 2) ────────────────────────────────────────────────────
+
+export interface InterestDetectParams {
+  source: string;
+  userType: string;
+  trigger: string;
+}
+
+// ── Content (Phase 2) ─────────────────────────────────────────────────────
+
+export interface ContentResult {
+  type: 'description' | 'image' | 'empty' | 'error';
+  text?: string;
+  imageUrl?: string;
+  error?: string;
+}
+
+export interface FetchDescriptionParams {
+  sku: string;
+  tag: string;
+  category?: string;
+  lang?: string;
+}
+
+export interface FetchImageParams {
+  tag: string;
+  lang?: string;
+}
+
+// ── A/B Test (Phase 3) ────────────────────────────────────────────────────
+
+export type ABTestVariant = 'variant' | 'control' | null;
+
+// ── Dynamic Content (Phase 3) ─────────────────────────────────────────────
+
+export interface DynamicAction {
+  type: 'show' | 'hide' | 'replace';
+  tag: string;
+  content?: {
+    type: string;
+    url?: string;
+    text?: string;
+    link?: string;
+  };
+}
+
+// ── Triggers (Phase 4) ───────────────────────────────────────────────────
+
+export interface TriggerEvent {
+  uid: string;
+  type: 'popup' | 'banner' | 'toast' | 'bottomSheet' | 'ghostDiv';
+  content: {
+    title?: string;
+    body?: string;
+    imageUrl?: string;
+    ctaText?: string;
+    ctaLink?: string;
+  };
+}

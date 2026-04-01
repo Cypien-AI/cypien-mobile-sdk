@@ -137,6 +137,7 @@ internal object GA4Bridge {
                 putString("cypien_active", "true")
                 putString("cypien_segment", sampleEvent["segment_dominant"]?.toString() ?: "")
                 putString("cypien_intent", mapIntent(sampleEvent["conversion_intent"]))
+                putString("cypien_workspace", CypienSDK.config?.workspaceId ?: "")
                 putString("non_interaction", "true")
             }
 
@@ -164,6 +165,12 @@ internal object GA4Bridge {
 
         // Core Cypien params (always present)
         bundle.putString("cypien_active", "true")
+
+        // Workspace — required for GA4 sync filtering in calculation engine
+        val workspaceId = CypienSDK.config?.workspaceId
+        if (!workspaceId.isNullOrEmpty()) {
+            bundle.putString("cypien_workspace", workspaceId)
+        }
 
         // Segment
         val segment = event["segment_dominant"]?.toString()

@@ -3,7 +3,14 @@ import Foundation
 // MARK: - Root
 
 /// Mobile equivalent of `WorkspacePageSettings` + `WorkspaceConversionSettings` combined.
-/// Passed at `initialize()` time — all matching is done client-side on device.
+/// Also serves as the mobile remote config — the full equivalent of web's `SCRIPT_CONSTANTS`.
+/// Fetched from `GET /script/workspace/mobile-settings` and cached locally.
+///
+/// Settings are grouped by phase:
+///   - Phase 1 (tracking): pageSettings, conversionSettings, sdkSettings
+///   - Phase 2 (content):  contentSettings, interestHierarchy, interestDetectRules
+///   - Phase 3 (A/B test): abTests, dynamicContents
+///   - Phase 4 (triggers): triggers, overrides
 public struct CypienWorkspaceSettings {
 
     /// Screen type rules — determines what type a screen is based on its path/name
@@ -15,14 +22,65 @@ public struct CypienWorkspaceSettings {
     /// Remote-controlled SDK behavior settings — tunable from dashboard
     public let sdkSettings: CypienSDKSettings
 
+    // MARK: - Phase 2: Content & Interest
+
+    /// Content slot definitions and description settings
+    public let contentSettings: CypienMobileContentSettings
+
+    /// Interest parent-child hierarchy for sub-interest computation
+    public let interestHierarchy: CypienInterestHierarchy?
+
+    /// Rules for manual interest detection via `interestDetect()` API
+    public let interestDetectRules: [CypienInterestDetectRule]
+
+    // MARK: - Phase 3: A/B Test & Dynamic Content
+
+    /// A/B test definitions fetched from dashboard
+    public let abTests: [CypienABTestConfig]
+
+    /// Dynamic content rules — slot-based show/hide/replace actions
+    public let dynamicContents: [CypienDynamicContentRule]
+
+    /// Dynamic image replacement rules
+    public let dynamicImages: [CypienDynamicImageRule]
+
+    // MARK: - Phase 4: Triggers & Overrides
+
+    /// UTM override rules for segment/interest overriding via deep links
+    public let overrides: [CypienUTMOverrideRule]
+
+    /// Trigger definitions — popup, banner, toast, ghost div conditions
+    public let triggers: [CypienTriggerConfig]
+
+    /// Feature toggles — enable/disable modules without SDK update
+    public let moduleSettings: [String: Bool]
+
     public init(
         pageSettings: CypienWorkspacePageSettings,
         conversionSettings: CypienWorkspaceConversionSettings,
-        sdkSettings: CypienSDKSettings = CypienSDKSettings()
+        sdkSettings: CypienSDKSettings = CypienSDKSettings(),
+        contentSettings: CypienMobileContentSettings = CypienMobileContentSettings(),
+        interestHierarchy: CypienInterestHierarchy? = nil,
+        interestDetectRules: [CypienInterestDetectRule] = [],
+        abTests: [CypienABTestConfig] = [],
+        dynamicContents: [CypienDynamicContentRule] = [],
+        dynamicImages: [CypienDynamicImageRule] = [],
+        overrides: [CypienUTMOverrideRule] = [],
+        triggers: [CypienTriggerConfig] = [],
+        moduleSettings: [String: Bool] = [:]
     ) {
         self.pageSettings = pageSettings
         self.conversionSettings = conversionSettings
         self.sdkSettings = sdkSettings
+        self.contentSettings = contentSettings
+        self.interestHierarchy = interestHierarchy
+        self.interestDetectRules = interestDetectRules
+        self.abTests = abTests
+        self.dynamicContents = dynamicContents
+        self.dynamicImages = dynamicImages
+        self.overrides = overrides
+        self.triggers = triggers
+        self.moduleSettings = moduleSettings
     }
 
     /// Empty settings — used as initial value while remote fetch is in flight.
@@ -30,6 +88,11 @@ public struct CypienWorkspaceSettings {
         pageSettings: CypienWorkspacePageSettings(excludePaths: [], pages: []),
         conversionSettings: CypienWorkspaceConversionSettings()
     )
+
+    /// Check if a feature module is enabled (defaults to false if not specified)
+    public func isModuleEnabled(_ module: String) -> Bool {
+        moduleSettings[module] ?? false
+    }
 }
 
 // MARK: - SDK Remote Settings
@@ -327,4 +390,294 @@ public enum CypienGA4EventType: String, Codable {
     // Session
     case session_start
     case first_visit
+}
+
+// MARK: - Content Settings (Phase 2)
+
+/// Mobile content slot definitions — replaces web's XPath-based contentSettings.
+/// Each slot maps a developer-defined tag to a content type and fetch strategy.
+public struct CypienMobileContentSettings: Codable {
+
+    /// Whether personalized descriptions are enabled for this workspace
+    public let descriptionEnabled: Bool
+
+    /// Content slot definitions keyed by tag name.
+    /// Developer places `cypienTag="product_description"` in their UI,
+    /// SDK matches against this config to know what content to fetch.
+    public let slots: [String: CypienContentSlotConfig]
+
+    public init(descriptionEnabled: Bool = false, slots: [String: CypienContentSlotConfig] = [:]) {
+        self.descriptionEnabled = descriptionEnabled
+        self.slots = slots
+    }
+}
+
+/// Configuration for a single content slot.
+public struct CypienContentSlotConfig: Codable {
+
+    /// Content type: "description", "dynamic_image", "dynamic_content"
+    public let type: String
+
+    /// Which screen types this slot applies to (e.g. ["detail", "list"])
+    public let screenTypes: [String]
+
+    /// Whether SDK should auto-fetch content when the screen is tracked
+    public let autoFetch: Bool
+
+    public init(type: String, screenTypes: [String] = [], autoFetch: Bool = true) {
+        self.type = type
+        self.screenTypes = screenTypes
+        self.autoFetch = autoFetch
+    }
+}
+
+// MARK: - Interest Hierarchy (Phase 2)
+
+/// Interest parent-child hierarchy — mirrors web's `SCRIPT_CONSTANTS.interestHierarchy`.
+/// Used to compute sub-interests for personalized content fetching.
+public struct CypienInterestHierarchy: Codable {
+
+    /// All interest nodes in the hierarchy
+    public let interests: [CypienInterestNode]
+
+    /// Module-level tracking toggles (e.g. "description": true)
+    public let tracking: [String: Bool]
+
+    /// Default interest ID per module
+    public let defaults: [String: String?]
+
+    public init(interests: [CypienInterestNode] = [], tracking: [String: Bool] = [:], defaults: [String: String?] = [:]) {
+        self.interests = interests
+        self.tracking = tracking
+        self.defaults = defaults
+    }
+}
+
+/// A single node in the interest hierarchy tree.
+public struct CypienInterestNode: Codable {
+    public let id: String
+    public let secondId: String?
+    public let name: String
+    public let parentId: String?
+    public let priority: Int
+
+    public init(id: String, secondId: String? = nil, name: String, parentId: String? = nil, priority: Int = 0) {
+        self.id = id
+        self.secondId = secondId
+        self.name = name
+        self.parentId = parentId
+        self.priority = priority
+    }
+}
+
+// MARK: - Interest Detect Rules (Phase 2)
+
+/// Rule for manual interest detection via `CypienSDK.shared.interestDetect()`.
+/// Maps source+userType+trigger combinations to interest IDs.
+public struct CypienInterestDetectRule: Codable {
+    public let source: String
+    public let userType: String
+    public let trigger: String
+    public let interestId: String
+    public let interestName: String
+
+    public init(source: String, userType: String, trigger: String, interestId: String, interestName: String) {
+        self.source = source
+        self.userType = userType
+        self.trigger = trigger
+        self.interestId = interestId
+        self.interestName = interestName
+    }
+}
+
+// MARK: - A/B Test Config (Phase 3)
+
+/// A/B test definition — mirrors web's `SCRIPT_CONSTANTS.abTest[n]`.
+public struct CypienABTestConfig: Codable {
+    public let uid: String
+    public let name: String
+    /// Test type: "PRODUCT_DESCRIPTION_DISABLE", "PRODUCT_DESCRIPTION", "PRODUCT_IMAGE", "DYNAMIC_CONTENT"
+    public let type: String
+    /// How many days the test result persists
+    public let days: Int
+    /// Only apply to users with this interest (empty = all)
+    public let fromInterest: String
+    /// Override interest to this value for variant group
+    public let toInterest: String
+    /// Only apply to users with this segment (empty = all)
+    public let fromSegment: String
+    /// Override segment to this value for variant group
+    public let toSegment: String
+    /// SKU filter — only apply when viewing these products
+    public let productSku: [String]
+    /// Percentage of users assigned to variant (0-100)
+    public let percent: Double
+
+    public init(uid: String, name: String, type: String, days: Int = 30,
+                fromInterest: String = "", toInterest: String = "",
+                fromSegment: String = "", toSegment: String = "",
+                productSku: [String] = [], percent: Double = 50) {
+        self.uid = uid; self.name = name; self.type = type; self.days = days
+        self.fromInterest = fromInterest; self.toInterest = toInterest
+        self.fromSegment = fromSegment; self.toSegment = toSegment
+        self.productSku = productSku; self.percent = percent
+    }
+}
+
+// MARK: - Dynamic Content Rules (Phase 3)
+
+/// Dynamic content rule — slot-based equivalent of web's `SCRIPT_CONSTANTS.dynamicContents[n]`.
+/// Instead of XPath targeting, uses slot tags that the developer places in their app.
+public struct CypienDynamicContentRule: Codable {
+    public let uid: String
+    /// Action: "show", "hide", "replace", "swap"
+    public let action: String
+    /// Target slot tag (developer-defined)
+    public let slotTag: String
+    /// Conditions that must be met for the action to trigger
+    public let conditions: CypienDynamicConditions?
+    /// Content to show/replace (for "show" and "replace" actions)
+    public let content: CypienDynamicContentPayload?
+    /// Interest filter — only applies if user's interest matches
+    public let interestId: String?
+    /// Segment filter
+    public let segmentId: String?
+    /// Associated A/B test ID (if this content is part of an experiment)
+    public let abTestId: String?
+
+    public init(uid: String, action: String, slotTag: String,
+                conditions: CypienDynamicConditions? = nil, content: CypienDynamicContentPayload? = nil,
+                interestId: String? = nil, segmentId: String? = nil, abTestId: String? = nil) {
+        self.uid = uid; self.action = action; self.slotTag = slotTag
+        self.conditions = conditions; self.content = content
+        self.interestId = interestId; self.segmentId = segmentId; self.abTestId = abTestId
+    }
+}
+
+/// Conditions for dynamic content activation.
+public struct CypienDynamicConditions: Codable {
+    public let screenContains: String?
+    public let screenEquals: String?
+    public let sessionTimeGte: TimeInterval?
+    public let sessionTimeLte: TimeInterval?
+    public let scrollDepthGte: Double?
+    public let inactivityMs: TimeInterval?
+    public let rageTapCount: Int?
+
+    public init(screenContains: String? = nil, screenEquals: String? = nil,
+                sessionTimeGte: TimeInterval? = nil, sessionTimeLte: TimeInterval? = nil,
+                scrollDepthGte: Double? = nil, inactivityMs: TimeInterval? = nil, rageTapCount: Int? = nil) {
+        self.screenContains = screenContains; self.screenEquals = screenEquals
+        self.sessionTimeGte = sessionTimeGte; self.sessionTimeLte = sessionTimeLte
+        self.scrollDepthGte = scrollDepthGte; self.inactivityMs = inactivityMs; self.rageTapCount = rageTapCount
+    }
+}
+
+/// Content payload for dynamic content actions.
+public struct CypienDynamicContentPayload: Codable {
+    /// Content type: "image", "text", "html", "markdown"
+    public let type: String
+    public let url: String?
+    public let text: String?
+    public let link: String?
+
+    public init(type: String, url: String? = nil, text: String? = nil, link: String? = nil) {
+        self.type = type; self.url = url; self.text = text; self.link = link
+    }
+}
+
+// MARK: - Dynamic Image Rules (Phase 3)
+
+/// Dynamic image replacement rule — mirrors web's `SCRIPT_CONSTANTS.dynamicImages[n]`.
+/// Uses slot tags instead of XPath selectors.
+public struct CypienDynamicImageRule: Codable {
+    public let id: Int
+    public let name: String
+    /// Slot tag for this image replacement
+    public let slotTag: String
+    /// Screen path pattern where this image replacement applies
+    public let screenPattern: String
+    /// Associated A/B test IDs
+    public let abTestIds: [String]
+
+    public init(id: Int, name: String, slotTag: String, screenPattern: String = "", abTestIds: [String] = []) {
+        self.id = id; self.name = name; self.slotTag = slotTag
+        self.screenPattern = screenPattern; self.abTestIds = abTestIds
+    }
+}
+
+// MARK: - UTM Override Rules (Phase 4)
+
+/// UTM override rule — mirrors web's `SCRIPT_CONSTANTS.overrides[n]`.
+/// Applies segment/interest override when deep link parameters match.
+public struct CypienUTMOverrideRule: Codable {
+    public let uid: String
+    /// Segment to override to (nil = no segment override)
+    public let segment: String?
+    /// Interest to override to (nil = no interest override)
+    public let interest: String?
+    /// Override type: "QUERY" (deep link query params), "PATH" (deep link path), "STORAGE" (UserDefaults)
+    public let type: String
+    /// Key-value pairs that must all match for the override to trigger
+    public let keys: [String: String]
+
+    public init(uid: String, segment: String? = nil, interest: String? = nil, type: String, keys: [String: String]) {
+        self.uid = uid; self.segment = segment; self.interest = interest
+        self.type = type; self.keys = keys
+    }
+}
+
+// MARK: - Trigger Config (Phase 4)
+
+/// Trigger definition — popup, banner, toast, ghost div, bottom sheet.
+/// Evaluated on conditions and shown to user at the right moment.
+public struct CypienTriggerConfig: Codable {
+    public let uid: String
+    /// Trigger type: "popup", "banner", "toast", "bottomSheet", "ghostDiv"
+    public let type: String
+    /// Conditions that must all be met to fire the trigger
+    public let conditions: [CypienTriggerCondition]
+    /// Content to display when trigger fires
+    public let content: CypienTriggerContent
+    /// Max number of times this trigger can be shown (0 = unlimited)
+    public let maxShowCount: Int
+    /// Cooldown hours between shows
+    public let cooldownHours: Int
+
+    public init(uid: String, type: String, conditions: [CypienTriggerCondition] = [],
+                content: CypienTriggerContent, maxShowCount: Int = 1, cooldownHours: Int = 24) {
+        self.uid = uid; self.type = type; self.conditions = conditions
+        self.content = content; self.maxShowCount = maxShowCount; self.cooldownHours = cooldownHours
+    }
+}
+
+/// A single trigger condition.
+public struct CypienTriggerCondition: Codable {
+    /// Condition type: "sessionTime", "screenView", "scrollDepth", "inactivity",
+    /// "rageTap", "backgrounding", "eventFired", "segmentMatch", "interestMatch"
+    public let type: String
+    /// Threshold value (interpretation depends on type)
+    public let gte: Double?
+    public let lte: Double?
+    /// Pattern or value to match (for screenView, eventFired, segmentMatch, interestMatch)
+    public let pattern: String?
+
+    public init(type: String, gte: Double? = nil, lte: Double? = nil, pattern: String? = nil) {
+        self.type = type; self.gte = gte; self.lte = lte; self.pattern = pattern
+    }
+}
+
+/// Content displayed when a trigger fires.
+public struct CypienTriggerContent: Codable {
+    public let title: String?
+    public let body: String?
+    public let imageUrl: String?
+    public let ctaText: String?
+    public let ctaLink: String?
+
+    public init(title: String? = nil, body: String? = nil, imageUrl: String? = nil,
+                ctaText: String? = nil, ctaLink: String? = nil) {
+        self.title = title; self.body = body; self.imageUrl = imageUrl
+        self.ctaText = ctaText; self.ctaLink = ctaLink
+    }
 }

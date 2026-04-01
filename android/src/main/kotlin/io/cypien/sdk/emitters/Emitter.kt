@@ -3,6 +3,7 @@ package io.cypien.sdk.emitters
 import android.content.Context
 import androidx.work.*
 import io.cypien.sdk.core.CypienConfig
+import io.cypien.sdk.core.CypienSDK
 import io.cypien.sdk.core.EmitMode
 import io.cypien.sdk.storage.StorageProvider
 import org.json.JSONArray
@@ -180,14 +181,66 @@ internal class Emitter(
     private fun buildBodyJson(events: List<Map<String, Any>>): JSONObject {
         val eventsArray = JSONArray()
         events.forEach { eventsArray.put(mapToJson(it)) }
-        return JSONObject().apply {
+
+        val sdk = io.cypien.sdk.core.CypienSDK
+        val processor = io.cypien.sdk.processors.ProcessorManager
+
+        val body = JSONObject().apply {
             put("events",       eventsArray)
             put("sent_at",      System.currentTimeMillis())
             put("workspace_id", config.workspaceId)
             put("api_key",      config.apiKey)
             put("device",       mapToJson(io.cypien.sdk.trackers.DeviceTracker.payloadDict(ctx)))
             put("mobile",       true)
+            put("platform",     "android")
+            // TrackEventDto required fields
+            put("temp_uid",     java.util.UUID.randomUUID().toString())
+            put("userId",       storage.getUserId() ?: "")
+            put("sessionId",    sdk.sessionManager?.currentSession?.sessionId ?: "")
         }
+
+        // Session payload (TrackEventDto.session)
+        sdk.sessionManager?.currentSession?.let { session ->
+            body.put("session", JSONObject().apply {
+                put("session_id",     session.sessionId)
+                put("is_new_session", session.isNewSession)
+                put("session_source", session.sessionSource.name)
+                put("session_number", session.sessionNumber)
+            })
+            body.put("sessionMetrics", JSONObject().apply {
+                put("total_duration_ms",           session.engagementTimeMs)
+                put("engagement_time_ms",          session.engagementTimeMs)
+                put("engagement_event_count",      session.engagementEventCount)
+                put("ga4_event_count",             session.ga4EventCount)
+                put("session_start_time",          session.sessionStart)
+                put("session_last_activity_time",  session.lastActivityTime)
+            })
+        }
+
+        // Processor data (TrackEventDto.segmentScores, patternScores, etc.)
+        processor.segmentPayload()?.let { body.put("segmentScores", mapToJson(it)) }
+        processor.patternPayload()?.let { body.put("patternScores", mapToJson(it)) }
+        body.put("bounceRisk",       processor.analyticsPayload()["bounce_risk"] ?: 0.0)
+        body.put("conversionIntent", processor.analyticsPayload()["conversion_intent"] ?: 0.0)
+
+        // Interest (from InterestManager — FAZ 2)
+        CypienSDK.interestManager?.effectiveInterest?.let {
+            if (it.isNotEmpty()) body.put("interest", it)
+        }
+
+        // A/B test variant assignments and exposures (FAZ 3)
+        CypienSDK.abTestManager?.let { mgr ->
+            val assignments = mgr.variantAssignments
+            if (assignments.isNotEmpty()) {
+                body.put("cyVariant", org.json.JSONArray(assignments.map { mapToJson(it) }))
+            }
+            val exposures = mgr.exposures
+            if (exposures.isNotEmpty()) {
+                body.put("abTestExposures", org.json.JSONArray(exposures.map { mapToJson(it) }))
+            }
+        }
+
+        return body
     }
 
     private fun requeue(events: List<Map<String, Any>>) {

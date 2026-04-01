@@ -1,10 +1,26 @@
 package io.cypien.sdk.core
 
-/** Root workspace settings — Android mirror of iOS `CypienWorkspaceSettings` */
+/**
+ * Root workspace settings — Android mirror of iOS `CypienWorkspaceSettings`.
+ * Also serves as the mobile remote config — the full equivalent of web's `SCRIPT_CONSTANTS`.
+ * Fetched from `GET /script/workspace/mobile-settings` and cached locally.
+ */
 data class CypienWorkspaceSettings(
     val pageSettings: CypienWorkspacePageSettings,
     val conversionSettings: CypienWorkspaceConversionSettings,
-    val sdkSettings: CypienSDKSettings = CypienSDKSettings()
+    val sdkSettings: CypienSDKSettings = CypienSDKSettings(),
+    // Phase 2: Content & Interest
+    val contentSettings: CypienMobileContentSettings = CypienMobileContentSettings(),
+    val interestHierarchy: CypienInterestHierarchy? = null,
+    val interestDetectRules: List<CypienInterestDetectRule> = emptyList(),
+    // Phase 3: A/B Test & Dynamic Content
+    val abTests: List<CypienABTestConfig> = emptyList(),
+    val dynamicContents: List<CypienDynamicContentRule> = emptyList(),
+    val dynamicImages: List<CypienDynamicImageRule> = emptyList(),
+    // Phase 4: Triggers & Overrides
+    val overrides: List<CypienUTMOverrideRule> = emptyList(),
+    val triggers: List<CypienTriggerConfig> = emptyList(),
+    val moduleSettings: Map<String, Boolean> = emptyMap()
 ) {
     companion object {
         /** Empty settings — used as initial value while remote fetch is in flight. */
@@ -13,6 +29,9 @@ data class CypienWorkspaceSettings(
             conversionSettings = CypienWorkspaceConversionSettings()
         )
     }
+
+    /** Check if a feature module is enabled (defaults to false if not specified) */
+    fun isModuleEnabled(module: String): Boolean = moduleSettings[module] ?: false
 }
 
 // ── SDK Remote Settings (overridable from dashboard) ─────────────────────────
@@ -176,3 +195,146 @@ enum class CypienGA4EventType(val value: String) {
     SESSION_START("session_start"),
     FIRST_VISIT("first_visit")
 }
+
+// ── Content Settings (Phase 2) ──────────────────────────────────────────────
+
+/** Mobile content slot definitions — replaces web's XPath-based contentSettings. */
+data class CypienMobileContentSettings(
+    val descriptionEnabled: Boolean = false,
+    val slots: Map<String, CypienContentSlotConfig> = emptyMap()
+)
+
+/** Configuration for a single content slot. */
+data class CypienContentSlotConfig(
+    /** Content type: "description", "dynamic_image", "dynamic_content" */
+    val type: String,
+    /** Which screen types this slot applies to */
+    val screenTypes: List<String> = emptyList(),
+    /** Whether SDK should auto-fetch content when the screen is tracked */
+    val autoFetch: Boolean = true
+)
+
+// ── Interest Hierarchy (Phase 2) ────────────────────────────────────────────
+
+/** Interest parent-child hierarchy — mirrors web's `SCRIPT_CONSTANTS.interestHierarchy`. */
+data class CypienInterestHierarchy(
+    val interests: List<CypienInterestNode> = emptyList(),
+    val tracking: Map<String, Boolean> = emptyMap(),
+    val defaults: Map<String, String?> = emptyMap()
+)
+
+/** A single node in the interest hierarchy tree. */
+data class CypienInterestNode(
+    val id: String,
+    val secondId: String? = null,
+    val name: String,
+    val parentId: String? = null,
+    val priority: Int = 0
+)
+
+// ── Interest Detect Rules (Phase 2) ─────────────────────────────────────────
+
+/** Rule for manual interest detection via `CypienSDK.interestDetect()`. */
+data class CypienInterestDetectRule(
+    val source: String,
+    val userType: String,
+    val trigger: String,
+    val interestId: String,
+    val interestName: String
+)
+
+// ── A/B Test Config (Phase 3) ───────────────────────────────────────────────
+
+/** A/B test definition — mirrors web's `SCRIPT_CONSTANTS.abTest[n]`. */
+data class CypienABTestConfig(
+    val uid: String,
+    val name: String,
+    val type: String,
+    val days: Int = 30,
+    val fromInterest: String = "",
+    val toInterest: String = "",
+    val fromSegment: String = "",
+    val toSegment: String = "",
+    val productSku: List<String> = emptyList(),
+    val percent: Double = 50.0
+)
+
+// ── Dynamic Content Rules (Phase 3) ─────────────────────────────────────────
+
+/** Dynamic content rule — slot-based equivalent of web's `SCRIPT_CONSTANTS.dynamicContents[n]`. */
+data class CypienDynamicContentRule(
+    val uid: String,
+    val action: String,
+    val slotTag: String,
+    val conditions: CypienDynamicConditions? = null,
+    val content: CypienDynamicContentPayload? = null,
+    val interestId: String? = null,
+    val segmentId: String? = null,
+    val abTestId: String? = null
+)
+
+data class CypienDynamicConditions(
+    val screenContains: String? = null,
+    val screenEquals: String? = null,
+    val sessionTimeGte: Double? = null,
+    val sessionTimeLte: Double? = null,
+    val scrollDepthGte: Double? = null,
+    val inactivityMs: Double? = null,
+    val rageTapCount: Int? = null
+)
+
+data class CypienDynamicContentPayload(
+    val type: String,
+    val url: String? = null,
+    val text: String? = null,
+    val link: String? = null
+)
+
+// ── Dynamic Image Rules (Phase 3) ───────────────────────────────────────────
+
+/** Dynamic image replacement rule — uses slot tags instead of XPath selectors. */
+data class CypienDynamicImageRule(
+    val id: Int,
+    val name: String,
+    val slotTag: String,
+    val screenPattern: String = "",
+    val abTestIds: List<String> = emptyList()
+)
+
+// ── UTM Override Rules (Phase 4) ────────────────────────────────────────────
+
+/** UTM override rule — applies segment/interest override when deep link params match. */
+data class CypienUTMOverrideRule(
+    val uid: String,
+    val segment: String? = null,
+    val interest: String? = null,
+    val type: String,
+    val keys: Map<String, String>
+)
+
+// ── Trigger Config (Phase 4) ────────────────────────────────────────────────
+
+/** Trigger definition — popup, banner, toast, ghost div, bottom sheet. */
+data class CypienTriggerConfig(
+    val uid: String,
+    val type: String,
+    val conditions: List<CypienTriggerCondition> = emptyList(),
+    val content: CypienTriggerContent,
+    val maxShowCount: Int = 1,
+    val cooldownHours: Int = 24
+)
+
+data class CypienTriggerCondition(
+    val type: String,
+    val gte: Double? = null,
+    val lte: Double? = null,
+    val pattern: String? = null
+)
+
+data class CypienTriggerContent(
+    val title: String? = null,
+    val body: String? = null,
+    val imageUrl: String? = null,
+    val ctaText: String? = null,
+    val ctaLink: String? = null
+)
