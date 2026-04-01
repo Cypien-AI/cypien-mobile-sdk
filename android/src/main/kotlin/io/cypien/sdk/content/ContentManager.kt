@@ -109,6 +109,16 @@ internal class ContentManager(config: CypienConfig) {
                     val json = JSONObject(body)
                     val description = json.optString("description", "")
                     if (description.isNotEmpty()) {
+                        // Track content delivery GA4 dimensions
+                        val interestName = CypienSDK.workspaceSettings.interestHierarchy?.interests?.firstOrNull { node ->
+                            (node.secondId != null && node.secondId == interest) || node.id == interest
+                        }?.name
+                        CypienSDK.track("cypien_content_served", mapOf<String, Any>(
+                            "content_module" to "product_description",
+                            "product_description_interest_id" to interest,
+                            "product_description_interest" to (interestName ?: "")
+                        ))
+
                         CypienSDK.log("[ContentManager] Description fetched for sku=$cleanSku tag=$tag")
                         CypienContentResult.Description(description)
                     } else {

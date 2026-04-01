@@ -2,7 +2,7 @@
 
 > **Proje:** Web CRO ozelliklerini (interest, content delivery, A/B test, dynamic content, trigger) mobile SDK'ya tasima
 > **Repolar:** `calculation-engine` (backend), `cypien-cro-client-script` (web), `cypien-mobile-sdk` (iOS/Android/RN)
-> **Son Guncelleme:** 2026-03-31
+> **Son Guncelleme:** 2026-04-01
 
 ---
 
@@ -57,8 +57,8 @@ Backend (calculation-engine) ile duzgun iletisim icin mobil SDK'nin event payloa
 - Tum yeni DTO tipleri eklendi ve `toSettings()` icinde parse ediliyor
 
 #### 1.6 Bekleyen Isler
-- [ ] Backend: `GET /script/workspace/mobile-settings` endpoint'i (calculation-engine veya CRO core'da)
-- [ ] Faz 1 entegrasyon testleri
+- [x] Backend: `GET /workspace/mobile-settings` endpoint'i (calculation-engine'de eklendi, test panelinde dogrulandi)
+- [ ] Faz 1 entegrasyon testleri (unit test altyapisi kurulunca)
 
 ---
 
@@ -280,10 +280,10 @@ Tum yeni ozellikleri (FAZ 2-4) React Native bridge'ine tasimak. NativeEventEmitt
 
 ---
 
-## FAZ 6: PLATFORM AYRIMI + API KEY GUVENLIK ✅
+## FAZ 6: PLATFORM AYRIMI + TEST PANELI ✅
 
 ### Amac
-Web ve mobil verileri backend'de ayirt edebilmek icin `platform` alani eklemek. Workspace basina API key generate edip SDK isteklerini dogrulamak.
+Web ve mobil verileri backend'de ayirt edebilmek icin `platform` alani eklemek. Test paneli ile SDK akisini dogrulamak.
 
 ### Tamamlanan Isler
 
@@ -294,53 +294,91 @@ Web ve mobil verileri backend'de ayirt edebilmek icin `platform` alani eklemek. 
 - **Android SDK:** `Emitter.kt` — body'ye `"platform": "android"` eklendi
 - **Web:** Platform gondermeyen istekler otomatik `"web"` olarak kaydedilir (geriye uyumlu)
 
-#### 6.2 API Key Generate + Dogrulama ✅
-- **Backend:** `calculation-engine/src/workspace/workspace.service.ts` (GUNCELLENDI)
-  - `getApiKey(workspaceId)` — workspace settings JSON'dan API key okur
-  - `generateApiKey(workspaceId)` — `cyp_` + 32 hex char formatinda key uretir
-  - `revokeApiKey(workspaceId)` — API key'i siler
-- **Backend:** `calculation-engine/src/workspace/workspace.controller.ts` (GUNCELLENDI)
-  - `POST /workspace/:id/api-key` — yeni key generate et
-  - `GET /workspace/:id/api-key` — key var mi kontrol et (prefix goster, full key gostermez)
-  - `DELETE /workspace/:id/api-key` — key'i iptal et
-- **Backend:** `calculation-engine/src/tracking/guards/api-key.guard.ts` (YENI)
-  - `X-Cypien-Api-Key` header'i + body `api_key` degeri dogrulama
-  - 5 dakika in-memory cache (DB'yi her istekte sorgulamaz)
-  - Geriye uyumlu: key yoksa istek geciriliyor
-  - Fail-open: DB hatasi durumunda tracking durmaz
-- **Backend:** `calculation-engine/src/tracking/tracking.controller.ts` — `@UseGuards(ApiKeyGuard)` eklendi
-- **Backend:** `calculation-engine/src/tracking/tracking.module.ts` — `ApiKeyGuard` provider olarak eklendi
-- **Mobile SDK:** `X-Cypien-Api-Key` header'i zaten her emit'te gonderiliyor (mevcut)
+#### 6.2 API Key Sadeleştirme ✅
+- API key simdilik opsiyonel — web gibi sadece `workspaceId` yeterli
+- SDK'da `apiKey` parametresi default bos string (zorunlu degil)
+- Calculation-engine'deki ApiKeyGuard, generate/revoke endpoint'leri kaldirildi
+- Ileride core'daki `WorkspaceApiKey` tablosu uzerinden guvenlik katmani eklenebilir
 
-#### 6.3 Bekleyen Isler
-- [ ] Dashboard: API key gosterim + yenileme UI
-- [ ] Dashboard: "Mobil SDK Kurulum" sayfasi (workspaceId + apiKey + snippet'ler)
+#### 6.3 Test Paneli ✅
+- **Dosya:** `cypien-mobile-sdk/test/index.html`
+- Tarayicida acilan HTML paneli — SDK'nin yapacagi tum HTTP isteklerini simule eder
+- Butonlar: Fetch Config, Send iOS/Android Event, Fetch Interest, Fetch Description, Save A/B Test
+- Response viewer + request log
+- Calc-engine (localhost:3000) + Gateway (client-watch.cypien.ai) ayri base URL'ler
+- CORS aktif edildi: `calculation-engine/src/main.ts`
+
+#### 6.4 Test Sonuclari (Workspace 34) ✅
+| Endpoint | Status | Sonuc |
+|----------|--------|-------|
+| `GET /workspace/mobile-settings` | 200 | Config basariyla dondu |
+| `POST /track` (iOS) | 201 | Event kabul edildi |
+| `POST /track` (Android) | 201 | Event kabul edildi |
+| `GET /script/description/...` | 200 | Endpoint calisiyor (bos — tanim yok) |
+| `POST /script/ab-test/save` | 200 | Endpoint calisiyor |
+| `GET /script/user/insterest-data/...` | 500 | Test user DB'de yok (beklenen) |
+
+---
+
+## SIRADAKI ISLER
+
+### Oncelik 1: Backend Eksikleri
+Bu endpoint'ler gateway/core uzerinden sunuluyor. SDK'nin dogru calisabilmesi icin bunlarin mobil icin hazir olmasi gerekiyor:
+
+- [ ] **dynamic-image endpoint'ine `slotTag` destegi** — web xPath yerine mobil slotTag kullanir
+- [ ] **Workspace 34'e ornek config tanimla** — dashboard'dan pageSettings, interestHierarchy, abTests, triggers giris yapilmali ki SDK test edilebilsin
+- [ ] **`/script/user/insterest-data` 500 hatasi** — test user olusturup interest akisini dogrulamak
+
+### Oncelik 2: SDK Derleme + Unit Testler
+SDK kodu yazildi ama henuz derlenmedi/test edilmedi:
+
+- [ ] **iOS: `swift build`** — SDK derleniyor mu? Eksik import/type hatalari var mi?
+- [ ] **Android: `./gradlew build`** — SDK derleniyor mu?
+- [ ] **iOS unit testler** — Package.swift'e test target ekle, manager unit testleri yaz
+- [ ] **Android unit testler** — build.gradle'a test dependencies ekle, manager unit testleri yaz
+- [ ] **RN: TypeScript kontrol** — `npx tsc --noEmit` ile tip hatalari kontrol
+
+### Oncelik 3: Gercek Mobil Uygulama Entegrasyonu
+SDK hazir ama gercek bir uygulama icinde test edilmedi:
+
+- [ ] **Ornek iOS uygulamasi** — SwiftUI demo app, SDK entegrasyonu, tum feature'lari goster
+- [ ] **Ornek Android uygulamasi** — Compose/XML demo app, ayni sey
+- [ ] **Ornek RN uygulamasi** — React Native demo app
+
+### Oncelik 4: Dashboard + Guvenlik
+- [ ] **Dashboard: "Mobil SDK Kurulum" sayfasi** — workspaceId + entegrasyon snippet'leri
+- [ ] **API key guvenlik katmani** — core'daki `WorkspaceApiKey` tablosunu kullanarak SDK isteklerini dogrulama (ileride)
+- [ ] **Rate limiting** — mobil istekler icin ayri rate limit
+
+### Oncelik 5: Dokumantasyon
+- [ ] **Gelistirici entegrasyon dokumani** — iOS/Android/RN icin adim adim kurulum
+- [ ] **API referans** — tum public API'lar ve callback'ler
+- [ ] **Migration guide** — web'den mobile gecis icin
 
 ---
 
 ## MIMARI NOTLAR
 
-### Remote Config Sistemi
-- Dashboard'dan degistirilebilir, SDK update gerektirmez
-- Endpoint: `GET /script/workspace/mobile-settings?workspace_id=X`
-- Cache: UserDefaults, TTL 1 saat, stale-while-revalidate
-- Tum fazlardaki kurallar bu config'den gelir
+### Veri Akisi
+```
+SDK acilir → GET /workspace/mobile-settings (calc-engine) → config alir
+Kullanici gezinir → SDK veri toplar → POST /track (calc-engine) → PostgreSQL'e yazar
+SDK icerik ister → GET /script/... (gateway → core) → MySQL'den okur
+Dashboard'da gorunur → platform="ios"/"android"/"web" ile filtrelenir
+```
+
+### Config Sistemi (Web vs Mobil)
+- **Web:** Core build sirasinda `SCRIPT_CONSTANTS` olusturur, JS dosyasina gomer
+- **Mobil:** SDK her acilista API'dan ceker (stale-while-revalidate)
+- **Sonuc:** Dashboard'dan degistir → mobilde aninda guncellenir, app update gerekmez
 
 ### Tag Bazli Content Slot (Web'deki XPath'in Karsiligi)
-- Web: XPath ile DOM element bul -> innerHTML degistir
-- Mobil: Gelistirici sabit tag koyar -> SDK callback ile icerik verir
-- Neden: Mobilde DOM yok, native view'lar var
-
-### 3 Temel Icerik Metrigi
-1. **Description** - Segment + interest bazli kisisellestirilmis metin
-2. **Image/Thumbnail** - Interest bazli degisen gorseller (3 boyut: thumb, main, zoom)
-3. **Trigger** - Kosul bazli popup/banner/ghost div/bottom sheet
+- Web: XPath ile DOM element bul → innerHTML degistir
+- Mobil: Gelistirici sabit tag koyar → SDK callback ile icerik verir
 
 ### Backend Payload (TrackEventDto)
-Mobile SDK'nin gonderdigi payload calculation-engine'in beklentisine uyumlu olmali:
 ```
-workspaceId, temp_uid, userId, sessionId, session, sessionMetrics,
+workspaceId, platform, temp_uid, userId, sessionId, session, sessionMetrics,
 pageData, conversionData, segmentScores, patternScores,
-interest (FAZ 2), bounceRisk, conversionIntent,
-cyVariant (FAZ 3), abTestExposures (FAZ 3), utmData (FAZ 4)
+interest, bounceRisk, conversionIntent, cyVariant, abTestExposures
 ```

@@ -68,6 +68,19 @@ internal final class GA4Bridge {
         if cls.responds(to: setUserProperty) {
             _ = (cls as AnyObject).perform(setUserProperty, with: "true", with: "cypien_active")
             _ = (cls as AnyObject).perform(setUserProperty, with: userId, with: "cypien_user_id")
+
+            // User-scoped interest dimensions
+            if let interest = CypienSDK.shared.interestManager?.effectiveInterest, !interest.isEmpty {
+                _ = (cls as AnyObject).perform(setUserProperty, with: interest, with: "cypien_interest")
+                // Resolve interest name from hierarchy
+                let hierarchy = CypienSDK.shared.workspaceSettings.interestHierarchy?.interests ?? []
+                let entry = hierarchy.first { node in
+                    (node.secondId != nil && String(node.secondId!) == interest) || node.id == interest
+                }
+                if let name = entry?.name, !name.isEmpty {
+                    _ = (cls as AnyObject).perform(setUserProperty, with: name, with: "cypien_interest_name")
+                }
+            }
         }
 
         userPropertiesSet = true
@@ -177,6 +190,37 @@ internal final class GA4Bridge {
         } else if let props = event["user_properties"] as? [String: Any],
                   let interest = props["cypien_interest"] as? String, !interest.isEmpty {
             params["cypien_interest"] = interest
+        }
+
+        // Interest name — resolve from interest hierarchy
+        if let interest = params["cypien_interest"] as? String, !interest.isEmpty {
+            let hierarchy = CypienSDK.shared.workspaceSettings.interestHierarchy?.interests ?? []
+            let entry = hierarchy.first { node in
+                (node.secondId != nil && String(node.secondId!) == String(interest)) ||
+                String(node.id) == String(interest)
+            }
+            if let name = entry?.name, !name.isEmpty {
+                params["cypien_interest_name"] = name
+            }
+        }
+
+        // Sub-interests — comma-separated child interest IDs
+        let subInterests = CypienSDK.shared.interestManager?.subInterests ?? []
+        if !subInterests.isEmpty {
+            params["cypien_sub_interests"] = subInterests.joined(separator: ",")
+        }
+
+        // Content module — set when description/image content is active
+        if let contentModule = event["content_module"] as? String, !contentModule.isEmpty {
+            params["content_module"] = contentModule
+        }
+
+        // Product description interest — set during personalized content delivery
+        if let pdInterestId = event["product_description_interest_id"] as? String, !pdInterestId.isEmpty {
+            params["product_description_interest_id"] = pdInterestId
+        }
+        if let pdInterest = event["product_description_interest"] as? String, !pdInterest.isEmpty {
+            params["product_description_interest"] = pdInterest
         }
 
         // Variant

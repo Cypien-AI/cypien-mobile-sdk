@@ -112,6 +112,17 @@ internal final class ContentManager {
             let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
             if let description = json?["description"] as? String, !description.isEmpty {
                 deliverResult(tag: tag, result: .description(text: description))
+
+                // Track content delivery GA4 dimensions
+                let interestName = sdk.workspaceSettings.interestHierarchy?.interests.first {
+                    ($0.secondId != nil && String($0.secondId!) == interest) || $0.id == interest
+                }?.name
+                sdk.track(event: "cypien_content_served", parameters: [
+                    "content_module": "product_description",
+                    "product_description_interest_id": interest,
+                    "product_description_interest": interestName ?? ""
+                ])
+
                 sdk.log("[ContentManager] Description fetched for sku=\(cleanSku) tag=\(tag)")
             } else {
                 deliverResult(tag: tag, result: .empty)

@@ -70,6 +70,19 @@ internal object GA4Bridge {
             analytics.setUserProperty("cypien_active", "true")
             analytics.setUserProperty("cypien_user_id", userId)
 
+            // User-scoped interest dimensions
+            val interest = io.cypien.sdk.core.CypienSDK.interestManager?.effectiveInterest
+            if (!interest.isNullOrEmpty()) {
+                analytics.setUserProperty("cypien_interest", interest)
+                val hierarchy = io.cypien.sdk.core.CypienSDK.workspaceSettings.interestHierarchy?.interests ?: emptyList()
+                val entry = hierarchy.firstOrNull { node ->
+                    (node.secondId != null && node.secondId == interest) || node.id == interest
+                }
+                if (!entry?.name.isNullOrEmpty()) {
+                    analytics.setUserProperty("cypien_interest_name", entry!!.name)
+                }
+            }
+
             userPropertiesSet = true
             log("GA4 user properties set: $userId")
         } catch (e: Exception) {
@@ -201,7 +214,29 @@ internal object GA4Bridge {
             ?: (event["user_properties"] as? Map<*, *>)?.get("cypien_interest")?.toString()
         if (!interest.isNullOrEmpty()) {
             bundle.putString("cypien_interest", interest)
+
+            // Interest name — resolve from interest hierarchy
+            val hierarchy = io.cypien.sdk.core.CypienSDK.workspaceSettings.interestHierarchy?.interests ?: emptyList()
+            val entry = hierarchy.firstOrNull { node ->
+                (node.secondId != null && node.secondId == interest) || node.id == interest
+            }
+            if (!entry?.name.isNullOrEmpty()) {
+                bundle.putString("cypien_interest_name", entry!!.name)
+            }
         }
+
+        // Sub-interests — comma-separated child interest IDs
+        val subInterests = io.cypien.sdk.core.CypienSDK.interestManager?.subInterests ?: emptyList()
+        if (subInterests.isNotEmpty()) {
+            bundle.putString("cypien_sub_interests", subInterests.joinToString(","))
+        }
+
+        // Content module — set when description/image content is active
+        event["content_module"]?.toString()?.let { if (it.isNotEmpty()) bundle.putString("content_module", it) }
+
+        // Product description interest — set during personalized content delivery
+        event["product_description_interest_id"]?.toString()?.let { if (it.isNotEmpty()) bundle.putString("product_description_interest_id", it) }
+        event["product_description_interest"]?.toString()?.let { if (it.isNotEmpty()) bundle.putString("product_description_interest", it) }
 
         // Variant (if A/B test active)
         val variant = event["cypien_variant"]?.toString()
