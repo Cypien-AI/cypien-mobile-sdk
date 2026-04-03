@@ -322,38 +322,74 @@ Web ve mobil verileri backend'de ayirt edebilmek icin `platform` alani eklemek. 
 
 ## SIRADAKI ISLER
 
-### Oncelik 1: Backend Eksikleri
-Bu endpoint'ler gateway/core uzerinden sunuluyor. SDK'nin dogru calisabilmesi icin bunlarin mobil icin hazir olmasi gerekiyor:
+### Tamamlanan Test Sonuclari (Workspace 51)
+- `GET /workspace/mobile-settings?workspace_id=51` → Gercek core MySQL tablolarindan veri geliyor
+  - WorkspaceTrackPages, WorkspaceABTest, WorkspaceDynamicContent, WorkspaceUtmOverride, interests, BaseAudience
+- `POST /track` (iOS + Android) → 201 Created, event buffer'a giriyor
+- Test paneli: `cypien-mobile-sdk/test/index.html` → sol butonlar, sag response/log
 
-- [ ] **dynamic-image endpoint'ine `slotTag` destegi** — web xPath yerine mobil slotTag kullanir
-- [ ] **Workspace 34'e ornek config tanimla** — dashboard'dan pageSettings, interestHierarchy, abTests, triggers giris yapilmali ki SDK test edilebilsin
-- [ ] **`/script/user/insterest-data` 500 hatasi** — test user olusturup interest akisini dogrulamak
+### Siradaki Isler
 
-### Oncelik 2: SDK Derleme + Unit Testler
-SDK kodu yazildi ama henuz derlenmedi/test edilmedi:
+#### Oncelik 1: SDK Dagitimi (Musteri Delivery)
+- [ ] **iOS: Swift Package + CocoaPods hazirla** — Package.swift ve CypienSDK.podspec mevcut, GitHub release tag yeterli
+- [ ] **Android: Maven/AAR** — Gradle publish veya AAR dosyasi olarak dagit
+- [ ] **RN: npm publish** — private veya public npm registry
 
-- [ ] **iOS: `swift build`** — SDK derleniyor mu? Eksik import/type hatalari var mi?
-- [ ] **Android: `./gradlew build`** — SDK derleniyor mu?
-- [ ] **iOS unit testler** — Package.swift'e test target ekle, manager unit testleri yaz
-- [ ] **Android unit testler** — build.gradle'a test dependencies ekle, manager unit testleri yaz
-- [ ] **RN: TypeScript kontrol** — `npx tsc --noEmit` ile tip hatalari kontrol
+#### Oncelik 2: SDK Derleme Dogrulamasi
+- [ ] **iOS: `swift build`** — Derleniyor mu, tip hatalari var mi?
+- [ ] **Android: `./gradlew build`** — Derleniyor mu?
+- [ ] **RN: `npx tsc --noEmit`** — TypeScript hatalari var mi?
 
-### Oncelik 3: Gercek Mobil Uygulama Entegrasyonu
-SDK hazir ama gercek bir uygulama icinde test edilmedi:
+#### Oncelik 3: Backend Eksikleri
+- [ ] **dynamic-image `slotTag` destegi** — web'deki xPath yerine mobil slotTag ile calisacak sekilde gateway'de guncelleme
+- [ ] **Interest 500 hatasi** — test user'i gateway/core'da olustur
 
-- [ ] **Ornek iOS uygulamasi** — SwiftUI demo app, SDK entegrasyonu, tum feature'lari goster
-- [ ] **Ornek Android uygulamasi** — Compose/XML demo app, ayni sey
-- [ ] **Ornek RN uygulamasi** — React Native demo app
+#### Oncelik 4: Dashboard
+- [ ] **Mobil SDK kurulum sayfasi** — workspaceId + platform bazli entegrasyon snippet'leri
+- [ ] **API key guvenlik katmani** — core WorkspaceApiKey tablosuyla (ileride)
 
-### Oncelik 4: Dashboard + Guvenlik
-- [ ] **Dashboard: "Mobil SDK Kurulum" sayfasi** — workspaceId + entegrasyon snippet'leri
-- [ ] **API key guvenlik katmani** — core'daki `WorkspaceApiKey` tablosunu kullanarak SDK isteklerini dogrulama (ileride)
-- [ ] **Rate limiting** — mobil istekler icin ayri rate limit
+---
 
-### Oncelik 5: Dokumantasyon
-- [ ] **Gelistirici entegrasyon dokumani** — iOS/Android/RN icin adim adim kurulum
-- [ ] **API referans** — tum public API'lar ve callback'ler
-- [ ] **Migration guide** — web'den mobile gecis icin
+## MUSTERI DELIVERY AKISI
+
+### Biz ne yapiyoruz?
+1. Dashboard'da musterinin workspace'ini hazirla (page rules, interests, A/B tests vs. zaten web icin tanimli)
+2. Musteriye sadece **workspaceId** ver
+3. SDK'yi dagit (SPM/CocoaPods/npm)
+
+### Musteri ne yapiyor?
+
+**iOS:**
+```swift
+// 1. Package.swift veya Podfile'a ekle
+.package(url: "https://github.com/cypien/cypien-mobile-sdk", from: "1.0.0")
+
+// 2. AppDelegate'e ekle — tek satir
+CypienSDK.shared.initialize(config: CypienConfig(workspaceId: "51"))
+```
+
+**Android:**
+```kotlin
+// 1. build.gradle'a ekle
+implementation("io.cypien:sdk:1.0.0")
+
+// 2. Application.onCreate'e ekle — tek satir
+CypienSDK.initialize(application, CypienConfig(workspaceId = "51"))
+```
+
+**React Native:**
+```js
+// 1. npm install @cypien/react-native-sdk
+// 2. App.tsx'e ekle
+import { initialize } from '@cypien/react-native-sdk';
+initialize({ workspaceId: '51' });
+```
+
+### Bundan sonra SDK otomatik olarak:
+- Dashboard'dan config ceker (page rules, A/B tests, interests, triggers)
+- Kullanici event'lerini toplar ve bize gonderir
+- GA4'e custom dimension'lari yazar (16 adet)
+- Dashboard degisince uygulama guncellenmeden yeni config alinir
 
 ---
 

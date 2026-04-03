@@ -89,52 +89,66 @@ internal final class GA4Bridge {
 
     // MARK: - Log Events
 
-    /// Forward a batch of Cypien events to GA4 Firebase Analytics.
-    func logEvents(_ events: [[String: Any]]) {
-        guard isFirebaseAvailable(), !events.isEmpty else { return }
+    /// Called by Emitter on every flush — processes a batch of Cypien payloads.
+    /// Mirrors web's GA4Tracker: fires cypien_session_init + all conversion events with cypien_* params.
+    func logEvents(_ payloads: [[String: Any]]) {
+        guard isFirebaseAvailable(), !payloads.isEmpty else { return }
 
-        // Set user properties from first event
-        if !userPropertiesSet, let userId = events.first?["user_id"] as? String, !userId.isEmpty {
+        guard let payload = payloads.last else { return }
+
+        // Set user properties once (user_id, cypien_active, cypien_interest, cypien_interest_name)
+        if !userPropertiesSet, let userId = payload["userId"] as? String, !userId.isEmpty {
             setUserProperties(userId: userId)
         }
 
-        // Fire session init
-        if !sessionInitFired, let first = events.first {
-            fireCypienSessionInit(sampleEvent: first)
+        // Fire cypien_session_init once per session (mirrors web)
+        if !sessionInitFired {
+            fireCypienSessionInit(payload: payload)
         }
 
-        for event in events {
-            logEvent(event)
+        // Fire each conversion event with cypien_* params injected
+        if let conversionData = payload["conversionData"] as? [[String: Any]] {
+            for conversion in conversionData {
+                fireConversionEvent(conversion: conversion, payload: payload)
+            }
         }
     }
 
-    /// Forward a single Cypien event to GA4.
-    private func logEvent(_ event: [String: Any]) {
-        guard let cls = analyticsClass,
-              let eventName = event["event"] as? String else { return }
+    /// Fire a single conversion event to Firebase with all cypien_* dimensions injected.
+    /// Web equivalent: every gtag("event") call gets cypien_* injected via getCypienParams().
+    private func fireConversionEvent(conversion: [String: Any], payload: [String: Any]) {
+        guard let cls = analyticsClass else { return }
 
-        let params = buildGA4Params(event)
+        let eventType = conversion["conversion_type"] as? String ?? "page_view"
 
-        // Analytics.logEvent(eventName, parameters: params)
+        // Build cypien_* params from payload
+        var params = buildGA4Params(payload)
+
+        // Merge in event-specific extraData (page_location, currency, items etc.)
+        if let extra = conversion["extraData"] as? [String: Any] {
+            for (key, value) in extra {
+                if params[key] == nil { params[key] = value }
+            }
+        }
+        if let items = (conversion["extraData"] as? [String: Any])?["items"] {
+            params["items"] = items
+        }
+
         let logEventSel = NSSelectorFromString("logEventWithName:parameters:")
         if cls.responds(to: logEventSel) {
-            _ = (cls as AnyObject).perform(logEventSel, with: eventName, with: params)
+            _ = (cls as AnyObject).perform(logEventSel, with: eventType, with: params)
+            log("Fired \(eventType) with cypien_* params")
         }
     }
 
     // MARK: - Session Init
 
-    /// Fire cypien_session_init event — mirrors web client's fireCypienSessionInit().
-    private func fireCypienSessionInit(sampleEvent: [String: Any]) {
+    /// Fire cypien_session_init — mirrors web client's fireCypienSessionInit().
+    private func fireCypienSessionInit(payload: [String: Any]) {
         guard let cls = analyticsClass else { return }
 
-        let params: [String: Any] = [
-            "cypien_active": "true",
-            "cypien_segment": sampleEvent["segment_dominant"] as? String ?? "",
-            "cypien_intent": mapIntent(sampleEvent["conversion_intent"]),
-            "cypien_workspace": CypienSDK.shared.config?.workspaceId ?? "",
-            "non_interaction": "true"
-        ]
+        var params = buildGA4Params(payload)
+        params["non_interaction"] = "true"
 
         let logEventSel = NSSelectorFromString("logEventWithName:parameters:")
         if cls.responds(to: logEventSel) {
@@ -152,83 +166,79 @@ internal final class GA4Bridge {
 
     // MARK: - Parameter Mapping
 
-    /// Build GA4 parameters from Cypien event payload.
-    private func buildGA4Params(_ event: [String: Any]) -> [String: Any] {
+    /// Build GA4 parameters from Cypien backend payload.
+    /// Payload format mirrors TrackEventDto (workspaceId, userId, segmentScores, interest, cyVariant, etc.)
+    private func buildGA4Params(_ payload: [String: Any]) -> [String: Any] {
         var params: [String: Any] = [
             "cypien_active": "true"
         ]
 
-        // Workspace — required for GA4 sync filtering in calculation engine
+        // Workspace
         if let workspaceId = CypienSDK.shared.config?.workspaceId, !workspaceId.isEmpty {
             params["cypien_workspace"] = workspaceId
         }
 
-        // Segment
-        if let segment = event["segment_dominant"] as? String, !segment.isEmpty {
+        // Segment — from segmentScores.dominant_segment
+        let segmentScores = payload["segmentScores"] as? [String: Any]
+        if let segment = segmentScores?["dominant_segment"] as? String, !segment.isEmpty {
             params["cypien_segment"] = segment
         }
 
-        // Intent
-        params["cypien_intent"] = mapIntent(event["conversion_intent"])
+        // Intent — from conversionIntent
+        params["cypien_intent"] = mapIntent(payload["conversionIntent"])
 
-        // Pattern
-        if let pattern = event["pattern_dominant"] as? String, !pattern.isEmpty {
+        // Pattern — from patternScores.dominant_pattern
+        let patternScores = payload["patternScores"] as? [String: Any]
+        if let pattern = patternScores?["dominant_pattern"] as? String, !pattern.isEmpty {
             params["cypien_pattern"] = pattern
         }
 
-        // Bounce risk
-        params["cypien_bounce_risk"] = mapBounceRisk(event["bounce_risk"])
+        // Bounce risk — from bounceRisk
+        params["cypien_bounce_risk"] = mapBounceRisk(payload["bounceRisk"])
 
-        // User ID
-        if let userId = event["user_id"] as? String, !userId.isEmpty {
+        // User ID — from userId
+        if let userId = payload["userId"] as? String, !userId.isEmpty {
             params["cypien_user_id"] = userId
         }
 
-        // Interest
-        if let interest = event["cypien_interest"] as? String, !interest.isEmpty {
+        // Interest — from InterestManager (live value, not payload)
+        let interest = CypienSDK.shared.interestManager?.effectiveInterest ?? (payload["interest"] as? String ?? "")
+        if !interest.isEmpty && interest != "-1" {
             params["cypien_interest"] = interest
-        } else if let props = event["user_properties"] as? [String: Any],
-                  let interest = props["cypien_interest"] as? String, !interest.isEmpty {
-            params["cypien_interest"] = interest
-        }
 
-        // Interest name — resolve from interest hierarchy
-        if let interest = params["cypien_interest"] as? String, !interest.isEmpty {
+            // Interest name — resolve from hierarchy
             let hierarchy = CypienSDK.shared.workspaceSettings.interestHierarchy?.interests ?? []
             let entry = hierarchy.first { node in
-                (node.secondId != nil && String(node.secondId!) == String(interest)) ||
-                String(node.id) == String(interest)
+                (node.secondId != nil && String(node.secondId!) == interest) || node.id == interest
             }
             if let name = entry?.name, !name.isEmpty {
                 params["cypien_interest_name"] = name
             }
         }
 
-        // Sub-interests — comma-separated child interest IDs
+        // Sub-interests — from InterestManager
         let subInterests = CypienSDK.shared.interestManager?.subInterests ?? []
         if !subInterests.isEmpty {
             params["cypien_sub_interests"] = subInterests.joined(separator: ",")
         }
 
-        // Content module — set when description/image content is active
-        if let contentModule = event["content_module"] as? String, !contentModule.isEmpty {
+        // Variant — from cyVariant (first active variant)
+        if let variants = payload["cyVariant"] as? [[String: String]],
+           let firstVariant = variants.first {
+            let uid = firstVariant["experiment_id"] ?? ""
+            let variantId = firstVariant["variant_id"] ?? ""
+            if !uid.isEmpty { params["cypien_variant"] = "\(uid):\(variantId)" }
+        }
+
+        // Content module (set during content delivery events)
+        if let contentModule = payload["content_module"] as? String, !contentModule.isEmpty {
             params["content_module"] = contentModule
         }
-
-        // Product description interest — set during personalized content delivery
-        if let pdInterestId = event["product_description_interest_id"] as? String, !pdInterestId.isEmpty {
-            params["product_description_interest_id"] = pdInterestId
+        if let pdId = payload["product_description_interest_id"] as? String, !pdId.isEmpty {
+            params["product_description_interest_id"] = pdId
         }
-        if let pdInterest = event["product_description_interest"] as? String, !pdInterest.isEmpty {
-            params["product_description_interest"] = pdInterest
-        }
-
-        // Variant
-        if let variant = event["cypien_variant"] as? String, !variant.isEmpty {
-            params["cypien_variant"] = variant
-        } else if let props = event["user_properties"] as? [String: Any],
-                  let variant = props["cypien_variant"] as? String, !variant.isEmpty {
-            params["cypien_variant"] = variant
+        if let pdName = payload["product_description_interest"] as? String, !pdName.isEmpty {
+            params["product_description_interest"] = pdName
         }
 
         // Standard GA4 e-commerce params

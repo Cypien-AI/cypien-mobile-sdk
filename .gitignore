@@ -22,6 +22,10 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+# ── Swift Package Manager (root) ──────────────────────────────────────────────
+.build/
+.swiftpm/
+
 # ── iOS / Swift ───────────────────────────────────────────────────────────────
 ios/.build/
 ios/DerivedData/

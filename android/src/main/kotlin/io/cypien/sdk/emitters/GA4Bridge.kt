@@ -110,25 +110,63 @@ internal object GA4Bridge {
     }
 
     /**
-     * Forward a batch of events to GA4.
-     * Also sets user properties if not yet done.
+     * Forward a batch of Cypien backend payloads to GA4.
+     * Each payload contains conversionData[] — each conversion event is fired to Firebase.
      */
-    fun logEvents(events: List<Map<String, Any>>) {
-        if (!isFirebaseAvailable() || events.isEmpty()) return
+    fun logEvents(payloads: List<Map<String, Any>>) {
+        if (!isFirebaseAvailable() || payloads.isEmpty()) return
 
-        // Set user properties from first event that has user_id
+        val payload = payloads.last() ?: return
+
+        // Set user properties once
         if (!userPropertiesSet) {
-            val userId = events.firstOrNull()?.get("user_id")?.toString()
+            val userId = payload["userId"]?.toString()
             if (!userId.isNullOrEmpty()) {
                 setUserProperties(userId)
             }
         }
 
-        // Fire cypien_session_init if not yet done in this session
-        fireCypienSessionInit(events.firstOrNull() ?: return)
+        // Fire cypien_session_init once per session
+        fireCypienSessionInit(payload)
 
-        for (event in events) {
-            logEvent(event)
+        // Fire each conversion event with cypien_* params injected
+        @Suppress("UNCHECKED_CAST")
+        val conversionData = payload["conversionData"] as? List<Map<String, Any>> ?: return
+        for (conversion in conversionData) {
+            fireConversionEvent(conversion, payload)
+        }
+    }
+
+    /**
+     * Fire a single conversion event to Firebase with all cypien_* dimensions.
+     * Web equivalent: every gtag("event") call gets cypien_* params injected.
+     */
+    private fun fireConversionEvent(conversion: Map<String, Any>, payload: Map<String, Any>) {
+        if (!isFirebaseAvailable()) return
+        try {
+            val analytics = com.google.firebase.analytics.FirebaseAnalytics
+                .getInstance(CypienSDK.appContext!!)
+
+            val eventType = conversion["conversion_type"]?.toString() ?: "page_view"
+            val bundle = buildGA4Bundle(payload)
+
+            // Merge in event-specific extraData
+            @Suppress("UNCHECKED_CAST")
+            val extra = conversion["extraData"] as? Map<String, Any>
+            extra?.forEach { (key, value) ->
+                when (value) {
+                    is String -> bundle.putString(key, value)
+                    is Double -> bundle.putDouble(key, value)
+                    is Int    -> bundle.putInt(key, value)
+                    is Long   -> bundle.putLong(key, value)
+                    else      -> {}
+                }
+            }
+
+            analytics.logEvent(eventType, bundle)
+            log("Fired $eventType with cypien_* params")
+        } catch (e: Exception) {
+            log("GA4 fireConversionEvent error: ${e.message}")
         }
     }
 
@@ -138,7 +176,7 @@ internal object GA4Bridge {
      * Fire cypien_session_init event — mirrors web client's fireCypienSessionInit().
      * Ensures at least one event in the session carries cypien_active=true.
      */
-    private fun fireCypienSessionInit(sampleEvent: Map<String, Any>) {
+    private fun fireCypienSessionInit(payload: Map<String, Any>) {
         if (sessionInitFired) return
         if (!isFirebaseAvailable()) return
 
@@ -146,13 +184,8 @@ internal object GA4Bridge {
             val analytics = com.google.firebase.analytics.FirebaseAnalytics
                 .getInstance(CypienSDK.appContext!!)
 
-            val bundle = Bundle().apply {
-                putString("cypien_active", "true")
-                putString("cypien_segment", sampleEvent["segment_dominant"]?.toString() ?: "")
-                putString("cypien_intent", mapIntent(sampleEvent["conversion_intent"]))
-                putString("cypien_workspace", CypienSDK.config?.workspaceId ?: "")
-                putString("non_interaction", "true")
-            }
+            val bundle = buildGA4Bundle(payload)
+            bundle.putString("non_interaction", "true")
 
             analytics.logEvent("cypien_session_init", bundle)
             sessionInitFired = true
@@ -173,49 +206,45 @@ internal object GA4Bridge {
      * Build GA4 Bundle from Cypien event payload.
      * Maps Cypien analytics fields → cypien_* parameters.
      */
-    private fun buildGA4Bundle(event: Map<String, Any>): Bundle {
+    private fun buildGA4Bundle(payload: Map<String, Any>): Bundle {
         val bundle = Bundle()
 
-        // Core Cypien params (always present)
         bundle.putString("cypien_active", "true")
 
-        // Workspace — required for GA4 sync filtering in calculation engine
+        // Workspace
         val workspaceId = CypienSDK.config?.workspaceId
-        if (!workspaceId.isNullOrEmpty()) {
-            bundle.putString("cypien_workspace", workspaceId)
-        }
+        if (!workspaceId.isNullOrEmpty()) bundle.putString("cypien_workspace", workspaceId)
 
-        // Segment
-        val segment = event["segment_dominant"]?.toString()
-        if (!segment.isNullOrEmpty()) {
-            bundle.putString("cypien_segment", segment)
-        }
+        // Segment — from segmentScores.dominant_segment
+        @Suppress("UNCHECKED_CAST")
+        val segmentScores = payload["segmentScores"] as? Map<String, Any>
+        val segment = segmentScores?.get("dominant_segment")?.toString()
+        if (!segment.isNullOrEmpty()) bundle.putString("cypien_segment", segment)
 
-        // Intent (convert numeric score to low/medium/high)
-        bundle.putString("cypien_intent", mapIntent(event["conversion_intent"]))
+        // Intent — from conversionIntent
+        bundle.putString("cypien_intent", mapIntent(payload["conversionIntent"]))
 
-        // Pattern
-        val pattern = event["pattern_dominant"]?.toString()
-        if (!pattern.isNullOrEmpty()) {
-            bundle.putString("cypien_pattern", pattern)
-        }
+        // Pattern — from patternScores.dominant_pattern
+        @Suppress("UNCHECKED_CAST")
+        val patternScores = payload["patternScores"] as? Map<String, Any>
+        val pattern = patternScores?.get("dominant_pattern")?.toString()
+        if (!pattern.isNullOrEmpty()) bundle.putString("cypien_pattern", pattern)
 
-        // Bounce risk (convert numeric score to low/medium/high)
-        bundle.putString("cypien_bounce_risk", mapBounceRisk(event["bounce_risk"]))
+        // Bounce risk — from bounceRisk
+        bundle.putString("cypien_bounce_risk", mapBounceRisk(payload["bounceRisk"]))
 
-        // User ID
-        val userId = event["user_id"]?.toString()
+        // User ID — from userId
+        val userId = payload["userId"]?.toString()
         if (!userId.isNullOrEmpty()) {
             bundle.putString("cypien_user_id", userId)
         }
 
-        // Interest (if available from event params or user_properties)
-        val interest = event["cypien_interest"]?.toString()
-            ?: (event["user_properties"] as? Map<*, *>)?.get("cypien_interest")?.toString()
-        if (!interest.isNullOrEmpty()) {
+        // Interest — from InterestManager (live value)
+        val interest = io.cypien.sdk.core.CypienSDK.interestManager?.effectiveInterest
+            ?: payload["interest"]?.toString()
+        if (!interest.isNullOrEmpty() && interest != "-1") {
             bundle.putString("cypien_interest", interest)
 
-            // Interest name — resolve from interest hierarchy
             val hierarchy = io.cypien.sdk.core.CypienSDK.workspaceSettings.interestHierarchy?.interests ?: emptyList()
             val entry = hierarchy.firstOrNull { node ->
                 (node.secondId != null && node.secondId == interest) || node.id == interest
@@ -225,25 +254,26 @@ internal object GA4Bridge {
             }
         }
 
-        // Sub-interests — comma-separated child interest IDs
+        // Sub-interests — from InterestManager
         val subInterests = io.cypien.sdk.core.CypienSDK.interestManager?.subInterests ?: emptyList()
         if (subInterests.isNotEmpty()) {
             bundle.putString("cypien_sub_interests", subInterests.joinToString(","))
         }
 
-        // Content module — set when description/image content is active
-        event["content_module"]?.toString()?.let { if (it.isNotEmpty()) bundle.putString("content_module", it) }
-
-        // Product description interest — set during personalized content delivery
-        event["product_description_interest_id"]?.toString()?.let { if (it.isNotEmpty()) bundle.putString("product_description_interest_id", it) }
-        event["product_description_interest"]?.toString()?.let { if (it.isNotEmpty()) bundle.putString("product_description_interest", it) }
-
-        // Variant (if A/B test active)
-        val variant = event["cypien_variant"]?.toString()
-            ?: (event["user_properties"] as? Map<*, *>)?.get("cypien_variant")?.toString()
-        if (!variant.isNullOrEmpty()) {
-            bundle.putString("cypien_variant", variant)
+        // Variant — from cyVariant (first active variant)
+        @Suppress("UNCHECKED_CAST")
+        val variants = payload["cyVariant"] as? List<Map<String, String>>
+        val firstVariant = variants?.firstOrNull()
+        if (firstVariant != null) {
+            val uid = firstVariant["experiment_id"] ?: ""
+            val variantId = firstVariant["variant_id"] ?: ""
+            if (uid.isNotEmpty()) bundle.putString("cypien_variant", "$uid:$variantId")
         }
+
+        // Content module (set during content delivery)
+        payload["content_module"]?.toString()?.let { if (it.isNotEmpty()) bundle.putString("content_module", it) }
+        payload["product_description_interest_id"]?.toString()?.let { if (it.isNotEmpty()) bundle.putString("product_description_interest_id", it) }
+        payload["product_description_interest"]?.toString()?.let { if (it.isNotEmpty()) bundle.putString("product_description_interest", it) }
 
         // Pass through standard GA4 e-commerce params
         event["value"]?.let { bundle.putDouble("value", (it as? Number)?.toDouble() ?: 0.0) }
