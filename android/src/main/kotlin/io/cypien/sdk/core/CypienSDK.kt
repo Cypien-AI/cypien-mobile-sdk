@@ -77,7 +77,7 @@ object CypienSDK {
         if (isInitialized) { log("SDK already initialized — skipping."); return }
         this.application = application
 
-        if (Environment.shouldSuppressTracking(application)) {
+        if (Environment.shouldSuppressTracking(application) && !config.debugMode) {
             Log.i("CypienSDK", "Tracking suppressed in ${Environment.describe(application)} environment.")
             return
         }
@@ -346,6 +346,11 @@ object CypienSDK {
         log("User data deleted (GDPR Art. 17).")
     }
 
+    // MARK: - Debug API
+
+    /** Debug/test API — exposes internal SDK state for test apps. */
+    val debug: CypienDebugAPI get() = CypienDebugAPI
+
     // MARK: - Helpers
 
     private fun checkTracking(): Boolean {
@@ -507,4 +512,36 @@ object CypienTriggerAPI {
     fun evaluate(forScreen: String) {
         CypienSDK.triggerManager?.evaluate(forScreen)
     }
+}
+
+// MARK: - Debug API
+
+/**
+ * Debug/test API — exposes internal SDK state for test & debug apps.
+ * Access via `CypienSDK.debug`.
+ */
+object CypienDebugAPI {
+
+    /** Fetch interest from backend (suspend). */
+    suspend fun fetchInterest(): String? = CypienSDK.interestManager?.fetchInterest()
+
+    /** Set an interest override for testing. */
+    fun setInterestOverride(interest: String, durationDays: Int) {
+        CypienSDK.interestManager?.setOverride(interest, durationDays)
+    }
+
+    /** Clear interest override. */
+    fun clearInterestOverride() {
+        CypienSDK.interestManager?.clearOverride()
+    }
+
+    /** Current dominant segment name (e.g. "QUICK_SCANNER", "SIMPLE_VISITOR", "DETAIL_ORIENTED"). */
+    val currentSegment: String? get() = ProcessorManager.latestSegmentName()
+
+    /** Current A/B test variant assignments ([{experiment_id, variant_id}]). */
+    val variantAssignments: List<Map<String, String>>
+        get() = CypienSDK.abTestManager?.variantAssignments ?: emptyList()
+
+    /** Force flush the event buffer immediately. */
+    fun forceEmit() { CypienSDK.emitter?.flushBuffer() }
 }

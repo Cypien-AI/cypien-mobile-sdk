@@ -19,7 +19,7 @@ public final class CypienSDK {
     // MARK: - Internal state
 
     private(set) var config: CypienConfig?
-    private(set) var isInitialized = false
+    public private(set) var isInitialized = false
 
     // Managers — lazily resolved after initialize()
     internal var sessionManager: SessionManager?
@@ -53,7 +53,8 @@ public final class CypienSDK {
         }
 
         // Suppress tracking on simulator / test environment (mirror: bot detection on web)
-        if Environment.shouldSuppressTracking {
+        // Allow tracking on simulator/emulator when debugMode is enabled (for test apps)
+        if Environment.shouldSuppressTracking && !config.debugMode {
             print("[CypienSDK] Tracking suppressed in \(Environment.description) environment.")
             return
         }
@@ -373,6 +374,14 @@ public final class CypienSDK {
         log("User data deleted (GDPR Art. 17).")
     }
 
+    // MARK: - Debug API
+
+    /// Debug/test API — exposes internal SDK state for test apps.
+    /// Access via `CypienSDK.shared.debug`.
+    public var debug: CypienDebugAPI {
+        CypienDebugAPI(sdk: self)
+    }
+
     // MARK: - Private helpers
 
     @discardableResult
@@ -638,5 +647,46 @@ public struct CypienTriggerAPI {
     /// Manually evaluate triggers for a screen.
     public func evaluate(forScreen screenName: String) {
         sdk?.triggerManager?.evaluate(forScreen: screenName)
+    }
+}
+
+// MARK: - Debug API
+
+/// Debug/test API — exposes internal SDK state for test & debug apps.
+/// Access via `CypienSDK.shared.debug`.
+public struct CypienDebugAPI {
+
+    internal weak var sdk: CypienSDK?
+
+    internal init(sdk: CypienSDK) { self.sdk = sdk }
+
+    /// Fetch interest from backend (async).
+    public func fetchInterest() async -> String? {
+        await sdk?.interestManager?.fetchInterest()
+    }
+
+    /// Set an interest override for testing.
+    public func setInterestOverride(interest: String, durationDays: Int) {
+        sdk?.interestManager?.setOverride(interest: interest, durationDays: durationDays)
+    }
+
+    /// Clear interest override.
+    public func clearInterestOverride() {
+        sdk?.interestManager?.clearOverride()
+    }
+
+    /// Current dominant segment name (e.g. "QUICK_SCANNER", "SIMPLE_VISITOR", "DETAIL_ORIENTED").
+    public var currentSegment: String? {
+        ProcessorManager.shared.latestSegment?.dominantSegment.rawValue
+    }
+
+    /// Current A/B test variant assignments ([{experiment_id, variant_id}]).
+    public var variantAssignments: [[String: String]] {
+        sdk?.abTestManager?.variantAssignments ?? []
+    }
+
+    /// Force flush the event buffer immediately.
+    public func forceEmit() {
+        sdk?.emitter?.flushBuffer()
     }
 }
