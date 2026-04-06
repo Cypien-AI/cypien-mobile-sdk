@@ -58,7 +58,6 @@ public final class WorkspaceSettingsFetcher {
     /// Persists the result to cache on success.
     /// Returns nil on network error or non-200 response.
     public func fetch() async -> CypienWorkspaceSettings? {
-        // Mirrors web: defaultAddress.conversionData = "/script/workspace/conversion-settings"
         sdkLog("📡 Fetching WS-\(workspaceId) settings")
         return await fetchFromEndpoint("/script/workspace/conversion-settings")
     }
