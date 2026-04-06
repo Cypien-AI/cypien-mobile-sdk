@@ -18,7 +18,7 @@ public final class CypienSDK {
 
     // MARK: - Internal state
 
-    private(set) var config: CypienConfig?
+    public private(set) var config: CypienConfig?
     public private(set) var isInitialized = false
 
     /// Optional log observer — called for every SDK log message.
