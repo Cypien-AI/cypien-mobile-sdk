@@ -38,8 +38,17 @@ public final class WorkspaceSettingsFetcher {
 
     /// Returns the last successfully fetched settings, or nil if never fetched.
     func cachedSettings() -> CypienWorkspaceSettings? {
-        guard let data = defaults?.data(forKey: Self.cacheDataKey) else { return nil }
-        return try? JSONDecoder().decode(WorkspaceSettingsDTO.self, from: data).toSettings()
+        guard let data = defaults?.data(forKey: Self.cacheDataKey) else {
+            sdkLog("📦 Cache: no cached settings found for WS-\(workspaceId)")
+            return nil
+        }
+        guard let settings = try? JSONDecoder().decode(WorkspaceSettingsDTO.self, from: data).toSettings() else {
+            sdkLog("📦 Cache: parse failed for WS-\(workspaceId)")
+            return nil
+        }
+        let age = Date().timeIntervalSince1970 - (defaults?.double(forKey: Self.cacheTTLKey) ?? 0)
+        sdkLog("📦 Cache HIT for WS-\(workspaceId) — age=\(Int(age))s pages=\(settings.pageSettings.pages.count) conversions=\(settings.conversionSettings.screens.count)")
+        return settings
     }
 
     // MARK: - Remote fetch
@@ -49,12 +58,12 @@ public final class WorkspaceSettingsFetcher {
     /// Persists the result to cache on success.
     /// Returns nil on network error or non-200 response.
     public func fetch() async -> CypienWorkspaceSettings? {
-        // Try unified mobile-settings endpoint first (returns all settings)
+        sdkLog("📡 Fetching WS-\(workspaceId) — trying mobile-settings endpoint")
         if let result = await fetchFromEndpoint("/workspace/mobile-settings") {
             return result
         }
 
-        // Fallback to conversion-settings endpoint (same data, backwards compat)
+        sdkLog("📡 mobile-settings failed — trying conversion-settings fallback")
         return await fetchFromEndpoint("/workspace/conversion-settings")
     }
 
@@ -65,21 +74,34 @@ public final class WorkspaceSettingsFetcher {
 
         guard let url = comps?.url else { return nil }
 
+        sdkLog("📡 GET \(url.absoluteString)")
+
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.httpMethod = "GET"
         req.setValue("application/json", forHTTPHeaderField: "Accept")
 
         do {
             let (data, response) = try await URLSession.shared.data(for: req)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard statusCode == 200 else {
+                sdkLog("❌ \(path) → HTTP \(statusCode)")
+                return nil
+            }
 
             let dto = try JSONDecoder().decode(WorkspaceSettingsDTO.self, from: data)
+            let settings = dto.toSettings()
             defaults?.set(data, forKey: Self.cacheDataKey)
             defaults?.set(Date().timeIntervalSince1970, forKey: Self.cacheTTLKey)
-            return dto.toSettings()
+            sdkLog("✅ \(path) → HTTP 200 — pages=\(settings.pageSettings.pages.count) conversions=\(settings.conversionSettings.screens.count) abTests=\(settings.abTests.count) triggers=\(settings.triggers.count) interests=\(settings.interestHierarchy?.interests.count ?? 0) modules=\(settings.moduleSettings.count) bytes=\(data.count)")
+            return settings
         } catch {
+            sdkLog("❌ \(path) → error: \(error.localizedDescription)")
             return nil
         }
+    }
+
+    private func sdkLog(_ msg: String) {
+        CypienSDK.shared.log("[WorkspaceSettings] \(msg)")
     }
 
     /// Whether the cached value is still within TTL.

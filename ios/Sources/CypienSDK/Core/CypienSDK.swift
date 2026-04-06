@@ -21,6 +21,11 @@ public final class CypienSDK {
     private(set) var config: CypienConfig?
     public private(set) var isInitialized = false
 
+    /// Optional log observer — called for every SDK log message.
+    /// Set before `initialize()` to capture all initialization logs (config fetch, GA4 status, emit, etc.).
+    /// Called on whatever thread the log originates from.
+    public var logObserver: ((String) -> Void)?
+
     // Managers — lazily resolved after initialize()
     internal var sessionManager: SessionManager?
     internal var screenManager: ScreenManager?
@@ -123,18 +128,27 @@ public final class CypienSDK {
         ProcessorManager.shared.start()
 
         isInitialized = true
-        log("SDK initialized. workspaceId=\(config.workspaceId) env=\(Environment.description)")
+        log("✅ SDK initialized — workspaceId=\(config.workspaceId) env=\(Environment.description) emitMode=\(config.emitMode) emitInterval=\(config.emitInterval)s endpoint=\(config.endpointURL.absoluteString)")
 
         // ── Background settings refresh ────────────────────────────────────────
         // Skip fetch if settings were provided manually or cache is still fresh
         if config.workspaceSettings == nil && !fetcher.isCacheFresh {
+            log("📡 WorkspaceSettings: cache stale/empty — fetching from remote for WS-\(config.workspaceId)")
             Task.detached(priority: .utility) { [weak self] in
-                guard let fresh = await fetcher.fetch() else { return }
+                guard let fresh = await fetcher.fetch() else {
+                    await MainActor.run { [weak self] in
+                        self?.log("❌ WorkspaceSettings remote fetch failed — using \(initial == .empty ? "empty defaults" : "cached data")")
+                    }
+                    return
+                }
                 await MainActor.run { [weak self] in
                     self?.workspaceSettings = fresh
-                    self?.log("WorkspaceSettings refreshed from remote.")
+                    let ws = fresh
+                    self?.log("✅ WorkspaceSettings refreshed — pages=\(ws.pageSettings.pages.count) conversions=\(ws.conversionSettings.screens.count) abTests=\(ws.abTests.count) triggers=\(ws.triggers.count) interests=\(ws.interestHierarchy?.interests.count ?? 0)")
                 }
             }
+        } else if fetcher.isCacheFresh {
+            log("✅ WorkspaceSettings: using fresh cache — pages=\(initial.pageSettings.pages.count) conversions=\(initial.conversionSettings.screens.count) abTests=\(initial.abTests.count)")
         }
 
         // ── Background interest fetch ──────────────────────────────────────────
@@ -413,8 +427,11 @@ public final class CypienSDK {
     }
 
     internal func log(_ message: String) {
-        guard config?.debugMode == true else { return }
-        print("[CypienSDK] \(message)")
+        let full = "[CypienSDK] \(message)"
+        if config?.debugMode == true {
+            print(full)
+        }
+        logObserver?(full)
     }
 }
 

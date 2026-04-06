@@ -40,8 +40,10 @@ internal final class GA4Bridge {
         analyticsClass = NSClassFromString("FIRAnalytics")
         firebaseAvailable = analyticsClass != nil
 
-        if firebaseAvailable == false {
-            log("Firebase Analytics not found — GA4 bridge disabled")
+        if firebaseAvailable == true {
+            log("✅ Firebase Analytics found (FIRAnalytics) — GA4 bridge active")
+        } else {
+            log("⚠️ Firebase Analytics not found — GA4 bridge disabled (add FirebaseAnalytics via SPM)")
         }
         return firebaseAvailable!
     }
@@ -92,13 +94,19 @@ internal final class GA4Bridge {
     /// Called by Emitter on every flush — processes a batch of Cypien payloads.
     /// Mirrors web's GA4Tracker: fires cypien_session_init + all conversion events with cypien_* params.
     func logEvents(_ payloads: [[String: Any]]) {
-        guard isFirebaseAvailable(), !payloads.isEmpty else { return }
+        guard isFirebaseAvailable(), !payloads.isEmpty else {
+            if !isFirebaseAvailable() { log("⚠️ logEvents skipped — Firebase not available") }
+            return
+        }
 
         guard let payload = payloads.last else { return }
 
+        let userId = payload["userId"] as? String ?? "—"
+        log("📊 logEvents — \(payloads.count) payload(s), userId=\(userId)")
+
         // Set user properties once (user_id, cypien_active, cypien_interest, cypien_interest_name)
-        if !userPropertiesSet, let userId = payload["userId"] as? String, !userId.isEmpty {
-            setUserProperties(userId: userId)
+        if !userPropertiesSet, let uid = payload["userId"] as? String, !uid.isEmpty {
+            setUserProperties(userId: uid)
         }
 
         // Fire cypien_session_init once per session (mirrors web)
@@ -108,9 +116,12 @@ internal final class GA4Bridge {
 
         // Fire each conversion event with cypien_* params injected
         if let conversionData = payload["conversionData"] as? [[String: Any]] {
+            log("📊 Firing \(conversionData.count) conversion event(s) to GA4")
             for conversion in conversionData {
                 fireConversionEvent(conversion: conversion, payload: payload)
             }
+        } else {
+            log("📊 No conversionData in payload — only session_init fired")
         }
     }
 
@@ -137,7 +148,12 @@ internal final class GA4Bridge {
         let logEventSel = NSSelectorFromString("logEventWithName:parameters:")
         if cls.responds(to: logEventSel) {
             _ = (cls as AnyObject).perform(logEventSel, with: eventType, with: params)
-            log("Fired \(eventType) with cypien_* params")
+            let segment  = params["cypien_segment"]  as? String ?? "—"
+            let intent   = params["cypien_intent"]   as? String ?? "—"
+            let interest = params["cypien_interest"] as? String ?? "—"
+            let bounce   = params["cypien_bounce_risk"] as? String ?? "—"
+            let variant  = params["cypien_variant"]  as? String ?? "—"
+            log("🔥 GA4 event=\(eventType) segment=\(segment) intent=\(intent) interest=\(interest) bounce=\(bounce) variant=\(variant)")
         }
     }
 
@@ -156,7 +172,8 @@ internal final class GA4Bridge {
         }
 
         sessionInitFired = true
-        log("cypien_session_init fired")
+        let userId = params["cypien_user_id"] as? String ?? "—"
+        log("🔥 GA4 event=cypien_session_init userId=\(userId)")
     }
 
     /// Reset session state (call on new session start)

@@ -159,6 +159,9 @@ internal final class Emitter {
     private func send(events: [[String: Any]], completion: (() -> Void)? = nil) {
         guard !events.isEmpty else { completion?(); return }
 
+        let eventNames = events.compactMap { $0["event"] as? String }.joined(separator: ", ")
+        log("📤 Sending \(events.count) event(s) [\(eventNames)] mode=\(resolvedMode)")
+
         // GA4
         if shouldSendGA4 {
             GA4Bridge.shared.logEvents(events)
@@ -171,18 +174,20 @@ internal final class Emitter {
                 return
             }
 
+            log("📤 Backend POST → \(request.url?.absoluteString ?? "?")")
             let task = session.dataTask(with: request) { [weak self] _, response, error in
                 if let error = error {
-                    self?.log("Send failed: \(error.localizedDescription)")
+                    self?.log("❌ Backend send failed: \(error.localizedDescription)")
                     self?.requeue(events: events)
                 } else {
-                    self?.log("Sent \(events.count) event(s)")
+                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    self?.log("✅ Backend response HTTP \(status) — \(events.count) event(s)")
                 }
                 completion?()
             }
             task.resume()
         } else {
-            log("\(events.count) event(s) sent to GA4 only")
+            log("✅ \(events.count) event(s) sent to GA4 only (backendOnly=false)")
             completion?()
         }
     }
