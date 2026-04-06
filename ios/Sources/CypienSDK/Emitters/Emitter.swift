@@ -38,6 +38,10 @@ internal final class Emitter {
                 log("EmitMode: ga4Only requested but Firebase unavailable — falling back to backendOnly")
                 return .backendOnly
             }
+        case .dual:
+            let ga4ok = GA4Bridge.shared.isAvailable()
+            log("EmitMode: dual — GA4=\(ga4ok ? "✅ found" : "⚠️ not found"), backend=✅")
+            return .dual
         default:
             log("EmitMode: \(config.emitMode)")
             return config.emitMode
