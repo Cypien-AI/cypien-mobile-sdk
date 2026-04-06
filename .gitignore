@@ -26,6 +26,13 @@ yarn-error.log*
 .build/
 .swiftpm/
 
+# ── Test app (not part of SDK) ────────────────────────────────────────────────
+CypienTestApp/
+CypienTestApp 2/
+*.xcodeproj/
+*.xcworkspace/
+*.xcuserstate
+
 # ── iOS / Swift ───────────────────────────────────────────────────────────────
 ios/.build/
 ios/DerivedData/

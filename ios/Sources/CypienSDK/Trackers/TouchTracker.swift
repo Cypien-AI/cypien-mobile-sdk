@@ -139,6 +139,33 @@ internal final class TouchTracker {
         return tracks
     }
 
+    /// Seconds since last tap/touch. Used by TriggerManager inactivity conditions.
+    var timeSinceLastInteraction: TimeInterval {
+        lock.lock(); defer { lock.unlock() }
+        let lastTap = tracks.filter { $0.type == .touchTap }.last?.timestamp ?? 0
+        if lastTap == 0 { return 9999 }
+        return (Date().timeIntervalSince1970 * 1000 - lastTap) / 1000
+    }
+
+    /// Number of rage taps detected in this session.
+    /// Rage tap = 3+ taps in the same area within 1 second.
+    var rageTapCount: Int {
+        lock.lock(); defer { lock.unlock() }
+        let taps = tracks.filter { $0.type == .touchTap }
+        guard taps.count >= 3 else { return 0 }
+
+        var count = 0
+        for i in 2..<taps.count {
+            let t0 = taps[i - 2], t1 = taps[i - 1], t2 = taps[i]
+            let timeWindow = t2.timestamp - t0.timestamp
+            let dx = abs(t2.x - t0.x), dy = abs(t2.y - t0.y)
+            if timeWindow <= 1000 && dx < 60 && dy < 60 {
+                count += 1
+            }
+        }
+        return count
+    }
+
     /// Returns and clears tracks up to (and including) the given timestamp.
     /// Mirror of `clearMouseTrackData({ mouseData: timestamp })` in mouseManager.ts
     func clearTracks(upTo timestamp: TimeInterval) {

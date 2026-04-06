@@ -197,18 +197,18 @@ internal final class ProcessorManager {
     /// Override dominant segment from UTM deep link rules.
     /// Web equivalent: `segmentManager.registerSegmentData({ override_segment })`.
     func setSegmentOverride(_ segment: String) {
-        guard let segType = CypienSegmentType(rawValue: segment) else {
+        guard let segType = CypienSegment(rawValue: segment) else {
             CypienSDK.shared.log("[ProcessorManager] Unknown segment override: \(segment)")
             return
         }
         let current = latestSegment
         latestSegment = CypienSegmentData(
+            detailOriented: current?.detailOriented ?? 0,
             quickScanner: current?.quickScanner ?? 0,
             simpleVisitor: current?.simpleVisitor ?? 0,
-            detailOriented: current?.detailOriented ?? 0,
-            dominantSegment: segType,
+            count: max(current?.count ?? 1, 1),
             confidence: 1.0,
-            count: max(current?.count ?? 1, 1)
+            dominantSegment: segType
         )
         CypienSDK.shared.log("[ProcessorManager] Segment overridden to: \(segment)")
     }

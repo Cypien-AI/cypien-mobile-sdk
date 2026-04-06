@@ -246,13 +246,13 @@ internal final class GA4Bridge {
             params["product_description_interest"] = pdName
         }
 
-        // Standard GA4 e-commerce params
-        if let value = event["value"] as? Double { params["value"] = value }
-        if let currency = event["currency"] as? String { params["currency"] = currency }
-        if let txId = event["transaction_id"] as? String { params["transaction_id"] = txId }
+        // Standard GA4 e-commerce params (from conversionData extraData, merged in fireConversionEvent)
+        if let value = payload["value"] as? Double { params["value"] = value }
+        if let currency = payload["currency"] as? String { params["currency"] = currency }
+        if let txId = payload["transaction_id"] as? String { params["transaction_id"] = txId }
 
         // Items
-        if let items = event["items"] as? [[String: Any]], !items.isEmpty {
+        if let items = payload["items"] as? [[String: Any]], !items.isEmpty {
             params["items"] = items.map { item -> [String: Any] in
                 var ga4Item: [String: Any] = [:]
                 if let v = item["item_id"] as? String { ga4Item["item_id"] = v }
