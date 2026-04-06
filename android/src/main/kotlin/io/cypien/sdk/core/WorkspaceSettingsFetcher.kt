@@ -23,8 +23,9 @@ internal class WorkspaceSettingsFetcher(
     private val prefs: SharedPreferences
 ) {
     companion object {
-        private const val CACHE_DATA_KEY = "cypien_ws_settings_v1"
-        private const val CACHE_TTL_KEY  = "cypien_ws_settings_ttl_v1"
+        // Cache version bumped to v2 for expanded settings format
+        private const val CACHE_DATA_KEY = "cypien_ws_settings_v2"
+        private const val CACHE_TTL_KEY  = "cypien_ws_settings_ttl_v2"
         private const val CACHE_TTL_MS   = 3600_000L // 1 hour
     }
 
@@ -50,10 +51,18 @@ internal class WorkspaceSettingsFetcher(
 
     // ── Remote fetch ──────────────────────────────────────────────────────────
 
-    /** Fetches fresh settings from the backend. Persists result to cache on success. */
+    /** Fetches fresh settings from the backend.
+     * First tries the unified mobile-settings endpoint, then falls back to conversion-settings. */
     suspend fun fetch(): CypienWorkspaceSettings? = withContext(Dispatchers.IO) {
-        val url = "$baseURL/script/workspace/conversion-settings?workspace_id=$workspaceId"
-        runCatching {
+        // Try unified mobile-settings endpoint first (returns all settings)
+        fetchFromEndpoint("/workspace/mobile-settings")
+            // Fallback to conversion-settings endpoint (same data, backwards compat)
+            ?: fetchFromEndpoint("/workspace/conversion-settings")
+    }
+
+    private fun fetchFromEndpoint(path: String): CypienWorkspaceSettings? {
+        val url = "$baseURL${path}?workspace_id=$workspaceId"
+        return runCatching {
             val conn = URL(url).openConnection() as HttpURLConnection
             conn.apply {
                 requestMethod  = "GET"
@@ -135,14 +144,234 @@ internal class WorkspaceSettingsFetcher(
                 CypienNetworkConversionRule(type = evt, urlPattern = obj.optString("query"))
             }
 
+        // sdkSettings (remote-controlled behavior)
+        val sdk = root.optJSONObject("sdkSettings")
+        val sdkSettings = if (sdk != null) parseSdkSettings(sdk) else CypienSDKSettings()
+
+        // ── contentSettings (Phase 2) ────────────────────────────────────────
+        val cs2 = root.optJSONObject("contentSettings")
+        val mobileContent = CypienMobileContentSettings(
+            descriptionEnabled = cs2?.optBoolean("descriptionEnabled", false) ?: false,
+            slots = cs2?.optJSONObject("slots")?.let { slotsObj ->
+                slotsObj.keys().asSequence().associate { key ->
+                    val s = slotsObj.getJSONObject(key)
+                    key to CypienContentSlotConfig(
+                        type = s.optString("type"),
+                        screenTypes = s.optJSONArray("screenTypes").toList().map { it.toString() }.let {
+                            // toList returns JSONObjects, but screenTypes are strings
+                            s.optJSONArray("screenTypes")?.let { arr ->
+                                (0 until arr.length()).map { arr.getString(it) }
+                            } ?: emptyList()
+                        },
+                        autoFetch = s.optBoolean("autoFetch", true)
+                    )
+                }
+            } ?: emptyMap()
+        )
+
+        // ── interestHierarchy (Phase 2) ──────────────────────────────────────
+        val ih = root.optJSONObject("interestHierarchy")
+        val hierarchy: CypienInterestHierarchy? = ih?.let { h ->
+            CypienInterestHierarchy(
+                interests = h.optJSONArray("interests").toList().map { n ->
+                    CypienInterestNode(
+                        id = n.optString("id"), secondId = n.optString("secondId").takeIf { it.isNotEmpty() },
+                        name = n.optString("name"), parentId = n.optString("parentId").takeIf { it.isNotEmpty() },
+                        priority = n.optInt("priority", 0)
+                    )
+                },
+                tracking = h.optJSONObject("tracking")?.let { t ->
+                    t.keys().asSequence().associate { it to t.optBoolean(it) }
+                } ?: emptyMap(),
+                defaults = h.optJSONObject("defaults")?.let { d ->
+                    d.keys().asSequence().associate { it to d.optString(it).takeIf { v -> v.isNotEmpty() && v != "null" } }
+                } ?: emptyMap()
+            )
+        }
+
+        // ── interestDetectRules (Phase 2) ────────────────────────────────────
+        val detectRules = root.optJSONArray("interestDetectRules").toList().map { r ->
+            CypienInterestDetectRule(
+                source = r.optString("source"), userType = r.optString("userType"),
+                trigger = r.optString("trigger"), interestId = r.optString("interestId"),
+                interestName = r.optString("interestName")
+            )
+        }
+
+        // ── abTests (Phase 3) ────────────────────────────────────────────────
+        val tests = root.optJSONArray("abTests").toList().map { t ->
+            CypienABTestConfig(
+                uid = t.optString("uid"), name = t.optString("name"), type = t.optString("type"),
+                days = t.optInt("days", 30), fromInterest = t.optString("fromInterest", ""),
+                toInterest = t.optString("toInterest", ""), fromSegment = t.optString("fromSegment", ""),
+                toSegment = t.optString("toSegment", ""),
+                productSku = t.optJSONArray("productSku")?.let { arr ->
+                    (0 until arr.length()).map { arr.getString(it) }
+                } ?: emptyList(),
+                percent = t.optDouble("percent", 50.0)
+            )
+        }
+
+        // ── dynamicContents (Phase 3) ────────────────────────────────────────
+        val dynContents = root.optJSONArray("dynamicContents").toList().mapNotNull { d ->
+            val action = d.optString("action").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val tag = d.optString("slotTag").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val cond = d.optJSONObject("conditions")
+            val cont = d.optJSONObject("content")
+            CypienDynamicContentRule(
+                uid = d.optString("uid"), action = action, slotTag = tag,
+                conditions = cond?.let { c ->
+                    CypienDynamicConditions(
+                        screenContains = c.optString("screenContains").takeIf { it.isNotEmpty() },
+                        screenEquals = c.optString("screenEquals").takeIf { it.isNotEmpty() },
+                        sessionTimeGte = if (c.has("sessionTimeGte")) c.optDouble("sessionTimeGte") else null,
+                        sessionTimeLte = if (c.has("sessionTimeLte")) c.optDouble("sessionTimeLte") else null,
+                        scrollDepthGte = if (c.has("scrollDepthGte")) c.optDouble("scrollDepthGte") else null,
+                        inactivityMs = if (c.has("inactivityMs")) c.optDouble("inactivityMs") else null,
+                        rageTapCount = if (c.has("rageTapCount")) c.optInt("rageTapCount") else null
+                    )
+                },
+                content = cont?.let { c ->
+                    CypienDynamicContentPayload(
+                        type = c.optString("type"), url = c.optString("url").takeIf { it.isNotEmpty() },
+                        text = c.optString("text").takeIf { it.isNotEmpty() },
+                        link = c.optString("link").takeIf { it.isNotEmpty() }
+                    )
+                },
+                interestId = d.optString("interestId").takeIf { it.isNotEmpty() },
+                segmentId = d.optString("segmentId").takeIf { it.isNotEmpty() },
+                abTestId = d.optString("abTestId").takeIf { it.isNotEmpty() }
+            )
+        }
+
+        // ── dynamicImages (Phase 3) ──────────────────────────────────────────
+        val dynImages = root.optJSONArray("dynamicImages").toList().mapNotNull { d ->
+            val tag = d.optString("slotTag").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            CypienDynamicImageRule(
+                id = d.optInt("id"), name = d.optString("name"), slotTag = tag,
+                screenPattern = d.optString("screenPattern", ""),
+                abTestIds = d.optJSONArray("abTestIds")?.let { arr ->
+                    (0 until arr.length()).map { arr.getString(it) }
+                } ?: emptyList()
+            )
+        }
+
+        // ── overrides (Phase 4) ──────────────────────────────────────────────
+        val overrideRules = root.optJSONArray("overrides").toList().map { o ->
+            CypienUTMOverrideRule(
+                uid = o.optString("uid"),
+                segment = o.optString("segment").takeIf { it.isNotEmpty() },
+                interest = o.optString("interest").takeIf { it.isNotEmpty() },
+                type = o.optString("type"),
+                keys = o.optJSONObject("keys")?.let { k ->
+                    k.keys().asSequence().associate { it to k.optString(it) }
+                } ?: emptyMap()
+            )
+        }
+
+        // ── triggers (Phase 4) ───────────────────────────────────────────────
+        val triggerConfigs = root.optJSONArray("triggers").toList().mapNotNull { t ->
+            val cont = t.optJSONObject("content") ?: return@mapNotNull null
+            CypienTriggerConfig(
+                uid = t.optString("uid"), type = t.optString("type"),
+                conditions = t.optJSONArray("conditions").toList().map { c ->
+                    CypienTriggerCondition(
+                        type = c.optString("type"),
+                        gte = if (c.has("gte")) c.optDouble("gte") else null,
+                        lte = if (c.has("lte")) c.optDouble("lte") else null,
+                        pattern = c.optString("pattern").takeIf { it.isNotEmpty() }
+                    )
+                },
+                content = CypienTriggerContent(
+                    title = cont.optString("title").takeIf { it.isNotEmpty() },
+                    body = cont.optString("body").takeIf { it.isNotEmpty() },
+                    imageUrl = cont.optString("imageUrl").takeIf { it.isNotEmpty() },
+                    ctaText = cont.optString("ctaText").takeIf { it.isNotEmpty() },
+                    ctaLink = cont.optString("ctaLink").takeIf { it.isNotEmpty() }
+                ),
+                maxShowCount = t.optInt("maxShowCount", 1),
+                cooldownHours = t.optInt("cooldownHours", 24)
+            )
+        }
+
+        // ── moduleSettings ───────────────────────────────────────────────────
+        val modSettings = root.optJSONObject("moduleSettings")?.let { m ->
+            m.keys().asSequence().associate { it to m.optBoolean(it) }
+        } ?: emptyMap()
+
+        // ── cypienProductUrls — mirrors web's cypienProductUrls ──────────────
+        val cypienProductUrls = root.optJSONArray("cypienProductUrls")?.let { arr ->
+            (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotEmpty() }
+        } ?: root.optJSONArray("productUrls")?.let { arr ->
+            (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotEmpty() }
+        } ?: emptyList()
+
         return CypienWorkspaceSettings(
             pageSettings = CypienWorkspacePageSettings(excludePaths = excludeList, pages = pages),
             conversionSettings = CypienWorkspaceConversionSettings(
-                screens = screens,
-                elements = elements,
-                forms = forms,
-                networkPatterns = networkPatterns
-            )
+                screens = screens, elements = elements, forms = forms, networkPatterns = networkPatterns
+            ),
+            sdkSettings = sdkSettings,
+            contentSettings = mobileContent,
+            interestHierarchy = hierarchy,
+            interestDetectRules = detectRules,
+            abTests = tests,
+            dynamicContents = dynContents,
+            dynamicImages = dynImages,
+            overrides = overrideRules,
+            triggers = triggerConfigs,
+            moduleSettings = modSettings,
+            cypienProductUrls = cypienProductUrls
+        )
+    }
+
+    // ── SDK Settings parser ────────────────────────────────────────────────────
+
+    private fun parseSdkSettings(sdk: JSONObject): CypienSDKSettings {
+        val trackers = sdk.optJSONObject("enabledTrackers")
+        val segment = sdk.optJSONObject("segmentConfig")
+        val pattern = sdk.optJSONObject("patternConfig")
+        val bounceRisk = sdk.optJSONObject("bounceRiskThresholds")
+        val intent = sdk.optJSONObject("intentThresholds")
+
+        return CypienSDKSettings(
+            emitMode = sdk.optString("emitMode").takeIf { it.isNotEmpty() },
+            emitInterval = if (sdk.has("emitInterval")) sdk.optLong("emitInterval") else null,
+            enabledTrackers = CypienTrackerConfig(
+                touch = trackers?.optBoolean("touch", true) ?: true,
+                scroll = trackers?.optBoolean("scroll", true) ?: true,
+                form = trackers?.optBoolean("form", true) ?: true,
+                error = trackers?.optBoolean("error", true) ?: true,
+                network = trackers?.optBoolean("network", false) ?: false,
+                device = trackers?.optBoolean("device", true) ?: true
+            ),
+            segmentConfig = CypienSegmentConfig(
+                detailOrientedMinDuration = segment?.optLong("detailOrientedMinDuration", 120_000L) ?: 120_000L,
+                quickScannerMaxPagesPerMin = segment?.optDouble("quickScannerMaxPagesPerMin", 4.0) ?: 4.0,
+                decayFactor = segment?.optDouble("decayFactor", 0.85) ?: 0.85,
+                minConfidence = segment?.optDouble("minConfidence", 0.3) ?: 0.3
+            ),
+            patternConfig = CypienPatternConfig(
+                decayFactor = pattern?.optDouble("decayFactor", 0.85) ?: 0.85,
+                minConfidence = pattern?.optDouble("minConfidence", 0.3) ?: 0.3,
+                adaptiveTargetSize = pattern?.optInt("adaptiveTargetSize", 100) ?: 100
+            ),
+            bounceRiskThresholds = CypienThresholds(
+                low = bounceRisk?.optDouble("low", 0.4) ?: 0.4,
+                high = bounceRisk?.optDouble("high", 0.7) ?: 0.7
+            ),
+            intentThresholds = CypienThresholds(
+                low = intent?.optDouble("low", 0.3) ?: 0.3,
+                high = intent?.optDouble("high", 0.6) ?: 0.6
+            ),
+            ga4CustomParams = sdk.optJSONArray("ga4CustomParams")?.let { arr ->
+                (0 until arr.length()).map { arr.getString(it) }
+            } ?: CypienSDKSettings().ga4CustomParams,
+            searchParams = sdk.optJSONArray("searchParams")?.let { arr ->
+                (0 until arr.length()).map { arr.getString(it) }
+            } ?: CypienSDKSettings().searchParams,
+            maxTouchMoveEvents = sdk.optInt("maxTouchMoveEvents", 2000),
+            processorInterval = sdk.optLong("processorInterval", 30L)
         )
     }
 

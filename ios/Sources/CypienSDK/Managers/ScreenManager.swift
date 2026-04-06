@@ -26,7 +26,7 @@ internal final class ScreenManager {
     // MARK: - Track Screen
 
     func trackScreen(_ screenName: String, title: String?, params: [String: Any]?) {
-        let settings = config.workspaceSettings.pageSettings
+        guard let settings = config.workspaceSettings?.pageSettings else { return }
 
         // Excluded screen check — mirror of excludePaths in pageManager.ts
         let isExcluded = settings.excludePaths.contains { pattern in
@@ -52,6 +52,12 @@ internal final class ScreenManager {
         // Build query params from params dict
         let queryParams = params?.compactMapValues { "\($0)" } ?? [:]
 
+        // isCypienProduct — mirror of web's cypienProductUrls check in pageManager.ts
+        let cypienUrls = CypienSDK.shared.workspaceSettings.cypienProductUrls
+        let isCypienProduct = cypienUrls.contains { url in
+            screenName.contains(url) || url.contains(screenName)
+        }
+
         let track = CypienScreenTrack(
             screen: screenName,
             screenType: resolvedType,
@@ -59,7 +65,8 @@ internal final class ScreenManager {
             pathSegments: segments,
             queryParams: queryParams,
             startTime: Date().timeIntervalSince1970 * 1000,
-            previousScreen: currentScreen?.screen
+            previousScreen: currentScreen?.screen,
+            isCypienProduct: isCypienProduct
         )
 
         currentScreen = track
@@ -68,10 +75,10 @@ internal final class ScreenManager {
         log("trackScreen: \(screenName) type=\(resolvedType.rawValue)")
 
         // Auto-track GA4 screen_view event (mirror: trackPageView in pageManager.ts)
-        conversionManager?.autoTrackScreenView(track: track, extraParams: params)
+        conversionManager?.autoTrackScreenView(screenTrack: track, extraParams: params)
 
         // Auto-track GA4 events based on screen type (mirror: autoTrackGA4PageEvents)
-        conversionManager?.autoTrackGA4ScreenEvents(track: track)
+        conversionManager?.autoTrackGA4ScreenEvents(screenTrack: track)
 
         // Auto-trigger conversion rules for this screen
         checkScreenConversionRules(screenName: screenName)
@@ -96,7 +103,7 @@ internal final class ScreenManager {
     // Mirror of `workspacePages.pages.find(x => matchPath(...))`  in pageManager.ts
 
     func resolveScreenType(_ screenName: String) -> CypienScreenType {
-        let rules = config.workspaceSettings.pageSettings.pages
+        let rules = config.workspaceSettings?.pageSettings.pages ?? []
         let matched = rules.first { rule in
             matchPath(screenName, pattern: rule.path, matchType: rule.matchType)
         }
@@ -140,7 +147,7 @@ internal final class ScreenManager {
     // Mirror of page-based auto-conversion in workspaceConversionSettings.pages
 
     private func checkScreenConversionRules(screenName: String) {
-        let rules = config.workspaceSettings.conversionSettings.screens
+        let rules = config.workspaceSettings?.conversionSettings.screens ?? []
         for rule in rules {
             if matchPath(screenName, pattern: rule.path, matchType: rule.matchType) {
                 log("Auto-conversion triggered for screen '\(screenName)': \(rule.type.rawValue)")
@@ -156,7 +163,7 @@ internal final class ScreenManager {
     // Mirror of button xPath matching — uses accessibilityIdentifier instead
 
     func trackElementTap(elementId: String, params: [String: Any]? = nil) {
-        let rules = config.workspaceSettings.conversionSettings.elements
+        let rules = config.workspaceSettings?.conversionSettings.elements ?? []
         for rule in rules where rule.elementId == elementId {
             log("Element conversion triggered: elementId=\(elementId) event=\(rule.type.rawValue)")
             var merged: [String: Any] = ["element_id": elementId]
@@ -169,7 +176,7 @@ internal final class ScreenManager {
     // Mirror of workspaceConversionSettings.fetchs
 
     func checkNetworkPattern(url: String) {
-        let rules = config.workspaceSettings.conversionSettings.networkPatterns
+        let rules = config.workspaceSettings?.conversionSettings.networkPatterns ?? []
         for rule in rules {
             let matched = matchPath(url, pattern: rule.urlPattern, matchType: .contains)
             if matched, let type = rule.type {

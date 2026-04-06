@@ -14,11 +14,34 @@ static NSArray<NSDictionary *> * rnArrayToItems(NSArray * _Nullable arr) {
     return (NSArray<NSDictionary *> *)arr;
 }
 
+// Singleton for event sending from Swift
+static CypienSDKModule *_sharedInstance = nil;
+
 // ── Module ─────────────────────────────────────────────────────────────────
 
 @implementation CypienSDKModule
 
 RCT_EXPORT_MODULE(CypienSDK)
+
++ (BOOL)requiresMainQueueSetup {
+    return NO;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _sharedInstance = self;
+    }
+    return self;
+}
+
++ (instancetype)sharedInstance {
+    return _sharedInstance;
+}
+
+- (NSArray<NSString *> *)supportedEvents {
+    return @[@"CypienInterestUpdated", @"CypienDynamicAction", @"CypienTrigger"];
+}
 
 // All methods are called on a background queue; UI-safe because CypienSDK is
 // internally thread-safe (all Swift actors / serial queues).
@@ -30,6 +53,7 @@ RCT_EXPORT_MODULE(CypienSDK)
 
 RCT_EXPORT_METHOD(initialize:(NSDictionary *)config) {
     [CypienRNBridge initializeWithConfig:config];
+    [CypienRNBridge wireEventListenersWithEmitter:self];
 }
 
 // MARK: - Screen / Event
@@ -180,6 +204,60 @@ RCT_EXPORT_METHOD(trackAddShippingInfo:(NSArray *)items
                   value:(NSNumber * _Nullable)value
                   shippingTier:(NSString * _Nullable)shippingTier) {
     [CypienRNBridge trackAddShippingInfo:rnArrayToItems(items) currency:currency value:value shippingTier:shippingTier];
+}
+
+// MARK: - Interest (Phase 2)
+
+RCT_EXPORT_METHOD(getCurrentInterest:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject) {
+    [CypienRNBridge getCurrentInterest:resolve rejecter:reject];
+}
+
+RCT_EXPORT_METHOD(getCurrentSubInterests:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject) {
+    [CypienRNBridge getCurrentSubInterests:resolve rejecter:reject];
+}
+
+RCT_EXPORT_METHOD(interestDetect:(NSString *)source
+                  userType:(NSString *)userType
+                  trigger:(NSString *)trigger) {
+    [CypienRNBridge interestDetect:source userType:userType trigger:trigger];
+}
+
+// MARK: - Content (Phase 2)
+
+RCT_EXPORT_METHOD(fetchDescription:(NSString *)sku
+                  tag:(NSString *)tag
+                  category:(NSString * _Nullable)category
+                  lang:(NSString * _Nullable)lang
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject) {
+    [CypienRNBridge fetchDescription:sku tag:tag category:category lang:lang resolver:resolve rejecter:reject];
+}
+
+RCT_EXPORT_METHOD(fetchImage:(NSString *)tag
+                  lang:(NSString * _Nullable)lang
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject) {
+    [CypienRNBridge fetchImage:tag lang:lang resolver:resolve rejecter:reject];
+}
+
+// MARK: - A/B Test (Phase 3)
+
+RCT_EXPORT_METHOD(abTestIsInVariant:(NSString *)testUid
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject) {
+    [CypienRNBridge abTestIsInVariant:testUid resolver:resolve rejecter:reject];
+}
+
+RCT_EXPORT_METHOD(abTestGetVariant:(NSString *)testUid
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject) {
+    [CypienRNBridge abTestGetVariant:testUid resolver:resolve rejecter:reject];
+}
+
+RCT_EXPORT_METHOD(abTestEvaluate:(NSString *)screenName sku:(NSString * _Nullable)sku) {
+    [CypienRNBridge abTestEvaluate:screenName sku:sku];
 }
 
 @end

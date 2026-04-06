@@ -20,8 +20,10 @@ internal final class ProcessorManager {
     private(set) var latestPattern: CypienPatternData?
     private(set) var latestBounceRisk: Double = 0.0
     private(set) var latestConversionIntent: Double = 0.0
+    private(set) var latestCartAbdomen: Double = 0.1
 
     private var firedEvents: [String] = []   // GA4 event names accumulated for intent calc
+    private var cartSkus: [String] = []      // SKUs in cart (from add_to_cart events)
 
     private var timer: Timer?
     private let queue = DispatchQueue(label: "io.cypien.sdk.processors", qos: .utility)
@@ -49,9 +51,13 @@ internal final class ProcessorManager {
 
     // MARK: - Event registration (called by ConversionManager)
 
-    func registerEvent(_ eventName: String) {
+    func registerEvent(_ eventName: String, sku: String? = nil) {
         queue.async { [weak self] in
             self?.firedEvents.append(eventName)
+            // Track cart SKUs for abandonment risk
+            if eventName == "add_to_cart", let sku = sku {
+                self?.cartSkus.append(sku)
+            }
         }
     }
 
@@ -106,7 +112,19 @@ internal final class ProcessorManager {
             events: firedEvents
         )
 
-        log("Processed: segment=\(latestSegment?.dominantSegment.rawValue ?? "—") pattern=\(latestPattern?.dominantPattern.rawValue ?? "—") bounce=\(String(format: "%.2f", latestBounceRisk)) intent=\(String(format: "%.2f", latestConversionIntent))")
+        // ── Cart abandonment risk ────────────────────────────────────────────
+        let hasPurchase = firedEvents.contains("purchase")
+        let cartScreenTimeMs = allScreens
+            .filter { $0.screenType == .cart }
+            .compactMap { $0.sessionTimeMS }
+            .reduce(0, +)
+        latestCartAbdomen = CartAbandonmentCalculator.calculate(
+            cartSkus: cartSkus,
+            hasPurchase: hasPurchase,
+            cartScreenTimeMs: cartScreenTimeMs
+        )
+
+        log("Processed: segment=\(latestSegment?.dominantSegment.rawValue ?? "—") pattern=\(latestPattern?.dominantPattern.rawValue ?? "—") bounce=\(String(format: "%.2f", latestBounceRisk)) intent=\(String(format: "%.2f", latestConversionIntent)) cart=\(String(format: "%.2f", latestCartAbdomen))")
     }
 
     // MARK: - Payload dict (merged into every emit payload)
@@ -115,6 +133,7 @@ internal final class ProcessorManager {
         var dict: [String: Any] = [
             "bounce_risk": latestBounceRisk,
             "conversion_intent": latestConversionIntent,
+            "cart_abdomen": latestCartAbdomen,
         ]
 
         if let seg = latestSegment {
@@ -141,6 +160,57 @@ internal final class ProcessorManager {
         }
 
         return dict
+    }
+
+    // MARK: - TrackEventDto-compatible payloads (calculation engine format)
+
+    /// Segment scores in calculation engine `TrackEventDto.segmentScores` format.
+    func segmentPayload() -> [String: Any]? {
+        guard let seg = latestSegment else { return nil }
+        return [
+            "QUICK_SCANNER": seg.quickScanner,
+            "SIMPLE_VISITOR": seg.simpleVisitor,
+            "DETAIL_ORIENTED": seg.detailOriented,
+            "dominant_segment": seg.dominantSegment.rawValue,
+            "confidence": seg.confidence,
+            "count": seg.count
+        ]
+    }
+
+    /// Pattern scores in calculation engine `TrackEventDto.patternScores` format.
+    func patternPayload() -> [String: Any]? {
+        guard let pat = latestPattern else { return nil }
+        return [
+            "F_PATTERN": pat.fPattern,
+            "Z_PATTERN": pat.zPattern,
+            "LAYER_CAKE_PATTERN": pat.layerCakePattern,
+            "SPOTTED_PATTERN": pat.spottedPattern,
+            "MARKING_PATTERN": pat.markingPattern,
+            "BYPASSING_PATTERN": pat.bypassingPattern,
+            "dominant_pattern": pat.dominantPattern.rawValue,
+            "confidence": pat.confidence
+        ]
+    }
+
+    // MARK: - Segment Override (Phase 4 — UTM override)
+
+    /// Override dominant segment from UTM deep link rules.
+    /// Web equivalent: `segmentManager.registerSegmentData({ override_segment })`.
+    func setSegmentOverride(_ segment: String) {
+        guard let segType = CypienSegment(rawValue: segment) else {
+            CypienSDK.shared.log("[ProcessorManager] Unknown segment override: \(segment)")
+            return
+        }
+        let current = latestSegment
+        latestSegment = CypienSegmentData(
+            detailOriented: current?.detailOriented ?? 0,
+            quickScanner: current?.quickScanner ?? 0,
+            simpleVisitor: current?.simpleVisitor ?? 0,
+            count: max(current?.count ?? 1, 1),
+            confidence: 1.0,
+            dominantSegment: segType
+        )
+        CypienSDK.shared.log("[ProcessorManager] Segment overridden to: \(segment)")
     }
 
     // MARK: - Session reset

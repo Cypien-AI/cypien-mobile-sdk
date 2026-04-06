@@ -40,6 +40,9 @@ internal class SessionManager(
     // MARK: - New session
 
     private fun createNewSession(source: CypienSessionSource) {
+        // Reset GA4Bridge session state for new session
+        try { io.cypien.sdk.emitters.GA4Bridge.onNewSession() } catch (_: Exception) {}
+
         val now    = System.currentTimeMillis()
         val number = storage.incrementAndGetSessionNumber()
 

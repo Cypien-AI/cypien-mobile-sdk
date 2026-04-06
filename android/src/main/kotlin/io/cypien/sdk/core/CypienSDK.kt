@@ -4,8 +4,16 @@ import android.app.Application
 import android.content.Context
 import android.util.Log
 import io.cypien.sdk.emitters.Emitter
+import io.cypien.sdk.content.ContentManager
+import io.cypien.sdk.content.CypienContentResult
+import io.cypien.sdk.content.CypienDynamicAction
+import io.cypien.sdk.content.DynamicContentManager
+import io.cypien.sdk.content.TriggerManager
+import io.cypien.sdk.content.CypienTriggerEvent
 import io.cypien.sdk.managers.ConversionManager
 import io.cypien.sdk.managers.DeepLinkManager
+import io.cypien.sdk.managers.ABTestManager
+import io.cypien.sdk.managers.InterestManager
 import io.cypien.sdk.managers.ScreenManager
 import io.cypien.sdk.managers.SessionManager
 import io.cypien.sdk.processors.ProcessorManager
@@ -32,21 +40,29 @@ object CypienSDK {
 
     // MARK: - Internal state
 
-    @Volatile private var config: CypienConfig? = null
+    @Volatile internal var config: CypienConfig? = null
     @Volatile var isInitialized: Boolean = false
         private set
     @Volatile private var application: Application? = null
+
+    /** Application context — exposed for GA4Bridge Firebase Analytics access */
+    internal val appContext: Context? get() = application?.applicationContext
 
     internal var storage: StorageProvider? = null
     internal var sessionManager: SessionManager? = null
     internal var screenManager: ScreenManager? = null
     internal var conversionManager: ConversionManager? = null
+    internal var interestManager: InterestManager? = null
+    internal var contentManager: ContentManager? = null
+    internal var abTestManager: ABTestManager? = null
+    internal var dynamicContentManager: DynamicContentManager? = null
+    internal var triggerManager: TriggerManager? = null
     internal var emitter: Emitter? = null
 
     /** Resolved workspace settings — starts as provided or cached, refreshed in background. */
     @Volatile internal var workspaceSettings: CypienWorkspaceSettings = CypienWorkspaceSettings.empty
 
-    private val sdkScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    internal val sdkScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     // MARK: - Initialize
 
@@ -61,7 +77,7 @@ object CypienSDK {
         if (isInitialized) { log("SDK already initialized — skipping."); return }
         this.application = application
 
-        if (Environment.shouldSuppressTracking(application)) {
+        if (Environment.shouldSuppressTracking(application) && !config.debugMode) {
             Log.i("CypienSDK", "Tracking suppressed in ${Environment.describe(application)} environment.")
             return
         }
@@ -87,12 +103,22 @@ object CypienSDK {
         val screenMgr    = ScreenManager(resolvedConfig)
         val emitter      = Emitter(ctx, resolvedConfig, storage)
         val conversionMgr = ConversionManager(resolvedConfig, storage, sessionMgr, screenMgr, emitter)
+        val interestMgr   = InterestManager(storage, resolvedConfig)
+        val contentMgr    = ContentManager(resolvedConfig)
+        val abTestMgr     = ABTestManager(storage, resolvedConfig)
+        val dynContentMgr = DynamicContentManager()
+        val triggerMgr    = TriggerManager()
 
-        this.storage          = storage
-        this.sessionManager   = sessionMgr
-        this.screenManager    = screenMgr
-        this.conversionManager = conversionMgr
-        this.emitter          = emitter
+        this.storage               = storage
+        this.sessionManager        = sessionMgr
+        this.screenManager         = screenMgr
+        this.conversionManager     = conversionMgr
+        this.interestManager       = interestMgr
+        this.contentManager        = contentMgr
+        this.abTestManager         = abTestMgr
+        this.dynamicContentManager = dynContentMgr
+        this.triggerManager        = triggerMgr
+        this.emitter               = emitter
 
         // Wire back-reference
         screenMgr.setConversionManager(conversionMgr)
@@ -123,6 +149,11 @@ object CypienSDK {
                 workspaceSettings = fresh
                 log("WorkspaceSettings refreshed from remote.")
             }
+        }
+
+        // ── Background interest fetch ──────────────────────────────────────────
+        sdkScope.launch {
+            interestMgr.fetchInterest()
         }
     }
 
@@ -195,6 +226,48 @@ object CypienSDK {
     val currentSessionId: String? get() = sessionManager?.currentSession?.sessionId
     val currentUserId: String?    get() = storage?.getUserId()
 
+    /** Returns the current effective interest (override if active, otherwise backend interest). */
+    val currentInterest: String? get() = interestManager?.effectiveInterest
+
+    /** Returns sub-interests computed from the interest hierarchy. */
+    val currentSubInterests: List<String> get() = interestManager?.subInterests ?: emptyList()
+
+    // MARK: - Interest Detection
+
+    /**
+     * Detect user interest based on predefined rules in workspace settings.
+     * Evaluates interestDetectRules from remote config. If a match is found,
+     * sets the interest (30-day override) and returns the name.
+     *
+     * @param source Traffic source (e.g. "facebook", "google", "email")
+     * @param userType User classification (e.g. "logined_user", "anonymous")
+     * @param trigger Triggering event (e.g. "first_visit", "deep_link")
+     * @return Matched interest name (e.g. "Pet Lovers"), or null if no rule matches.
+     */
+    fun interestDetect(source: String, userType: String, trigger: String): String? {
+        if (!checkInit()) return null
+        return interestManager?.detectInterest(source, userType, trigger)
+    }
+
+    /** Register a callback to be notified when the user's interest changes. */
+    fun onInterestUpdated(callback: (String?) -> Unit) {
+        interestManager?.onInterestUpdated(callback)
+    }
+
+    // MARK: - Content Delivery
+
+    /** Content delivery API — tag-based content slot system. */
+    val content: CypienContentAPI get() = CypienContentAPI
+
+    /** A/B test API. */
+    val abTest: CypienABTestAPI get() = CypienABTestAPI
+
+    /** Dynamic content API — condition-based show/hide/replace. */
+    val dynamicContent: CypienDynamicContentAPI get() = CypienDynamicContentAPI
+
+    /** Trigger API — condition-based popup, banner, toast, bottomSheet, ghostDiv. */
+    val triggers: CypienTriggerAPI get() = CypienTriggerAPI
+
     // MARK: - Deep Link
 
     fun handleDeepLink(uri: Uri) {
@@ -264,9 +337,19 @@ object CypienSDK {
         optOut()
         storage?.resetUser()
         storage?.clearSession()
+        interestManager?.reset()
+        contentManager?.reset()
+        abTestManager?.reset()
+        dynamicContentManager?.reset()
+        triggerManager?.reset()
         ProcessorManager.resetForNewSession()
         log("User data deleted (GDPR Art. 17).")
     }
+
+    // MARK: - Debug API
+
+    /** Debug/test API — exposes internal SDK state for test apps. */
+    val debug: CypienDebugAPI get() = CypienDebugAPI
 
     // MARK: - Helpers
 
@@ -288,6 +371,78 @@ object CypienSDK {
 
     internal fun log(msg: String) {
         if (config?.debugMode == true) Log.d("CypienSDK", msg)
+    }
+}
+
+// MARK: - Content API
+
+/**
+ * Convenience wrapper for content delivery.
+ * Access via `CypienSDK.content`.
+ */
+object CypienContentAPI {
+
+    /** Register a callback for when content is ready for a specific tag. */
+    fun onContentReady(tag: String, callback: (CypienContentResult) -> Unit) {
+        CypienSDK.contentManager?.onContentReady(tag, callback)
+    }
+
+    /**
+     * Fetch a personalized description for a product.
+     * @param sku Product SKU identifier
+     * @param tag Content slot tag for callback delivery
+     * @param category Product category (optional)
+     * @param lang Language code (optional)
+     */
+    fun fetchDescription(sku: String, tag: String, category: String? = null, lang: String? = null) {
+        CypienSDK.sdkScope.launch {
+            CypienSDK.contentManager?.fetchDescription(sku, tag, category, lang)
+        }
+    }
+
+    /**
+     * Fetch a dynamic image for a content slot.
+     * @param tag Content slot tag (e.g. "product_main_image", "product_thumbnail")
+     * @param lang Language code (optional)
+     */
+    fun fetchImage(tag: String, lang: String? = null) {
+        CypienSDK.sdkScope.launch {
+            CypienSDK.contentManager?.fetchImage(tag, lang)
+        }
+    }
+}
+
+// MARK: - A/B Test API
+
+object CypienABTestAPI {
+    /** Check if user is in variant group. Returns true/false/null. */
+    fun isInVariant(testUid: String): Boolean? = CypienSDK.abTestManager?.isInVariant(testUid)
+
+    /** Get variant assignment: "variant", "control", or null. */
+    fun getVariant(testUid: String): String? = CypienSDK.abTestManager?.getVariant(testUid)
+
+    /** Manually track exposure. */
+    fun trackExposure(testUid: String, screen: String, sku: String? = null) {
+        CypienSDK.abTestManager?.trackExposure(testUid, screen, sku)
+    }
+
+    /** Evaluate A/B tests for a screen. */
+    fun evaluate(screenName: String, sku: String? = null) {
+        CypienSDK.abTestManager?.evaluate(screenName, sku)
+    }
+}
+
+// MARK: - Dynamic Content API
+
+object CypienDynamicContentAPI {
+    /** Register callback for dynamic content actions (show/hide/replace). */
+    fun onAction(callback: (CypienDynamicAction) -> Unit) {
+        CypienSDK.dynamicContentManager?.onAction(callback)
+    }
+
+    /** Manually evaluate rules for a screen. */
+    fun evaluate(forScreen: String) {
+        CypienSDK.dynamicContentManager?.evaluate(forScreen)
     }
 }
 
@@ -343,4 +498,50 @@ object CypienCommerceAPI {
     fun addShippingInfo(items: List<CypienItem>, currency: String = "USD", value: Double? = null, shippingTier: String? = null) {
         CypienSDK.conversionManager?.trackAddShippingInfo(items, currency, value, shippingTier)
     }
+}
+
+// MARK: - Trigger API
+
+object CypienTriggerAPI {
+    /** Register callback for trigger events (popup, banner, toast, bottomSheet, ghostDiv). */
+    fun onTrigger(callback: (CypienTriggerEvent) -> Unit) {
+        CypienSDK.triggerManager?.onTrigger(callback)
+    }
+
+    /** Manually evaluate triggers for a screen. */
+    fun evaluate(forScreen: String) {
+        CypienSDK.triggerManager?.evaluate(forScreen)
+    }
+}
+
+// MARK: - Debug API
+
+/**
+ * Debug/test API — exposes internal SDK state for test & debug apps.
+ * Access via `CypienSDK.debug`.
+ */
+object CypienDebugAPI {
+
+    /** Fetch interest from backend (suspend). */
+    suspend fun fetchInterest(): String? = CypienSDK.interestManager?.fetchInterest()
+
+    /** Set an interest override for testing. */
+    fun setInterestOverride(interest: String, durationDays: Int) {
+        CypienSDK.interestManager?.setOverride(interest, durationDays)
+    }
+
+    /** Clear interest override. */
+    fun clearInterestOverride() {
+        CypienSDK.interestManager?.clearOverride()
+    }
+
+    /** Current dominant segment name (e.g. "QUICK_SCANNER", "SIMPLE_VISITOR", "DETAIL_ORIENTED"). */
+    val currentSegment: String? get() = ProcessorManager.latestSegmentName()
+
+    /** Current A/B test variant assignments ([{experiment_id, variant_id}]). */
+    val variantAssignments: List<Map<String, String>>
+        get() = CypienSDK.abTestManager?.variantAssignments ?: emptyList()
+
+    /** Force flush the event buffer immediately. */
+    fun forceEmit() { CypienSDK.emitter?.flushBuffer() }
 }

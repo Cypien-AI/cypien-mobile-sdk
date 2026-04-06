@@ -19,12 +19,18 @@ public final class CypienSDK {
     // MARK: - Internal state
 
     private(set) var config: CypienConfig?
-    private(set) var isInitialized = false
+    public private(set) var isInitialized = false
 
     // Managers — lazily resolved after initialize()
     internal var sessionManager: SessionManager?
     internal var screenManager: ScreenManager?
     internal var conversionManager: ConversionManager?
+    internal var interestManager: InterestManager?
+    internal var searchManager: SearchManager?
+    internal var contentManager: ContentManager?
+    internal var abTestManager: ABTestManager?
+    internal var dynamicContentManager: DynamicContentManager?
+    internal var triggerManager: TriggerManager?
     internal var emitter: Emitter?
     internal var storage: StorageProvider?
 
@@ -48,7 +54,8 @@ public final class CypienSDK {
         }
 
         // Suppress tracking on simulator / test environment (mirror: bot detection on web)
-        if Environment.shouldSuppressTracking {
+        // Allow tracking on simulator/emulator when debugMode is enabled (for test apps)
+        if Environment.shouldSuppressTracking && !config.debugMode {
             print("[CypienSDK] Tracking suppressed in \(Environment.description) environment.")
             return
         }
@@ -79,10 +86,23 @@ public final class CypienSDK {
             emitter: emitter
         )
 
+        let interestMgr = InterestManager(storage: storage, config: resolvedConfig)
+        let searchMgr   = SearchManager()
+        let contentMgr  = ContentManager(config: resolvedConfig)
+        let abTestMgr   = ABTestManager(storage: storage, config: resolvedConfig)
+        let dynContentMgr = DynamicContentManager()
+        let triggerMgr    = TriggerManager()
+
         self.storage = storage
         self.sessionManager = sessionMgr
         self.screenManager = screenMgr
         self.conversionManager = conversionMgr
+        self.interestManager = interestMgr
+        self.searchManager = searchMgr
+        self.contentManager = contentMgr
+        self.abTestManager = abTestMgr
+        self.dynamicContentManager = dynContentMgr
+        self.triggerManager = triggerMgr
         self.emitter = emitter
 
         sessionMgr.startSession()
@@ -115,6 +135,11 @@ public final class CypienSDK {
                     self?.log("WorkspaceSettings refreshed from remote.")
                 }
             }
+        }
+
+        // ── Background interest fetch ──────────────────────────────────────────
+        Task.detached(priority: .utility) { [weak interestMgr] in
+            await interestMgr?.fetchInterest()
         }
     }
 
@@ -199,6 +224,9 @@ public final class CypienSDK {
         var merged: [String: Any] = ["search_term": query]
         params?.forEach { merged[$0.key] = $0.value }
         conversionManager?.track(event: "search", parameters: merged)
+        // Also record in SearchManager for payload inclusion
+        let screenType = screenManager?.currentScreen?.screenType.rawValue ?? "SEARCH"
+        searchManager?.track(query: query, screenType: screenType)
     }
 
     // MARK: - Session
@@ -217,6 +245,69 @@ public final class CypienSDK {
     /// Returns the current user ID (anonymous or identified).
     public var currentUserId: String? {
         storage?.getUserId()
+    }
+
+    /// Returns the current effective interest (override if active, otherwise backend interest).
+    public var currentInterest: String? {
+        interestManager?.effectiveInterest
+    }
+
+    /// Returns sub-interests computed from the interest hierarchy.
+    public var currentSubInterests: [String] {
+        interestManager?.subInterests ?? []
+    }
+
+    // MARK: - Interest Detection
+
+    /// Detect user interest based on predefined rules in workspace settings.
+    ///
+    /// Evaluates `interestDetectRules` from remote config against the given parameters.
+    /// If a matching rule is found, sets the interest (with 30-day override) and returns the name.
+    ///
+    /// - Parameters:
+    ///   - source: Traffic source (e.g. "facebook", "google", "email")
+    ///   - userType: User classification (e.g. "logined_user", "anonymous")
+    ///   - trigger: Triggering event (e.g. "first_visit", "deep_link")
+    /// - Returns: The matched interest name (e.g. "Pet Lovers"), or nil if no rule matches.
+    @discardableResult
+    public func interestDetect(source: String, userType: String, trigger: String) -> String? {
+        guard checkInitialized() else { return nil }
+        return interestManager?.detectInterest(source: source, userType: userType, trigger: trigger)
+    }
+
+    /// Register a callback to be notified when the user's interest changes.
+    public func onInterestUpdated(_ callback: @escaping (String?) -> Void) {
+        interestManager?.onInterestUpdated(callback)
+    }
+
+    // MARK: - Content Delivery
+
+    /// Content delivery API — tag-based content slot system.
+    /// Access via `CypienSDK.shared.content`.
+    public var content: CypienContentAPI {
+        return CypienContentAPI(sdk: self)
+    }
+
+    // MARK: - A/B Testing
+
+    /// A/B test API.
+    /// Access via `CypienSDK.shared.abTest`.
+    public var abTest: CypienABTestAPI {
+        return CypienABTestAPI(sdk: self)
+    }
+
+    // MARK: - Dynamic Content
+
+    /// Dynamic content API — condition-based show/hide/replace.
+    /// Access via `CypienSDK.shared.dynamicContent`.
+    public var dynamicContent: CypienDynamicContentAPI {
+        return CypienDynamicContentAPI(sdk: self)
+    }
+
+    /// Trigger API — condition-based popup, banner, toast, bottomSheet, ghostDiv.
+    /// Access via `CypienSDK.shared.triggers`.
+    public var triggers: CypienTriggerAPI {
+        return CypienTriggerAPI(sdk: self)
     }
 
     // MARK: - Lifecycle hooks (call from AppDelegate / SceneDelegate)
@@ -255,7 +346,8 @@ public final class CypienSDK {
     /// Persists across app restarts — call `optIn()` to resume.
     public func optOut() {
         optOutDefaults?.set(true, forKey: CypienSDK.optOutKey)
-        emitter?.cancelPending()
+        emitter?.stopPeriodicEmit()
+        emitter?.flushBuffer()
         TouchTracker.shared.stop()
         ScrollTracker.shared.stop()
         FormTracker.shared.stop()
@@ -279,8 +371,21 @@ public final class CypienSDK {
         optOut()
         storage?.resetUser()
         storage?.clearSession()
+        interestManager?.reset()
+        contentManager?.reset()
+        abTestManager?.reset()
+        dynamicContentManager?.reset()
+        triggerManager?.reset()
         ProcessorManager.shared.resetForNewSession()
         log("User data deleted (GDPR Art. 17).")
+    }
+
+    // MARK: - Debug API
+
+    /// Debug/test API — exposes internal SDK state for test apps.
+    /// Access via `CypienSDK.shared.debug`.
+    public var debug: CypienDebugAPI {
+        CypienDebugAPI(sdk: self)
     }
 
     // MARK: - Private helpers
@@ -307,6 +412,99 @@ public final class CypienSDK {
     internal func log(_ message: String) {
         guard config?.debugMode == true else { return }
         print("[CypienSDK] \(message)")
+    }
+}
+
+// MARK: - Content API
+
+/// Convenience wrapper for content delivery.
+/// Access via `CypienSDK.shared.content`.
+public struct CypienContentAPI {
+
+    internal weak var sdk: CypienSDK?
+
+    internal init(sdk: CypienSDK) { self.sdk = sdk }
+
+    /// Register a callback for when content is ready for a specific tag.
+    public func onContentReady(tag: String, callback: @escaping (CypienContentResult) -> Void) {
+        sdk?.contentManager?.onContentReady(tag: tag, callback: callback)
+    }
+
+    /// Fetch a personalized description for a product.
+    ///
+    /// - Parameters:
+    ///   - sku: Product SKU identifier
+    ///   - tag: Content slot tag for callback delivery
+    ///   - category: Product category (optional)
+    ///   - lang: Language code (optional)
+    public func fetchDescription(sku: String, tag: String, category: String? = nil, lang: String? = nil) {
+        Task.detached(priority: .utility) { [weak sdk] in
+            await sdk?.contentManager?.fetchDescription(sku: sku, tag: tag, category: category, lang: lang)
+        }
+    }
+
+    /// Fetch a dynamic image for a content slot.
+    ///
+    /// - Parameters:
+    ///   - tag: Content slot tag (e.g. "product_main_image", "product_thumbnail")
+    ///   - lang: Language code (optional)
+    public func fetchImage(tag: String, lang: String? = nil) {
+        Task.detached(priority: .utility) { [weak sdk] in
+            await sdk?.contentManager?.fetchImage(tag: tag, lang: lang)
+        }
+    }
+}
+
+// MARK: - A/B Test API
+
+/// Convenience wrapper for A/B testing.
+/// Access via `CypienSDK.shared.abTest`.
+public struct CypienABTestAPI {
+
+    internal weak var sdk: CypienSDK?
+
+    internal init(sdk: CypienSDK) { self.sdk = sdk }
+
+    /// Check if user is in variant group for a specific test.
+    /// Returns true (variant), false (control), or nil (not evaluated/expired).
+    public func isInVariant(_ testUid: String) -> Bool? {
+        sdk?.abTestManager?.isInVariant(testUid)
+    }
+
+    /// Get variant assignment string: "variant", "control", or nil.
+    public func getVariant(_ testUid: String) -> String? {
+        sdk?.abTestManager?.getVariant(testUid)
+    }
+
+    /// Manually track an A/B test exposure event.
+    public func trackExposure(_ testUid: String, screen: String, sku: String? = nil) {
+        sdk?.abTestManager?.trackExposure(testUid, screen: screen, sku: sku)
+    }
+
+    /// Evaluate A/B tests for a screen.
+    public func evaluate(screenName: String, sku: String? = nil) {
+        sdk?.abTestManager?.evaluate(screenName: screenName, sku: sku)
+    }
+}
+
+// MARK: - Dynamic Content API
+
+/// Convenience wrapper for dynamic content.
+/// Access via `CypienSDK.shared.dynamicContent`.
+public struct CypienDynamicContentAPI {
+
+    internal weak var sdk: CypienSDK?
+
+    internal init(sdk: CypienSDK) { self.sdk = sdk }
+
+    /// Register a callback for dynamic content actions (show/hide/replace).
+    public func onAction(_ callback: @escaping (CypienDynamicAction) -> Void) {
+        sdk?.dynamicContentManager?.onAction(callback)
+    }
+
+    /// Manually evaluate dynamic content rules for a screen.
+    public func evaluate(forScreen screenName: String) {
+        sdk?.dynamicContentManager?.evaluate(forScreen: screenName)
     }
 }
 
@@ -434,5 +632,67 @@ public struct CypienCommerceAPI {
         shippingTier: String? = nil
     ) {
         sdk?.conversionManager?.trackAddShippingInfo(items: items, currency: currency, value: value, shippingTier: shippingTier)
+    }
+}
+
+// MARK: - Trigger API
+
+/// Convenience wrapper for trigger events.
+/// Access via `CypienSDK.shared.triggers`.
+public struct CypienTriggerAPI {
+
+    internal weak var sdk: CypienSDK?
+
+    internal init(sdk: CypienSDK) { self.sdk = sdk }
+
+    /// Register a callback for trigger events (popup, banner, toast, bottomSheet, ghostDiv).
+    public func onTrigger(_ callback: @escaping (CypienTriggerEvent) -> Void) {
+        sdk?.triggerManager?.onTrigger(callback)
+    }
+
+    /// Manually evaluate triggers for a screen.
+    public func evaluate(forScreen screenName: String) {
+        sdk?.triggerManager?.evaluate(forScreen: screenName)
+    }
+}
+
+// MARK: - Debug API
+
+/// Debug/test API — exposes internal SDK state for test & debug apps.
+/// Access via `CypienSDK.shared.debug`.
+public struct CypienDebugAPI {
+
+    internal weak var sdk: CypienSDK?
+
+    internal init(sdk: CypienSDK) { self.sdk = sdk }
+
+    /// Fetch interest from backend (async).
+    public func fetchInterest() async -> String? {
+        await sdk?.interestManager?.fetchInterest()
+    }
+
+    /// Set an interest override for testing.
+    public func setInterestOverride(interest: String, durationDays: Int) {
+        sdk?.interestManager?.setOverride(interest: interest, durationDays: durationDays)
+    }
+
+    /// Clear interest override.
+    public func clearInterestOverride() {
+        sdk?.interestManager?.clearOverride()
+    }
+
+    /// Current dominant segment name (e.g. "QUICK_SCANNER", "SIMPLE_VISITOR", "DETAIL_ORIENTED").
+    public var currentSegment: String? {
+        ProcessorManager.shared.latestSegment?.dominantSegment.rawValue
+    }
+
+    /// Current A/B test variant assignments ([{experiment_id, variant_id}]).
+    public var variantAssignments: [[String: String]] {
+        sdk?.abTestManager?.variantAssignments ?? []
+    }
+
+    /// Force flush the event buffer immediately.
+    public func forceEmit() {
+        sdk?.emitter?.flushBuffer()
     }
 }

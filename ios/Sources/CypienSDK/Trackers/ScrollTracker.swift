@@ -25,7 +25,7 @@ internal final class ScrollTracker {
 
     private var tracks: [String: CypienScrollTrack] = [:]
     private let lock = NSLock()
-    private var isTracking = false
+    private(set) var isTracking = false
 
     // MARK: - Start / Stop
 
@@ -35,7 +35,7 @@ internal final class ScrollTracker {
         if autoTrack {
             swizzleUIScrollView()
         }
-        log("ScrollTracker started autoTrack=\(autoTrack)")
+        CypienSDK.shared.log("[ScrollTracker] started autoTrack=\(autoTrack)")
     }
 
     func stop() {
@@ -115,6 +115,13 @@ internal final class ScrollTracker {
     }
 
     // MARK: - Data access
+
+    /// Max scroll depth across all current screens (0.0–1.0).
+    /// Used by TriggerManager and DynamicContentManager condition evaluation.
+    var currentScrollDepth: Double {
+        lock.lock(); defer { lock.unlock() }
+        return tracks.values.map { $0.scrollDepthPercent }.max() ?? 0.0
+    }
 
     func getTracks() -> [CypienScrollTrack] {
         lock.lock(); defer { lock.unlock() }

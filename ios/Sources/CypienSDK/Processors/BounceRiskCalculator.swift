@@ -23,6 +23,34 @@ internal enum BounceRiskCalculator {
     }
 }
 
+// MARK: - Cart Abandonment Risk
+// Mirror of `calculateCartAbandonmentRisk(cartData, conversionData, pageData)` in cartAbdomen.ts
+
+internal enum CartAbandonmentCalculator {
+
+    /// Returns cart abandonment risk: 0.0 (low) → 1.0 (certain abandon)
+    /// - cartSkus: list of SKUs currently in cart (from add_to_cart events)
+    /// - hasPurchase: whether a purchase event fired
+    /// - cartScreenTimeMs: total time spent on cart screen
+    static func calculate(
+        cartSkus: [String],
+        hasPurchase: Bool,
+        cartScreenTimeMs: Double
+    ) -> Double {
+        // Sepet boş → düşük risk
+        guard !cartSkus.isEmpty else { return 0.1 }
+
+        // Satın alma gerçekleşmiş → düşük risk
+        if hasPurchase { return 0.1 }
+
+        // Sepette ürün var ama satın alma yok → 10 dk+ beklemiş mi?
+        if cartScreenTimeMs > 10 * 60 * 1000 { return 0.7 }
+
+        // Sepette ürün var, satın alma yok
+        return 0.8
+    }
+}
+
 // MARK: - Conversion Intent
 // Mirror of `calculateConversionIntent(pageData, conversionData)` in conversionIntent.ts
 

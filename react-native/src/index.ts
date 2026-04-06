@@ -1,8 +1,15 @@
-import { NativeModules, Platform } from 'react-native';
+import { NativeModules, NativeEventEmitter, Platform } from 'react-native';
 import type {
   CypienConfig,
   CypienItem,
   Params,
+  InterestDetectParams,
+  FetchDescriptionParams,
+  FetchImageParams,
+  ContentResult,
+  ABTestVariant,
+  DynamicAction,
+  TriggerEvent,
 } from './types';
 
 export * from './types';
@@ -213,6 +220,107 @@ export const commerce = {
     CypienSDKNative.trackAddShippingInfo(items as unknown, currency, value ?? null, shippingTier ?? null);
   },
 };
+
+// ── Interest (Phase 2) ────────────────────────────────────────────────────
+
+/**
+ * Get the user's current interest (from backend or override).
+ */
+export function getCurrentInterest(): Promise<string | null> {
+  return CypienSDKNative.getCurrentInterest() as Promise<string | null>;
+}
+
+/**
+ * Get the user's sub-interests derived from interest hierarchy.
+ */
+export function getCurrentSubInterests(): Promise<string[]> {
+  return CypienSDKNative.getCurrentSubInterests() as Promise<string[]>;
+}
+
+/**
+ * Manually detect interest based on source/userType/trigger rules.
+ */
+export function interestDetect(params: InterestDetectParams): void {
+  CypienSDKNative.interestDetect(params.source, params.userType, params.trigger);
+}
+
+// ── Content (Phase 2) ─────────────────────────────────────────────────────
+
+export const content = {
+  /**
+   * Fetch personalized description for a product/content slot.
+   */
+  fetchDescription(params: FetchDescriptionParams): Promise<ContentResult> {
+    return CypienSDKNative.fetchDescription(
+      params.sku, params.tag, params.category ?? null, params.lang ?? null
+    ) as Promise<ContentResult>;
+  },
+
+  /**
+   * Fetch dynamic image for a content slot.
+   */
+  fetchImage(params: FetchImageParams): Promise<ContentResult> {
+    return CypienSDKNative.fetchImage(
+      params.tag, params.lang ?? null
+    ) as Promise<ContentResult>;
+  },
+};
+
+// ── A/B Test (Phase 3) ────────────────────────────────────────────────────
+
+export const abTest = {
+  /**
+   * Check if user is in variant group for a test. Returns true/false/null.
+   */
+  isInVariant(testUid: string): Promise<boolean | null> {
+    return CypienSDKNative.abTestIsInVariant(testUid) as Promise<boolean | null>;
+  },
+
+  /**
+   * Get variant assignment: "variant", "control", or null.
+   */
+  getVariant(testUid: string): Promise<ABTestVariant> {
+    return CypienSDKNative.abTestGetVariant(testUid) as Promise<ABTestVariant>;
+  },
+
+  /**
+   * Evaluate A/B tests for a screen (called automatically by trackScreen).
+   */
+  evaluate(screenName: string, sku?: string): void {
+    CypienSDKNative.abTestEvaluate(screenName, sku ?? null);
+  },
+};
+
+// ── Event Listeners (Phase 2-4) ───────────────────────────────────────────
+
+const eventEmitter = new NativeEventEmitter(NativeModules.CypienSDK);
+
+/**
+ * Listen for interest updates.
+ * @returns Unsubscribe function.
+ */
+export function onInterestUpdated(callback: (interest: string) => void): () => void {
+  const sub = eventEmitter.addListener('CypienInterestUpdated', callback);
+  return () => sub.remove();
+}
+
+/**
+ * Listen for dynamic content actions (show/hide/replace).
+ * @returns Unsubscribe function.
+ */
+export function onDynamicAction(callback: (action: DynamicAction) => void): () => void {
+  const sub = eventEmitter.addListener('CypienDynamicAction', callback);
+  return () => sub.remove();
+}
+
+/**
+ * Listen for trigger events (popup, banner, toast, bottomSheet, ghostDiv).
+ * @returns Unsubscribe function.
+ */
+export function onTrigger(callback: (trigger: TriggerEvent) => void): () => void {
+  const sub = eventEmitter.addListener('CypienTrigger', callback);
+  return () => sub.remove();
+}
 
 // ── Platform info ──────────────────────────────────────────────────────────
 

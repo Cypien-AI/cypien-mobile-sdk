@@ -1,0 +1,247 @@
+import Foundation
+
+/// Manages content fetching for tag-based slots.
+/// Mobile equivalent of web's description.ts + dynamicImage.ts.
+///
+/// Replaces web's XPath-based DOM injection with a callback/tag system:
+///   - Developer places a tag on a view: `view.cypienTag = "product_description"`
+///   - SDK fetches content for that tag and delivers it via callback
+///
+/// Endpoints used:
+///   - Description: `GET {baseURL}/script/description/{sku}/{segment}/{interest}/{category}?lang=X&subInterests=X,Y`
+///   - Image:       `POST {baseURL}/script/dynamic-content/dynamic-image/get/v2`
+internal final class ContentManager {
+
+    private let baseURL: URL
+    private let workspaceId: String
+
+    /// Registered content callbacks per tag
+    private var tagCallbacks: [String: [(CypienContentResult) -> Void]] = [:]
+
+    init(config: CypienConfig) {
+        self.workspaceId = config.workspaceId
+
+        // Derive base URL from endpointURL
+        var comps = URLComponents(url: config.endpointURL, resolvingAgainstBaseURL: false)
+        comps?.path  = ""
+        comps?.query = nil
+        self.baseURL = comps?.url ?? config.endpointURL
+    }
+
+    // MARK: - Tag Callback Registration
+
+    /// Register a callback for when content is ready for a specific tag.
+    ///
+    /// Usage:
+    /// ```swift
+    /// CypienSDK.shared.content.onContentReady(tag: "product_description") { result in
+    ///     switch result {
+    ///     case .description(let text): label.text = text
+    ///     case .image(let url, let link): imageView.load(url)
+    ///     case .empty: label.isHidden = true
+    ///     case .error(let err): print(err)
+    ///     }
+    /// }
+    /// ```
+    func onContentReady(tag: String, callback: @escaping (CypienContentResult) -> Void) {
+        if tagCallbacks[tag] == nil {
+            tagCallbacks[tag] = []
+        }
+        tagCallbacks[tag]?.append(callback)
+    }
+
+    // MARK: - Description Fetch
+
+    /// Fetch a personalized description for a product/content.
+    ///
+    /// Web endpoint: `GET /script/description/{sku}/{segment}/{interest}/{category}?lang=X&subInterests=X,Y`
+    /// Response: `{ "description": "markdown text" }`
+    ///
+    /// - Parameters:
+    ///   - sku: Product SKU identifier
+    ///   - tag: Content slot tag (for callback delivery)
+    ///   - category: Product category (optional, defaults to "none")
+    ///   - lang: Language code (optional)
+    func fetchDescription(
+        sku: String,
+        tag: String,
+        category: String? = nil,
+        lang: String? = nil
+    ) async {
+        let sdk = CypienSDK.shared
+        let interest = sdk.interestManager?.effectiveInterest ?? "-1"
+        let segment = ProcessorManager.shared.latestSegment?.dominantSegment.rawValue ?? "NONE"
+        let subInterests = sdk.interestManager?.subInterests ?? []
+        let cat = category ?? "none"
+
+        // SKU sanitization (mirrors web: split on space, take first part)
+        let cleanSku = sku.contains(" ") ? String(sku.split(separator: " ").first ?? Substring(sku)) : sku
+
+        // Build URL
+        var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+        comps?.path = "/script/description/\(cleanSku)/\(segment)/\(interest)/\(cat)"
+
+        var queryItems: [URLQueryItem] = []
+        if let lang = lang, lang.count > 1 {
+            queryItems.append(URLQueryItem(name: "lang", value: lang))
+        }
+        if !subInterests.isEmpty {
+            queryItems.append(URLQueryItem(name: "subInterests", value: subInterests.joined(separator: ",")))
+        }
+        if !queryItems.isEmpty {
+            comps?.queryItems = queryItems
+        }
+
+        guard let url = comps?.url else {
+            deliverResult(tag: tag, result: .error(CypienContentError.invalidResponse))
+            return
+        }
+
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.httpMethod = "GET"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                deliverResult(tag: tag, result: .empty)
+                return
+            }
+
+            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if let description = json?["description"] as? String, !description.isEmpty {
+                deliverResult(tag: tag, result: .description(text: description))
+
+                // Track content delivery GA4 dimensions
+                let interestName = sdk.workspaceSettings.interestHierarchy?.interests.first {
+                    ($0.secondId != nil && String($0.secondId!) == interest) || $0.id == interest
+                }?.name
+                sdk.track(event: "cypien_content_served", parameters: [
+                    "content_module": "product_description",
+                    "product_description_interest_id": interest,
+                    "product_description_interest": interestName ?? ""
+                ])
+
+                sdk.log("[ContentManager] Description fetched for sku=\(cleanSku) tag=\(tag)")
+            } else {
+                deliverResult(tag: tag, result: .empty)
+            }
+        } catch {
+            deliverResult(tag: tag, result: .error(CypienContentError.networkError(error.localizedDescription)))
+        }
+    }
+
+    // MARK: - Image Fetch
+
+    /// Fetch a dynamic image for a content slot.
+    ///
+    /// Web endpoint: `POST /script/dynamic-content/dynamic-image/get/v2`
+    /// Request body: `{ interest, slotTag, type: "mobile", platform: "ios" }`
+    /// Response: `{ imgUrl, hrefLink }`
+    ///
+    /// Note: Web uses `xPath` — mobile uses `slotTag` instead.
+    ///
+    /// - Parameters:
+    ///   - tag: Content slot tag (e.g. "product_main_image", "product_thumbnail")
+    ///   - lang: Language code (optional)
+    func fetchImage(
+        tag: String,
+        lang: String? = nil
+    ) async {
+        let sdk = CypienSDK.shared
+        let interest = sdk.interestManager?.effectiveInterest ?? ""
+
+        var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+        comps?.path = "/script/dynamic-content/dynamic-image/get/v2"
+
+        guard let url = comps?.url else {
+            deliverResult(tag: tag, result: .error(CypienContentError.invalidResponse))
+            return
+        }
+
+        // Build POST body — slotTag replaces web's xPath
+        var body: [String: Any] = [
+            "interest": interest,
+            "slotTag": tag,
+            "type": "mobile",
+            "platform": "ios"
+        ]
+        if let lang = lang, lang.count > 1 {
+            body["lang"] = lang
+        }
+
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+
+        guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else {
+            deliverResult(tag: tag, result: .error(CypienContentError.invalidResponse))
+            return
+        }
+        req.httpBody = bodyData
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                deliverResult(tag: tag, result: .empty)
+                return
+            }
+
+            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if let imgUrlStr = json?["imgUrl"] as? String, let imgUrl = URL(string: imgUrlStr) {
+                let hrefLink = (json?["hrefLink"] as? String).flatMap { URL(string: $0) }
+                deliverResult(tag: tag, result: .image(url: imgUrl, link: hrefLink))
+                sdk.log("[ContentManager] Image fetched for tag=\(tag)")
+            } else {
+                deliverResult(tag: tag, result: .empty)
+            }
+        } catch {
+            deliverResult(tag: tag, result: .error(CypienContentError.networkError(error.localizedDescription)))
+        }
+    }
+
+    // MARK: - Auto Fetch (triggered by trackScreen)
+
+    /// Automatically fetch content for all slots configured for the given screen type.
+    /// Called internally when `trackScreen()` is invoked.
+    ///
+    /// Checks workspace `contentSettings.slots` for slots matching the screen type,
+    /// then fetches content for each slot that has `autoFetch: true`.
+    func autoFetchContent(forScreenType screenType: String) {
+        let slots = CypienSDK.shared.workspaceSettings.contentSettings.slots
+
+        for (tag, slotConfig) in slots {
+            guard slotConfig.autoFetch else { continue }
+            guard slotConfig.screenTypes.isEmpty || slotConfig.screenTypes.contains(screenType.lowercased()) else { continue }
+            guard tagCallbacks[tag] != nil else { continue } // Only fetch if someone is listening
+
+            Task.detached(priority: .utility) { [weak self] in
+                switch slotConfig.type.lowercased() {
+                case "description":
+                    // Description needs SKU — developer must call fetchDescription manually
+                    break
+                case "dynamic_image":
+                    await self?.fetchImage(tag: tag)
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    // MARK: - Private
+
+    private func deliverResult(tag: String, result: CypienContentResult) {
+        guard let callbacks = tagCallbacks[tag] else { return }
+        for cb in callbacks {
+            cb(result)
+        }
+    }
+
+    /// Remove all callbacks (cleanup)
+    func reset() {
+        tagCallbacks.removeAll()
+    }
+}

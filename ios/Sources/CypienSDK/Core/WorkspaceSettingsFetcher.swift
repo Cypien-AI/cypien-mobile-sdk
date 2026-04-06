@@ -5,13 +5,19 @@ import Foundation
 /// Mobile fetches settings at runtime — mirrors the build-time injection used
 /// by the web SDK (`SCRIPT_CONSTANTS` in `prebuild/constants.ts`).
 ///
-/// Endpoint: `GET {baseURL}/script/workspace/conversion-settings?workspace_id=...`
+/// Primary endpoint: `GET {baseURL}/script/workspace/mobile-settings?workspace_id=...`
+///   Returns ALL settings in one response (content, interest hierarchy, A/B tests, etc.)
+///
+/// Fallback endpoint: `GET {baseURL}/script/workspace/conversion-settings?workspace_id=...`
+///   Returns only page + conversion settings (Phase 1 compatibility)
+///
 /// Cache: UserDefaults, TTL 1 hour. Cached value is used immediately on next launch
-/// while a fresh fetch runs in background.
+/// while a fresh fetch runs in background (stale-while-revalidate).
 internal final class WorkspaceSettingsFetcher {
 
-    private static let cacheDataKey = "cypien_ws_settings_v1"
-    private static let cacheTTLKey  = "cypien_ws_settings_ttl_v1"
+    // Cache version bumped to v2 for expanded settings format
+    private static let cacheDataKey = "cypien_ws_settings_v2"
+    private static let cacheTTLKey  = "cypien_ws_settings_ttl_v2"
     private static let cacheTTL: TimeInterval = 3600 // 1 hour
 
     private let workspaceId: String
@@ -39,12 +45,23 @@ internal final class WorkspaceSettingsFetcher {
     // MARK: - Remote fetch
 
     /// Fetches fresh settings from the backend.
+    /// First tries the unified mobile-settings endpoint, then falls back to conversion-settings.
     /// Persists the result to cache on success.
     /// Returns nil on network error or non-200 response.
     func fetch() async -> CypienWorkspaceSettings? {
+        // Try unified mobile-settings endpoint first (returns all settings)
+        if let result = await fetchFromEndpoint("/workspace/mobile-settings") {
+            return result
+        }
+
+        // Fallback to conversion-settings endpoint (same data, backwards compat)
+        return await fetchFromEndpoint("/workspace/conversion-settings")
+    }
+
+    private func fetchFromEndpoint(_ path: String) async -> CypienWorkspaceSettings? {
         var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-        comps?.path         = "/script/workspace/conversion-settings"
-        comps?.queryItems   = [URLQueryItem(name: "workspace_id", value: workspaceId)]
+        comps?.path       = path
+        comps?.queryItems = [URLQueryItem(name: "workspace_id", value: workspaceId)]
 
         guard let url = comps?.url else { return nil }
 
@@ -102,8 +119,134 @@ private struct WorkspaceSettingsDTO: Decodable {
         struct FetchRule:   Decodable { let type: String?; let query: String }
     }
 
+    // Phase 2+: expanded settings from mobile-settings endpoint
+    struct MobileContentSettingsDTO: Decodable {
+        let descriptionEnabled: Bool?
+        let slots: [String: SlotDTO]?
+        struct SlotDTO: Decodable {
+            let type: String
+            let screenTypes: [String]?
+            let autoFetch: Bool?
+        }
+    }
+
+    struct InterestHierarchyDTO: Decodable {
+        let interests: [InterestNodeDTO]?
+        let tracking: [String: Bool]?
+        let defaults: [String: String?]?
+        struct InterestNodeDTO: Decodable {
+            let id: String
+            let secondId: String?
+            let name: String
+            let parentId: String?
+            let priority: Int?
+        }
+    }
+
+    struct InterestDetectRuleDTO: Decodable {
+        let source: String
+        let userType: String
+        let trigger: String
+        let interestId: String
+        let interestName: String
+    }
+
+    struct ABTestDTO: Decodable {
+        let uid: String
+        let name: String
+        let type: String
+        let days: Int?
+        let fromInterest: String?
+        let toInterest: String?
+        let fromSegment: String?
+        let toSegment: String?
+        let productSku: [String]?
+        let percent: Double?
+    }
+
+    struct DynamicContentDTO: Decodable {
+        let uid: String
+        let action: String?
+        let slotTag: String?
+        let conditions: ConditionsDTO?
+        let content: ContentPayloadDTO?
+        let interestId: String?
+        let segmentId: String?
+        let abTestId: String?
+
+        struct ConditionsDTO: Decodable {
+            let screenContains: String?
+            let screenEquals: String?
+            let sessionTimeGte: Double?
+            let sessionTimeLte: Double?
+            let scrollDepthGte: Double?
+            let inactivityMs: Double?
+            let rageTapCount: Int?
+        }
+
+        struct ContentPayloadDTO: Decodable {
+            let type: String
+            let url: String?
+            let text: String?
+            let link: String?
+        }
+    }
+
+    struct DynamicImageDTO: Decodable {
+        let id: Int
+        let name: String
+        let slotTag: String?
+        let screenPattern: String?
+        let abTestIds: [String]?
+    }
+
+    struct OverrideDTO: Decodable {
+        let uid: String
+        let segment: String?
+        let interest: String?
+        let type: String
+        let keys: [String: String]?
+    }
+
+    struct TriggerDTO: Decodable {
+        let uid: String
+        let type: String
+        let conditions: [TriggerCondDTO]?
+        let content: TriggerContentDTO?
+        let maxShowCount: Int?
+        let cooldownHours: Int?
+
+        struct TriggerCondDTO: Decodable {
+            let type: String
+            let gte: Double?
+            let lte: Double?
+            let pattern: String?
+        }
+
+        struct TriggerContentDTO: Decodable {
+            let title: String?
+            let body: String?
+            let imageUrl: String?
+            let ctaText: String?
+            let ctaLink: String?
+        }
+    }
+
     let pageSettings:       PageSettings?
     let conversionSettings: ConversionSettings?
+
+    // Phase 2+ fields (optional — absent from legacy endpoint)
+    let contentSettings:      MobileContentSettingsDTO?
+    let interestHierarchy:    InterestHierarchyDTO?
+    let interestDetectRules:  [InterestDetectRuleDTO]?
+    let abTests:              [ABTestDTO]?
+    let dynamicContents:      [DynamicContentDTO]?
+    let dynamicImages:        [DynamicImageDTO]?
+    let overrides:            [OverrideDTO]?
+    let triggers:             [TriggerDTO]?
+    let moduleSettings:       [String: Bool]?
+    let cypienProductUrls:    [String]?
+    let productUrls:          [String]?
 
     func toSettings() -> CypienWorkspaceSettings {
         // ── pageSettings ──────────────────────────────────────────────────────
@@ -146,14 +289,101 @@ private struct WorkspaceSettingsDTO: Decodable {
             return CypienNetworkConversionRule(type: evt, urlPattern: r.query)
         }
 
+        // ── contentSettings (Phase 2) ────────────────────────────────────────
+        let mobileContent = CypienMobileContentSettings(
+            descriptionEnabled: contentSettings?.descriptionEnabled ?? false,
+            slots: (contentSettings?.slots ?? [:]).mapValues { slot in
+                CypienContentSlotConfig(
+                    type: slot.type,
+                    screenTypes: slot.screenTypes ?? [],
+                    autoFetch: slot.autoFetch ?? true
+                )
+            }
+        )
+
+        // ── interestHierarchy (Phase 2) ──────────────────────────────────────
+        let hierarchy: CypienInterestHierarchy? = interestHierarchy.map { h in
+            CypienInterestHierarchy(
+                interests: (h.interests ?? []).map { n in
+                    CypienInterestNode(id: n.id, secondId: n.secondId, name: n.name, parentId: n.parentId, priority: n.priority ?? 0)
+                },
+                tracking: h.tracking ?? [:],
+                defaults: h.defaults ?? [:]
+            )
+        }
+
+        // ── interestDetectRules (Phase 2) ────────────────────────────────────
+        let detectRules = (interestDetectRules ?? []).map { r in
+            CypienInterestDetectRule(source: r.source, userType: r.userType, trigger: r.trigger, interestId: r.interestId, interestName: r.interestName)
+        }
+
+        // ── abTests (Phase 3) ────────────────────────────────────────────────
+        let tests = (abTests ?? []).map { t in
+            CypienABTestConfig(uid: t.uid, name: t.name, type: t.type, days: t.days ?? 30,
+                               fromInterest: t.fromInterest ?? "", toInterest: t.toInterest ?? "",
+                               fromSegment: t.fromSegment ?? "", toSegment: t.toSegment ?? "",
+                               productSku: t.productSku ?? [], percent: t.percent ?? 50)
+        }
+
+        // ── dynamicContents (Phase 3) ────────────────────────────────────────
+        let dynContents = (dynamicContents ?? []).compactMap { d -> CypienDynamicContentRule? in
+            guard let action = d.action, let tag = d.slotTag else { return nil }
+            return CypienDynamicContentRule(
+                uid: d.uid, action: action, slotTag: tag,
+                conditions: d.conditions.map { c in
+                    CypienDynamicConditions(screenContains: c.screenContains, screenEquals: c.screenEquals,
+                                            sessionTimeGte: c.sessionTimeGte, sessionTimeLte: c.sessionTimeLte,
+                                            scrollDepthGte: c.scrollDepthGte, inactivityMs: c.inactivityMs,
+                                            rageTapCount: c.rageTapCount)
+                },
+                content: d.content.map { c in
+                    CypienDynamicContentPayload(type: c.type, url: c.url, text: c.text, link: c.link)
+                },
+                interestId: d.interestId, segmentId: d.segmentId, abTestId: d.abTestId
+            )
+        }
+
+        // ── dynamicImages (Phase 3) ──────────────────────────────────────────
+        let dynImages = (dynamicImages ?? []).compactMap { d -> CypienDynamicImageRule? in
+            guard let tag = d.slotTag else { return nil }
+            return CypienDynamicImageRule(id: d.id, name: d.name, slotTag: tag,
+                                          screenPattern: d.screenPattern ?? "", abTestIds: d.abTestIds ?? [])
+        }
+
+        // ── overrides (Phase 4) ──────────────────────────────────────────────
+        let overrideRules = (overrides ?? []).map { o in
+            CypienUTMOverrideRule(uid: o.uid, segment: o.segment, interest: o.interest, type: o.type, keys: o.keys ?? [:])
+        }
+
+        // ── triggers (Phase 4) ──────────────────────────────────────────────
+        let triggerConfigs = (triggers ?? []).compactMap { t -> CypienTriggerConfig? in
+            guard let c = t.content else { return nil }
+            return CypienTriggerConfig(
+                uid: t.uid, type: t.type,
+                conditions: (t.conditions ?? []).map { cond in
+                    CypienTriggerCondition(type: cond.type, gte: cond.gte, lte: cond.lte, pattern: cond.pattern)
+                },
+                content: CypienTriggerContent(title: c.title, body: c.body, imageUrl: c.imageUrl, ctaText: c.ctaText, ctaLink: c.ctaLink),
+                maxShowCount: t.maxShowCount ?? 1,
+                cooldownHours: t.cooldownHours ?? 24
+            )
+        }
+
         return CypienWorkspaceSettings(
             pageSettings: CypienWorkspacePageSettings(excludePaths: excludeList, pages: pages),
             conversionSettings: CypienWorkspaceConversionSettings(
-                screens: screens,
-                elements: elements,
-                forms: forms,
-                networkPatterns: networkPatterns
-            )
+                screens: screens, elements: elements, forms: forms, networkPatterns: networkPatterns
+            ),
+            contentSettings: mobileContent,
+            interestHierarchy: hierarchy,
+            interestDetectRules: detectRules,
+            abTests: tests,
+            dynamicContents: dynContents,
+            dynamicImages: dynImages,
+            overrides: overrideRules,
+            triggers: triggerConfigs,
+            moduleSettings: moduleSettings ?? [:],
+            cypienProductUrls: cypienProductUrls ?? productUrls ?? []
         )
     }
 }

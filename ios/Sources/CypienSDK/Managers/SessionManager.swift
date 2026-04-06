@@ -21,6 +21,12 @@ internal final class SessionManager {
 
     private var backgroundedAt: Date?
 
+    /// Seconds elapsed since session start. Used by TriggerManager and DynamicContentManager.
+    var sessionDurationSeconds: TimeInterval {
+        guard let session = currentSession else { return 0 }
+        return (Date().timeIntervalSince1970 * 1000 - session.sessionStart) / 1000
+    }
+
     // MARK: - Init
 
     init(storage: StorageProvider, config: CypienConfig) {
@@ -45,6 +51,9 @@ internal final class SessionManager {
     // MARK: - Session Creation
 
     private func createNewSession(source: CypienSessionSource) {
+        // Reset GA4Bridge session state for new session
+        GA4Bridge.shared.onNewSession()
+
         let now = Date().timeIntervalSince1970 * 1000
         let sessionNumber = storage.incrementAndGetSessionNumber()
         let userId = storage.getOrCreateUserId()

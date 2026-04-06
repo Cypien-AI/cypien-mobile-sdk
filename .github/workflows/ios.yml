@@ -38,11 +38,71 @@ jobs:
           plutil -lint PrivacyInfo.xcprivacy
           echo "PrivacyInfo.xcprivacy is valid"
 
-  publish-spm:
-    name: Tag SPM release
-    runs-on: ubuntu-latest
+  publish-xcframework:
+    name: Build XCFramework & attach to GitHub Release
+    runs-on: macos-14
     needs: build
     if: github.event_name == 'release'
+
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_15.4.app
+
+      - name: Extract version from tag
+        id: version
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+
+      - name: Build XCFramework (iOS device + simulator)
+        working-directory: ios
+        run: |
+          # Build for iOS device (arm64)
+          xcodebuild archive \
+            -scheme CypienSDK \
+            -destination "generic/platform=iOS" \
+            -archivePath build/CypienSDK-iOS.xcarchive \
+            SKIP_INSTALL=NO \
+            BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
+            -quiet
+
+          # Build for iOS Simulator (arm64 + x86_64)
+          xcodebuild archive \
+            -scheme CypienSDK \
+            -destination "generic/platform=iOS Simulator" \
+            -archivePath build/CypienSDK-iOS-Simulator.xcarchive \
+            SKIP_INSTALL=NO \
+            BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
+            -quiet
+
+          # Create XCFramework
+          xcodebuild -create-xcframework \
+            -framework build/CypienSDK-iOS.xcarchive/Products/Library/Frameworks/CypienSDK.framework \
+            -framework build/CypienSDK-iOS-Simulator.xcarchive/Products/Library/Frameworks/CypienSDK.framework \
+            -output build/CypienSDK.xcframework
+
+          # Zip for distribution
+          cd build
+          zip -r CypienSDK-${{ steps.version.outputs.VERSION }}.xcframework.zip CypienSDK.xcframework
+
+      - name: Attach XCFramework to GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          files: ios/build/CypienSDK-${{ steps.version.outputs.VERSION }}.xcframework.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  publish-spm:
+    name: Tag SPM release (binary target)
+    runs-on: ubuntu-latest
+    needs: publish-xcframework
+    if: github.event_name == 'release'
+
+    permissions:
+      contents: write
 
     steps:
       - uses: actions/checkout@v4
@@ -51,12 +111,42 @@ jobs:
         id: version
         run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
 
-      - name: Update Package.swift version comment
+      - name: Get XCFramework checksum
+        id: checksum
         run: |
-          sed -i "s/version: \".*\"/version: \"${{ steps.version.outputs.VERSION }}\"/" ios/Package.swift || true
+          # Download the zip from release
+          gh release download ${{ github.ref_name }} \
+            --pattern "CypienSDK-*.xcframework.zip" \
+            --dir /tmp
+          CHECKSUM=$(swift package compute-checksum /tmp/CypienSDK-${{ steps.version.outputs.VERSION }}.xcframework.zip)
+          echo "CHECKSUM=$CHECKSUM" >> $GITHUB_OUTPUT
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Commit version bump
+      - name: Update Package.swift to binary target
+        run: |
+          cat > ios/Package.swift << 'SWIFT'
+          // swift-tools-version: 5.9
+          import PackageDescription
+
+          let package = Package(
+              name: "CypienSDK",
+              platforms: [.iOS(.v13)],
+              products: [
+                  .library(name: "CypienSDK", targets: ["CypienSDK"]),
+              ],
+              targets: [
+                  .binaryTarget(
+                      name: "CypienSDK",
+                      url: "https://github.com/Cypien-AI/cypien-mobile-sdk/releases/download/${{ github.ref_name }}/CypienSDK-${{ steps.version.outputs.VERSION }}.xcframework.zip",
+                      checksum: "${{ steps.checksum.outputs.CHECKSUM }}"
+                  ),
+              ]
+          )
+          SWIFT
+
+      - name: Commit binary Package.swift
         uses: stefanzweifel/git-auto-commit-action@v5
         with:
-          commit_message: "chore(ios): bump version to ${{ steps.version.outputs.VERSION }}"
+          commit_message: "chore(ios): update binary target to ${{ steps.version.outputs.VERSION }}"
           file_pattern: ios/Package.swift

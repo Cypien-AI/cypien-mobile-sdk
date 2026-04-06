@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cypien Mobile SDK - Test Panel</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f1117; color: #e1e4e8; padding: 20px; height: 100vh; display: flex; flex-direction: column; }
+  h1 { font-size: 18px; margin-bottom: 12px; color: #58a6ff; flex-shrink: 0; }
+  h2 { font-size: 12px; margin-bottom: 8px; color: #8b949e; text-transform: uppercase; letter-spacing: 1px; }
+
+  .config-bar { display: flex; gap: 10px; align-items: flex-end; background: #161b22; padding: 10px 14px; border-radius: 8px; margin-bottom: 12px; flex-wrap: wrap; flex-shrink: 0; }
+  .config-bar label { font-size: 11px; color: #8b949e; display: block; margin-bottom: 3px; }
+  .config-bar input { background: #0d1117; border: 1px solid #30363d; color: #e1e4e8; padding: 5px 8px; border-radius: 4px; font-size: 12px; font-family: monospace; }
+  .config-bar input.wide { width: 280px; }
+  .config-bar input.narrow { width: 60px; }
+  .config-bar input.med { width: 140px; }
+
+  /* Two-column layout */
+  .layout { display: flex; gap: 16px; flex: 1; min-height: 0; }
+  .col-left { width: 380px; flex-shrink: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+  .col-right { flex: 1; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 14px; }
+  .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .badge { font-size: 10px; font-weight: 700; padding: 2px 5px; border-radius: 3px; }
+  .get  { background: #238636; color: #fff; }
+  .post { background: #da3633; color: #fff; }
+  .endpoint { font-size: 11px; color: #8b949e; font-family: monospace; }
+
+  .params { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+  .params label { font-size: 10px; color: #8b949e; }
+  .params input { background: #0d1117; border: 1px solid #30363d; color: #e1e4e8; padding: 5px 7px; border-radius: 4px; font-size: 12px; font-family: monospace; width: 100%; }
+
+  button.send { background: #238636; border: none; color: #fff; padding: 7px 14px; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600; width: 100%; }
+  button.send:hover { background: #2ea043; }
+  button.send.loading { opacity: 0.6; cursor: wait; }
+
+  .status { font-size: 11px; margin-top: 6px; font-family: monospace; }
+  .status.ok  { color: #3fb950; }
+  .status.err { color: #f85149; }
+
+  /* Right column */
+  .response-card { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .response-card pre { flex: 1; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 12px; font-size: 12px; overflow: auto; white-space: pre-wrap; word-break: break-all; min-height: 0; }
+
+  .log-card { height: 200px; display: flex; flex-direction: column; }
+  .log-card .log-entries { flex: 1; overflow-y: auto; }
+  .log-entry { font-size: 11px; font-family: monospace; padding: 3px 0; border-bottom: 1px solid #21262d; display: flex; gap: 8px; }
+  .log-entry .ts  { color: #484f58; min-width: 75px; }
+  .log-entry .st  { min-width: 32px; font-weight: 700; }
+  .st.s2 { color: #3fb950; }
+  .st.s4, .st.s5 { color: #f85149; }
+  .st.ssim { color: #e3b341; }
+  .log-entry .url { color: #58a6ff; font-size: 10px; }
+
+  .clear-btn { background: #21262d; border: 1px solid #30363d; color: #8b949e; padding: 3px 8px; border-radius: 4px; cursor: pointer; font-size: 11px; }
+</style>
+</head>
+<body>
+
+<h1>Cypien Mobile SDK Test Panel</h1>
+
+<div class="config-bar">
+  <div><label>Calc Engine</label><input id="baseUrl" class="wide" value="http://localhost:3000/api/v1"></div>
+  <div><label>Gateway</label><input id="gatewayUrl" class="wide" value="https://client-watch.cypien.ai"></div>
+  <div><label>Workspace ID</label><input id="workspaceId" class="narrow" value="51"></div>
+  <div><label>User ID</label><input id="userId" class="med" value="sdk-test-user-001"></div>
+  <div><label>Session ID</label><input id="sessionId" class="med" value=""></div>
+</div>
+
+<div class="layout">
+
+  <!-- SOL: Butonlar -->
+  <div class="col-left">
+
+    <div class="card" style="border-color: #f78166;">
+      <div class="card-header">
+        <h2>GA4 Event Simülasyonu</h2>
+        <div><span class="badge" style="background:#e3b341;color:#000">SIM</span> <span class="endpoint">Firebase → Calculation-Engine fallback</span></div>
+      </div>
+      <p style="font-size:11px;color:#8b949e;margin-bottom:10px;">SDK'nın Firebase'e göndereceği event'leri simüle eder. Firebase yoksa aynı veri calculation-engine'e gider.</p>
+      <button class="send" style="background:#e3b341;color:#000" onclick="simulateGA4(this)">Simulate GA4 Events</button>
+      <div id="status-ga4sim" class="status"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>Mobile Settings</h2>
+        <div><span class="badge get">GET</span> <span class="endpoint">/workspace/mobile-settings</span></div>
+      </div>
+      <button class="send" onclick="fetchMobileSettings(this)">Fetch Config</button>
+      <div id="status-settings" class="status"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>Track Event (iOS)</h2>
+        <div><span class="badge post">POST</span> <span class="endpoint">/track</span></div>
+      </div>
+      <div class="params">
+        <label>Screen</label>
+        <input id="ios-screen" value="/products/test-product-001">
+      </div>
+      <button class="send" onclick="trackEvent('ios', this)">Send iOS Event</button>
+      <div id="status-ios" class="status"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>Track Event (Android)</h2>
+        <div><span class="badge post">POST</span> <span class="endpoint">/track</span></div>
+      </div>
+      <div class="params">
+        <label>Screen</label>
+        <input id="android-screen" value="/collections/shoes">
+      </div>
+      <button class="send" onclick="trackEvent('android', this)">Send Android Event</button>
+      <div id="status-android" class="status"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>Interest Fetch</h2>
+        <div><span class="badge get">GET</span> <span class="endpoint">/script/user/insterest-data/</span></div>
+      </div>
+      <button class="send" onclick="fetchInterest(this)">Fetch Interest</button>
+      <div id="status-interest" class="status"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>Description</h2>
+        <div><span class="badge get">GET</span> <span class="endpoint">/script/description/...</span></div>
+      </div>
+      <div class="params">
+        <label>SKU</label><input id="desc-sku" value="TEST-SKU-001">
+        <label>Segment</label><input id="desc-segment" value="DETAIL_ORIENTED">
+        <label>Interest</label><input id="desc-interest" value="-1">
+        <label>Category</label><input id="desc-category" value="shoes">
+      </div>
+      <button class="send" onclick="fetchDescription(this)">Fetch Description</button>
+      <div id="status-desc" class="status"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>A/B Test Save</h2>
+        <div><span class="badge post">POST</span> <span class="endpoint">/script/ab-test/save</span></div>
+      </div>
+      <div class="params">
+        <label>Test UID</label><input id="ab-uid" value="test-ab-001">
+      </div>
+      <button class="send" onclick="saveABTest(this)">Save A/B Test</button>
+      <div id="status-ab" class="status"></div>
+    </div>
+
+  </div>
+
+  <!-- SAG: Response + Log -->
+  <div class="col-right">
+
+    <div class="card response-card">
+      <div class="card-header">
+        <h2>Response</h2>
+        <button class="clear-btn" onclick="clearResponse()">Clear</button>
+      </div>
+      <pre id="response-viewer">Butona tıklayın...</pre>
+    </div>
+
+    <div class="card log-card">
+      <div class="card-header">
+        <h2>Log</h2>
+        <button class="clear-btn" onclick="clearLog()">Clear</button>
+      </div>
+      <div class="log-entries" id="log-entries"></div>
+    </div>
+
+  </div>
+
+</div>
+
+<script>
+// ── Helpers ──────────────────────────────────────────────────────────────
+
+function getBase()       { return document.getElementById('baseUrl').value.replace(/\/$/, ''); }
+function getGateway()    { return document.getElementById('gatewayUrl').value.replace(/\/$/, ''); }
+function getWorkspace()  { return document.getElementById('workspaceId').value; }
+function getUserId()     { return document.getElementById('userId').value; }
+function getSessionId()  {
+  let sid = document.getElementById('sessionId').value;
+  if (!sid) { sid = 'sess_' + Math.random().toString(36).substring(2, 10); document.getElementById('sessionId').value = sid; }
+  return sid;
+}
+
+function showResponse(data) {
+  document.getElementById('response-viewer').textContent = JSON.stringify(data, null, 2);
+}
+
+function setStatus(id, ok, msg) {
+  const el = document.getElementById(id);
+  el.className = 'status ' + (ok ? 'ok' : 'err');
+  el.textContent = msg;
+}
+
+function addLog(method, url, status) {
+  const container = document.getElementById('log-entries');
+  const now = new Date().toLocaleTimeString();
+  const statusClass = status === 200 || status === 201 ? 's2' : status === 'SIM' ? 'ssim' : status >= 400 ? 's4' : 's5';
+  const entry = document.createElement('div');
+  entry.className = 'log-entry';
+  entry.innerHTML = `<span class="ts">${now}</span><span class="st ${statusClass}">${status}</span><span>${method}</span><span class="url">${url}</span>`;
+  container.prepend(entry);
+}
+
+function clearResponse() { document.getElementById('response-viewer').textContent = ''; }
+function clearLog() { document.getElementById('log-entries').innerHTML = ''; }
+
+async function request(method, path, body, statusId, btnEl) {
+  const url = getBase() + path;
+  if (btnEl) btnEl.classList.add('loading');
+
+  try {
+    const opts = { method, headers: { 'Content-Type': 'application/json' } };
+    if (body) opts.body = JSON.stringify(body);
+
+    const res = await fetch(url, opts);
+    let data;
+    try { data = await res.json(); } catch (_) { data = { raw: res.statusText }; }
+
+    addLog(method, path, res.status);
+    showResponse(data);
+    setStatus(statusId, res.ok, res.status + ' ' + res.statusText);
+    return data;
+  } catch (err) {
+    addLog(method, path, 'ERR');
+    showResponse({ error: err.message });
+    setStatus(statusId, false, err.message);
+  } finally {
+    if (btnEl) btnEl.classList.remove('loading');
+  }
+}
+
+async function requestGw(method, path, body, statusId, btnEl) {
+  const url = getGateway() + path;
+  if (btnEl) btnEl.classList.add('loading');
+
+  try {
+    const opts = { method, headers: { 'Content-Type': 'application/json' } };
+    if (body) opts.body = JSON.stringify(body);
+
+    const res = await fetch(url, opts);
+    let data;
+    try { data = await res.json(); } catch (_) { data = { raw: res.statusText }; }
+
+    addLog(method, path, res.status);
+    showResponse(data);
+    setStatus(statusId, res.ok, res.status + ' ' + res.statusText);
+    return data;
+  } catch (err) {
+    addLog(method, path, 'ERR');
+    showResponse({ error: err.message });
+    setStatus(statusId, false, err.message);
+  } finally {
+    if (btnEl) btnEl.classList.remove('loading');
+  }
+}
+
+// ── API Calls ────────────────────────────────────────────────────────────
+
+function seedConfig(btn) {
+  const config = {
+    settings: {
+      // Page settings — screen tipi kurallari
+      pageSettings: {
+        pages: [
+          { path: "/product", matchType: "contains", type: "detail" },
+          { path: "/category", matchType: "contains", type: "list" },
+          { path: "/cart", matchType: "exact", type: "cart" },
+          { path: "/checkout", matchType: "startsWith", type: "checkout" },
+          { path: "/search", matchType: "contains", type: "search" },
+          { path: "/", matchType: "exact", type: "home" }
+        ]
+      },
+      // Conversion settings — GA4 event'leri
+      conversionSettings: {
+        screens: [
+          { event: "view_item", path: "/product", matchType: "contains" },
+          { event: "view_item_list", path: "/category", matchType: "contains" },
+          { event: "add_to_cart", path: "/cart", matchType: "contains" },
+          { event: "begin_checkout", path: "/checkout", matchType: "startsWith" },
+          { event: "purchase", path: "/order-complete", matchType: "contains" }
+        ],
+        forms: [
+          { formId: "contact-form", type: "generate_lead", trackFieldDetails: true }
+        ]
+      },
+      // Interest hierarchy — parent-child agaci
+      interestHierarchy: {
+        interests: [
+          { id: "100", name: "Fashion", parentId: null, priority: 1 },
+          { id: "101", secondId: "fashion-men", name: "Men's Fashion", parentId: "100", priority: 1 },
+          { id: "102", secondId: "fashion-women", name: "Women's Fashion", parentId: "100", priority: 2 },
+          { id: "103", secondId: "fashion-kids", name: "Kids Fashion", parentId: "100", priority: 3 },
+          { id: "200", name: "Electronics", parentId: null, priority: 2 },
+          { id: "201", secondId: "electronics-phones", name: "Phones", parentId: "200", priority: 1 },
+          { id: "202", secondId: "electronics-laptops", name: "Laptops", parentId: "200", priority: 2 },
+          { id: "300", name: "Home & Garden", parentId: null, priority: 3 }
+        ],
+        tracking: { enabled: true },
+        defaults: { defaultInterestId: "100" }
+      },
+      // Interest detect rules — manuel interest tespiti
+      interestDetectRules: [
+        { source: "search", userType: "returning", trigger: "keyword_match", interestId: "100", interestName: "Fashion" },
+        { source: "deeplink", userType: "new", trigger: "utm_campaign", interestId: "200", interestName: "Electronics" }
+      ],
+      // A/B tests — deneyler
+      abTests: [
+        {
+          uid: "ab-desc-fashion",
+          name: "Fashion Description Test",
+          type: "PRODUCT_DESCRIPTION",
+          days: 30,
+          fromInterest: "100",
+          toInterest: "101",
+          fromSegment: "",
+          toSegment: "",
+          productSku: [],
+          percent: 50
+        },
+        {
+          uid: "ab-image-all",
+          name: "Product Image A/B",
+          type: "PRODUCT_IMAGE",
+          days: 14,
+          fromInterest: "",
+          toInterest: "",
+          fromSegment: "DETAIL_ORIENTED",
+          toSegment: "",
+          productSku: [],
+          percent: 30
+        }
+      ],
+      // Dynamic content — show/hide/replace kurallari
+      dynamicContents: [
+        {
+          uid: "dc-welcome-banner",
+          action: "show",
+          slotTag: "welcome_banner",
+          conditions: { screenEquals: "/", sessionTimeGte: 3 },
+          content: { type: "html", text: "<b>Welcome!</b> Check our new arrivals", url: null },
+          interestId: null,
+          abTestId: null
+        },
+        {
+          uid: "dc-promo-electronics",
+          action: "replace",
+          slotTag: "promo_slot",
+          conditions: { screenContains: "/product" },
+          content: { type: "image", url: "https://example.com/promo-electronics.jpg" },
+          interestId: "200",
+          abTestId: null
+        },
+        {
+          uid: "dc-hide-outofstock",
+          action: "hide",
+          slotTag: "stock_warning",
+          conditions: { screenContains: "/product", scrollDepthGte: 0.8 },
+          content: null,
+          interestId: null,
+          abTestId: "ab-desc-fashion"
+        }
+      ],
+      // Dynamic images — slot bazli gorsel degisimi
+      dynamicImages: [
+        { id: 1, name: "Hero Banner", slotTag: "hero_image", screenPattern: "/" },
+        { id: 2, name: "Product Thumbnail", slotTag: "product_thumb", screenPattern: "/product" }
+      ],
+      // UTM overrides — deep link parametre eslestirme
+      overrides: [
+        {
+          uid: "utm-fashion-campaign",
+          segment: null,
+          interest: "100",
+          type: "QUERY",
+          keys: { utm_campaign: "spring_fashion", utm_source: "instagram" }
+        },
+        {
+          uid: "utm-electronics-path",
+          segment: "DETAIL_ORIENTED",
+          interest: "200",
+          type: "PATH",
+          keys: { "0": "deals", "1": "electronics" }
+        }
+      ],
+      // Triggers — popup/banner/toast/bottomSheet/ghostDiv
+      triggers: [
+        {
+          uid: "trigger-welcome-popup",
+          type: "popup",
+          conditions: [
+            { type: "sessionTime", gte: 10 },
+            { type: "screenView", pattern: "/" }
+          ],
+          content: {
+            title: "Hosgeldiniz!",
+            body: "Ilk alisverisinizte %10 indirim",
+            imageUrl: "https://example.com/welcome.jpg",
+            ctaText: "Firsati Yakala",
+            ctaLink: "/campaign/welcome"
+          },
+          maxShowCount: 1,
+          cooldownHours: 24
+        },
+        {
+          uid: "trigger-exit-banner",
+          type: "banner",
+          conditions: [
+            { type: "inactivity", gte: 15000 },
+            { type: "scrollDepth", gte: 0.5 }
+          ],
+          content: {
+            title: "Bir sey mi unuttunuz?",
+            body: "Sepetinizdeki urunler sizi bekliyor",
+            ctaText: "Sepete Git",
+            ctaLink: "/cart"
+          },
+          maxShowCount: 3,
+          cooldownHours: 4
+        },
+        {
+          uid: "trigger-rage-bottomsheet",
+          type: "bottomSheet",
+          conditions: [
+            { type: "rageTap", gte: 3 }
+          ],
+          content: {
+            title: "Yardim mi lazim?",
+            body: "Bir sorunla mi karsilastiniz?",
+            ctaText: "Canli Destek",
+            ctaLink: "/support"
+          },
+          maxShowCount: 1,
+          cooldownHours: 48
+        }
+      ],
+      // Content settings — tag bazli content slot'lar
+      contentSettings: {
+        descriptionEnabled: true,
+        slots: {
+          product_description: { type: "description", screenTypes: ["detail"], autoFetch: true },
+          product_thumb: { type: "dynamic_image", screenTypes: ["detail", "list"], autoFetch: true },
+          hero_image: { type: "dynamic_image", screenTypes: ["home"], autoFetch: false }
+        }
+      },
+      // SDK settings — remote config
+      sdkSettings: {
+        emitMode: "dual",
+        emitInterval: 15
+      },
+      // Module toggles
+      moduleSettings: {
+        script_tracking: true,
+        content_delivery: true,
+        ab_testing: true,
+        triggers: true,
+        utm_overrides: true,
+        dynamic_content: true
+      },
+      // Product URLs — web'deki productUrls + cypienProductUrls
+      productUrls: ["/product/shoes-001", "/product/tshirt-002", "/product/jacket-003"],
+      cypienProductUrls: ["/product/shoes-001", "/product/tshirt-002"],
+      // Custom CSS
+      customCss: []
+    }
+  };
+  // settings objesi — web'deki prepareWorkspaceData formatina uyumlu
+  request('PUT', `/workspace/settings?workspaceId=${getWorkspace()}`, config, 'status-seed', btn);
+}
+
+// Ornek config — core prebuild.script.service.ts prepareWorkspaceData() formatiyla uyumlu
+
+
+// ── GA4 Simulation — mirrors iOS GA4Bridge.buildGA4Params() ──────────────────
+
+function mapIntent(value) {
+  const v = parseFloat(value);
+  if (isNaN(v)) return 'low';
+  if (v >= 0.7) return 'high';
+  if (v >= 0.4) return 'medium';
+  return 'low';
+}
+
+function mapBounceRisk(value) {
+  const v = parseFloat(value);
+  if (isNaN(v)) return 'low';
+  if (v >= 0.7) return 'high';
+  if (v >= 0.4) return 'medium';
+  return 'low';
+}
+
+function buildGA4Params(payload, interest, subInterests, interestHierarchy) {
+  const params = { cypien_active: 'true' };
+
+  // cypien_workspace
+  params.cypien_workspace = getWorkspace();
+
+  // cypien_segment
+  const seg = payload.segmentScores?.dominant_segment;
+  if (seg) params.cypien_segment = seg;
+
+  // cypien_intent
+  params.cypien_intent = mapIntent(payload.conversionIntent);
+
+  // cypien_pattern
+  const pat = payload.patternScores?.dominant_pattern;
+  if (pat) params.cypien_pattern = pat;
+
+  // cypien_bounce_risk
+  params.cypien_bounce_risk = mapBounceRisk(payload.bounceRisk);
+
+  // cypien_user_id
+  if (payload.userId) params.cypien_user_id = payload.userId;
+
+  // cypien_interest
+  const eff = interest || payload.interest;
+  if (eff && eff !== '-1') {
+    params.cypien_interest = eff;
+    // cypien_interest_name
+    if (interestHierarchy?.interests) {
+      const entry = interestHierarchy.interests.find(
+        n => String(n.secondId) === String(eff) || String(n.id) === String(eff)
+      );
+      if (entry?.name) params.cypien_interest_name = entry.name;
+    }
+  }
+
+  // cypien_sub_interests
+  if (subInterests?.length) params.cypien_sub_interests = subInterests.join(',');
+
+  // cypien_variant
+  const variants = payload.cyVariant;
+  if (variants?.length) {
+    const v = variants[0];
+    params.cypien_variant = `${v.experiment_id}:${v.variant_id}`;
+  }
+
+  return params;
+}
+
+async function simulateGA4(btn) {
+  btn.classList.add('loading');
+  setStatus('status-ga4sim', true, 'Simulating...');
+
+  try {
+    // 1. Fetch workspace config (interest hierarchy)
+    const cfgRes = await fetch(`${getBase()}/workspace/mobile-settings?workspace_id=${getWorkspace()}`);
+    const cfg = await cfgRes.json();
+    const interestHierarchy = cfg?.data?.interestHierarchy || null;
+
+    // 2. Build same payload as trackEvent('ios')
+    const now = Date.now();
+    const sid = getSessionId();
+    const sessionStart = now - 713811;
+    const pageStart = now - 15203;
+    const screen = document.getElementById('ios-screen').value;
+    const paths = screen.split('/').filter(Boolean);
+    const pageType = paths[0] === 'products' ? 'PRODUCT' : paths[0] === 'collections' ? 'COLLECTION' : 'HOME';
+
+    const payload = {
+      workspaceId: parseInt(getWorkspace()),
+      platform: 'ios',
+      userId: getUserId(),
+      sessionId: sid,
+      interest: '4102',  // gerçek interest ID (workspace 51)
+      bounceRisk: 0.72,
+      conversionIntent: 0.65,
+      segmentScores: { dominant_segment: 'SIMPLE_VISITOR', confidence: 0.81, count: 159 },
+      patternScores: { dominant_pattern: 'SPOTTED_PATTERN', confidence: 0.19 },
+      cyVariant: [
+        { experiment_id: 'ab-desc-fashion', variant_id: 'variant' }
+      ],
+      conversionData: [
+        { conversion_type: 'first_visit',   conversion_name: 'First Visit',   extraData: { page_location: 'mobile://com.test.ios' + screen } },
+        { conversion_type: 'session_start', conversion_name: 'Session Start', extraData: { page_location: 'mobile://com.test.ios' + screen } },
+        { conversion_type: 'page_view',     conversion_name: 'Page View',     extraData: { page_location: 'mobile://com.test.ios' + screen, page_type: pageType, page_path: screen } },
+        ...(pageType === 'PRODUCT' ? [{ conversion_type: 'view_item', conversion_name: 'Product View', extraData: { currency: 'TRY', value: 299.90 } }] : [])
+      ]
+    };
+
+    // 3. Simulate GA4Bridge — build params for each event
+    // Use interest from payload, simulate sub-interests from hierarchy
+    const interest = payload.interest;
+    const subInterests = interestHierarchy?.interests
+      ?.filter(n => n.parentId === interest || n.parentId === String(interest))
+      ?.map(n => n.secondId || n.id) || [];
+    const cypienParams = buildGA4Params(payload, interest, subInterests, interestHierarchy);
+
+    const firebaseEvents = payload.conversionData.map(conv => ({
+      eventName: conv.conversion_type,
+      params: { ...cypienParams, ...conv.extraData }
+    }));
+
+    // 4. Add session_init
+    firebaseEvents.unshift({
+      eventName: 'cypien_session_init',
+      params: { ...cypienParams, non_interaction: 'true' }
+    });
+
+    // 5. Show result
+    const result = {
+      '🔥 Firebase Events (if Firebase available)': firebaseEvents,
+      '📊 Calculation-Engine fallback (if no Firebase)': {
+        endpoint: 'POST /track',
+        note: 'Same full payload goes to backend — platform: "ios" ensures correct attribution',
+        workspaceId: payload.workspaceId,
+        platform: 'ios',
+        segment: cypienParams.cypien_segment,
+        intent: cypienParams.cypien_intent,
+        pattern: cypienParams.cypien_pattern,
+        bounceRisk: cypienParams.cypien_bounce_risk,
+        variant: cypienParams.cypien_variant || 'none'
+      },
+      '✅ 16 Custom Dimensions Coverage': Object.keys(cypienParams).map(k => `${k}: ${cypienParams[k]}`)
+    };
+
+    showResponse(result);
+    addLog('SIM', '/ga4-simulation', 200);
+    setStatus('status-ga4sim', true, `✅ ${firebaseEvents.length} events simulated, ${Object.keys(cypienParams).length} dimensions`);
+
+  } catch(err) {
+    setStatus('status-ga4sim', false, err.message);
+    showResponse({ error: err.message });
+  } finally {
+    btn.classList.remove('loading');
+  }
+}
+
+function fetchMobileSettings(btn) {
+  request('GET', `/workspace/mobile-settings?workspace_id=${getWorkspace()}`, null, 'status-settings', btn);
+}
+
+function trackEvent(platform, btn) {
+  const screen = document.getElementById(platform === 'ios' ? 'ios-screen' : 'android-screen').value;
+  const now = Date.now();
+  const sid = getSessionId();
+  const uid = getUserId();
+  const sessionStart = now - 713811;
+  const pageStart = now - 15203;
+  const pageEnd = now - 1000;
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const lang = navigator.language || 'tr-TR';
+  const resolution = platform === 'ios' ? '390x844' : '412x915';
+  const host = platform === 'ios' ? 'com.test.ios' : 'com.test.android';
+  const paths = screen.split('/').filter(Boolean);
+  const pageType = paths[0] === 'products' ? 'PRODUCT' : paths[0] === 'collections' ? 'COLLECTION' : screen === '/' ? 'HOME' : 'OTHER';
+  const pageTitle = paths[paths.length - 1]?.replace(/-/g, ' ') || 'Home';
+
+  const body = {
+    workspaceId: parseInt(getWorkspace()),
+    platform: platform,
+    temp_uid: crypto.randomUUID(),
+    userId: uid,
+    sessionId: sid,
+    session: {
+      session_id: sid,
+      session_start: sessionStart,
+      session_end: null,
+      is_new_session: false,
+      session_source: 'direct',
+      time_zone: tz,
+      last_activity_time: now - 2000,
+      engagement_time_ms: 199006,
+      last_engagement_event_time: now - 2000,
+      engagement_event_count: 547,
+      last_ga4_event_time: now - 2000,
+      ga4_event_count: 20,
+      session_number: 5,
+      session_start_date: new Date(sessionStart).toISOString().split('T')[0]
+    },
+    sessionMetrics: {
+      total_duration_ms: 713811,
+      engagement_time_ms: 199006,
+      engagement_event_count: 547,
+      ga4_event_count: 20,
+      engagement_rate_percent: 0.28,
+      is_bounce: false,
+      session_start_time: sessionStart,
+      session_last_activity_time: now - 2000,
+      session_last_engagement_time: now - 2000,
+      session_last_ga4_event_time: now - 2000,
+      session_end_time_activity: now - 2000,
+      session_end_time_engagement: now - 2000
+    },
+    pageData: [
+      {
+        page: screen,
+        host: host,
+        port: null,
+        query: null,
+        searchDetail: {},
+        hash: null,
+        path_1: paths[0] || null,
+        path_2: paths[1] || null,
+        path_3: paths[2] || null,
+        path_4: null, path_5: null, path_6: null,
+        path_7: null, path_8: null, path_9: null, path_10: null,
+        startTime: pageStart,
+        endTime: pageEnd,
+        sessionTimeMS: pageEnd - pageStart,
+        reason: 'navigation',
+        page_type: pageType,
+        page_title: pageTitle,
+        referrer: null,
+        isCypienProduct: pageType === 'PRODUCT'
+      }
+    ],
+    mouseData: [
+      { type: 'MOUSE_CLICK', x: 196, y: 412, xPath: 'native://button/add-to-cart', timestamp: pageStart + 8200 },
+      { type: 'MOUSE_CLICK', x: 45,  y: 156, xPath: 'native://button/back',        timestamp: pageStart + 12100 }
+    ],
+    scrollData: [],
+    searchData: [
+      { search_query: '', search_type: pageType, search_timestamp: pageStart + 4, search_location: 'header' }
+    ],
+    conversionData: [
+      {
+        conversion_type: 'first_visit',
+        conversion_name: 'First Visit',
+        conversion_timestamp: sessionStart,
+        extraData: {
+          page_location: 'mobile://' + host + screen,
+          page_title: pageTitle,
+          page_referrer: '',
+          our_session_id: sid,
+          session_number: 5,
+          engagement_time_msec: 0,
+          engagement_event_count: 1,
+          language: lang,
+          screen_resolution: resolution,
+          event_timestamp: new Date(sessionStart).toISOString(),
+          session_id: sid,
+          source: 'direct'
+        },
+        product_path: screen
+      },
+      {
+        conversion_type: 'session_start',
+        conversion_name: 'Session Start',
+        conversion_timestamp: sessionStart,
+        extraData: {
+          page_location: 'mobile://' + host + screen,
+          page_title: pageTitle,
+          page_referrer: '',
+          our_session_id: sid,
+          session_number: 5,
+          engagement_time_msec: 0,
+          engagement_event_count: 2,
+          language: lang,
+          screen_resolution: resolution,
+          event_timestamp: new Date(sessionStart).toISOString(),
+          session_id: sid,
+          source: 'direct',
+          is_first_visit: false
+        },
+        product_path: screen
+      },
+      {
+        conversion_type: 'page_view',
+        conversion_name: 'Page View',
+        conversion_timestamp: pageStart,
+        extraData: {
+          page_location: 'mobile://' + host + screen,
+          page_title: pageTitle,
+          page_referrer: '',
+          our_session_id: sid,
+          session_number: 5,
+          engagement_time_msec: 199006,
+          engagement_event_count: 543,
+          language: lang,
+          screen_resolution: resolution,
+          event_timestamp: new Date(pageStart).toISOString(),
+          page_type: pageType,
+          page_path: screen,
+          page_hostname: host
+        },
+        product_path: screen
+      },
+      ...(pageType === 'PRODUCT' ? [{
+        conversion_type: 'view_item',
+        conversion_name: 'Product View',
+        conversion_data: { product_category: '', discount_applied: false, payment_method: '', currency: 'TRY' },
+        conversion_timestamp: pageStart + 1879,
+        extraData: {
+          page_location: 'mobile://' + host + screen,
+          page_title: pageTitle,
+          page_referrer: '',
+          our_session_id: sid,
+          session_number: 5,
+          engagement_time_msec: 199006,
+          engagement_event_count: 546,
+          language: lang,
+          screen_resolution: resolution,
+          event_timestamp: new Date(pageStart + 1879).toISOString(),
+          currency: 'TRY',
+          value: 299.90,
+          items: [{ item_id: 'MOBILE-TEST-SKU-001', price: 299.90, quantity: 1 }]
+        },
+        product_path: screen
+      }] : [])
+    ],
+    utmData: [],
+    patternScores: {
+      F_PATTERN: 0.04190194582295816,
+      Z_PATTERN: 0.0878236451261719,
+      LAYER_CAKE_PATTERN: 0.037996958873328435,
+      SPOTTED_PATTERN: 0.1694888747050603,
+      MARKING_PATTERN: 0.036078638277081874,
+      BYPASSING_PATTERN: 0.037395909927489604,
+      count: 159,
+      dominant_pattern: 'SPOTTED_PATTERN',
+      confidence: 0.19833022150594617,
+      last_updated: now - 1000
+    },
+    segmentScores: {
+      QUICK_SCANNER: 0.1154195740366383,
+      SIMPLE_VISITOR: 0.8607816378758576,
+      DETAIL_ORIENTED: 0.3922954470988656,
+      confidence: 0.81,
+      count: 159,
+      dominant_segment: 'SIMPLE_VISITOR'
+    },
+    bounceRisk: 0.2,
+    cartAbdomen: 0.1,
+    conversionIntent: 0.3,
+    interest: '-1',
+    errorData: null,
+    cyVariant: [
+      { experiment_id: 'ab-desc-fashion', variant_id: 'variant' },
+      { experiment_id: 'ab-image-all',   variant_id: 'control' }
+    ],
+    abTestExposures: [
+      { experiment_id: 'ab-desc-fashion', variant_id: 'variant', exposed_at: pageStart + 680, page_path: screen, page_url: 'mobile://' + host + screen },
+      { experiment_id: 'ab-image-all',   variant_id: 'control',  exposed_at: pageStart + 677, page_path: screen, page_url: 'mobile://' + host + screen }
+    ],
+    mobile: true,
+    deviceData: {
+      platform: platform,
+      os: platform === 'ios' ? 'iOS 18.0' : 'Android 15',
+      model: platform === 'ios' ? 'iPhone 16 Pro' : 'Pixel 9',
+      screenWidth: platform === 'ios' ? 393 : 412,
+      screenHeight: platform === 'ios' ? 852 : 915,
+      language: lang,
+      timezone: tz,
+      screen_resolution: resolution
+    }
+  };
+  request('POST', '/track', body, `status-${platform}`, btn);
+}
+
+function fetchInterest(btn) {
+  requestGw('GET', `/script/user/insterest-data/${getUserId()}`, null, 'status-interest', btn);
+}
+
+function fetchDescription(btn) {
+  const sku = document.getElementById('desc-sku').value;
+  const seg = document.getElementById('desc-segment').value;
+  const interest = document.getElementById('desc-interest').value;
+  const cat = document.getElementById('desc-category').value;
+  requestGw('GET', `/script/description/${sku}/${seg}/${interest}/${cat}`, null, 'status-desc', btn);
+}
+
+function saveABTest(btn) {
+  const uid = document.getElementById('ab-uid').value;
+  requestGw('POST', '/script/ab-test/save', { uid, userId: getUserId() }, 'status-ab', btn);
+}
+</script>
+
+</body>
+</html>

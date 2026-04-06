@@ -1,67 +1,169 @@
 import Foundation
 
+/// Event emission mode — controls where Cypien SDK sends events.
+///
+/// - `dual`: Send to both Firebase GA4 and Cypien backend (default, safest)
+/// - `ga4Only`: Send only to Firebase GA4, skip backend HTTP calls.
+///   Falls back to `backendOnly` if Firebase is not available at runtime.
+/// - `backendOnly`: Send only to Cypien backend, skip Firebase GA4.
+public enum EmitMode {
+    case dual
+    case ga4Only
+    case backendOnly
+}
+
+/// SDK environment — determines which backend endpoints are used.
+/// Similar to web's build-time vs runtime: mobile always fetches config at runtime.
+public enum CypienEnvironment {
+    /// Production — https://client-watch.cypien.ai
+    case production
+    /// Staging — https://staging-client-watch.cypien.ai
+    case staging
+    /// Custom endpoint — for local development or self-hosted backends
+    case custom(URL)
+
+    /// Base URL for the environment.
+    public var baseURL: URL {
+        switch self {
+        case .production:
+            return URL(string: "https://client-watch.cypien.ai")!
+        case .staging:
+            return URL(string: "https://staging-client-watch.cypien.ai")!
+        case .custom(let url):
+            return url
+        }
+    }
+
+    /// Track/emit endpoint URL.
+    internal var trackURL: URL {
+        baseURL.appendingPathComponent("/v1/track")
+    }
+
+    /// Human-readable description.
+    internal static var description: String {
+        #if DEBUG
+        return "debug"
+        #else
+        return "release"
+        #endif
+    }
+}
+
 /// Root configuration passed to `CypienSDK.initialize(config:)`.
-/// Mobile equivalent of `SCRIPT_CONSTANTS` in the web script.
+///
+/// Minimal setup — only `workspaceId` and `apiKey` are required.
+/// All workspace rules (pages, conversion, content, A/B tests, overrides, triggers)
+/// are fetched from the backend automatically at runtime — no app update needed.
+///
+/// This mirrors the web's `prebuild.script.service.ts` approach but at runtime:
+/// - Web: Core builds `SCRIPT_CONSTANTS` and bakes it into a JS bundle per workspace
+/// - Mobile: SDK fetches the same data via API on every app launch (stale-while-revalidate)
+///
+/// Usage:
+/// ```swift
+/// CypienSDK.shared.initialize(config: CypienConfig(
+///     workspaceId: "5"
+/// ))
+/// ```
 public struct CypienConfig {
 
     // MARK: - Required
 
-    /// Workspace identifier — same as workspaceId on server
+    /// Workspace identifier — same as `id` in web's `SCRIPT_CONSTANTS`.
+    /// Get this from the Cypien dashboard.
     public let workspaceId: String
 
-    /// API key for authenticating emit requests
+    // MARK: - Optional (future use)
+
+    /// API key for authenticating requests. Optional — not enforced yet.
+    /// Will be used in a future security phase.
     public let apiKey: String
 
-    /// Endpoint that receives emitted payloads (e.g. "https://api.cypien.io/v1/track")
+    // MARK: - Optional
+
+    /// Backend environment. Default: `.production`.
+    /// Determines which endpoint the SDK talks to. Developer doesn't need to enter a URL.
+    public var environment: CypienEnvironment
+
+    /// Endpoint URL — derived from `environment`. Can be overridden for backwards compatibility.
+    /// If not provided, uses `environment.trackURL`.
     public let endpointURL: URL
 
-    /// Screen/conversion rules — client-side processed.
-    /// Pass `nil` to have the SDK fetch settings from the backend automatically.
+    /// Pre-loaded workspace settings. Pass `nil` (default) to have the SDK fetch from backend.
     /// Cached settings from the previous launch are used immediately while a fresh
     /// fetch runs in the background (stale-while-revalidate).
     public let workspaceSettings: CypienWorkspaceSettings?
 
-    // MARK: - Optional
-
     /// Print SDK logs to console. Default: false
     public var debugMode: Bool
 
-    /// Interval in seconds for the Tier-3 periodic emit timer. Default: 15
+    /// Interval in seconds for the periodic emit timer. Default: 15
     public var emitInterval: TimeInterval
 
     /// Enable automatic network request interception. Default: false
     public var autoInterceptNetwork: Bool
 
-    // MARK: - Init
+    /// Event emission mode. Default: .dual (both GA4 + backend).
+    public var emitMode: EmitMode
 
+    // MARK: - Init (minimal — just workspaceId)
+
+    /// Initialize with minimal config. Endpoint is determined by environment.
     public init(
         workspaceId: String,
-        apiKey: String,
+        apiKey: String = "",
+        environment: CypienEnvironment = .production,
+        workspaceSettings: CypienWorkspaceSettings? = nil,
+        debugMode: Bool = false,
+        emitInterval: TimeInterval = 15.0,
+        autoInterceptNetwork: Bool = false,
+        emitMode: EmitMode = .dual
+    ) {
+        self.workspaceId = workspaceId
+        self.apiKey = apiKey
+        self.environment = environment
+        self.endpointURL = environment.trackURL
+        self.workspaceSettings = workspaceSettings
+        self.debugMode = debugMode
+        self.emitInterval = emitInterval
+        self.autoInterceptNetwork = autoInterceptNetwork
+        self.emitMode = emitMode
+    }
+
+    /// Initialize with explicit endpoint URL (backwards compatible).
+    public init(
+        workspaceId: String,
+        apiKey: String = "",
         endpointURL: URL,
         workspaceSettings: CypienWorkspaceSettings? = nil,
         debugMode: Bool = false,
         emitInterval: TimeInterval = 15.0,
-        autoInterceptNetwork: Bool = false
+        autoInterceptNetwork: Bool = false,
+        emitMode: EmitMode = .dual
     ) {
         self.workspaceId = workspaceId
         self.apiKey = apiKey
+        self.environment = .custom(endpointURL)
         self.endpointURL = endpointURL
         self.workspaceSettings = workspaceSettings
         self.debugMode = debugMode
         self.emitInterval = emitInterval
         self.autoInterceptNetwork = autoInterceptNetwork
+        self.emitMode = emitMode
     }
 
     /// Returns a copy with the given settings applied (used internally after remote fetch).
     internal func resolved(with settings: CypienWorkspaceSettings) -> CypienConfig {
-        CypienConfig(
+        var config = CypienConfig(
             workspaceId: workspaceId,
             apiKey: apiKey,
-            endpointURL: endpointURL,
+            environment: environment,
             workspaceSettings: settings,
             debugMode: debugMode,
             emitInterval: emitInterval,
-            autoInterceptNetwork: autoInterceptNetwork
+            autoInterceptNetwork: autoInterceptNetwork,
+            emitMode: emitMode
         )
+        return config
     }
 }

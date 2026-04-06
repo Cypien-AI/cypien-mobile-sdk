@@ -26,6 +26,11 @@ public struct CypienScreenTrack: Codable {
     /// Screen that was visible before this one (referrer equivalent)
     public let previousScreen: String?
 
+    /// Whether this screen contains a Cypien-personalized product.
+    /// Mirror of `isCypienProduct` in web's pageManager.ts.
+    /// True if screen path matches any URL in workspace's cypienProductUrls list.
+    public internal(set) var isCypienProduct: Bool = false
+
     internal init(
         screen: String,
         screenType: CypienScreenType,
@@ -33,7 +38,8 @@ public struct CypienScreenTrack: Codable {
         pathSegments: [String],
         queryParams: [String: String],
         startTime: TimeInterval,
-        previousScreen: String?
+        previousScreen: String?,
+        isCypienProduct: Bool = false
     ) {
         self.screen = screen
         self.screenType = screenType
@@ -42,6 +48,7 @@ public struct CypienScreenTrack: Codable {
         self.queryParams = queryParams
         self.startTime = startTime
         self.previousScreen = previousScreen
+        self.isCypienProduct = isCypienProduct
     }
 }
 

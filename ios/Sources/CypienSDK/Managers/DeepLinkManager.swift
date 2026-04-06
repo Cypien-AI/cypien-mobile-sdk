@@ -97,28 +97,146 @@ internal final class DeepLinkManager {
         CypienSDK.shared.storage?.defaults.getDict(key: utmKey) as? [String: String]
     }
 
-    // MARK: - Workspace override rule matching
+    // MARK: - UTM Override rule matching
     // Mirror of `utmOverride.settings` iteration in pageManager.ts createPageData()
-    // Rule types: QUERY (match query params) | PATH (match path segments)
+    // Rule types: QUERY (match query params) | PATH (match path segments) | STORAGE (UserDefaults)
 
     private func checkOverrideRules(url: URL, components: URLComponents?) {
-        guard let overrides = CypienSDK.shared.config?.workspaceSettings.pageSettings.pages else { return }
-        // UTM overrides are stored separately — for now apply segmentOverrides via UTM source match
-        // Full override system: use deep link parameters to set segment override via server call
-        // (same as web: fetch checkUtmOverrides, apply segmentData.segment / segmentData.interest)
-        // In mobile, this is done offline — rules are baked into WorkspaceSettings at init time.
+        let sdk = CypienSDK.shared
 
-        // Path-based override check: compare path segments against page rules
-        let path = url.path
-        let matchedRule = overrides.first { rule in
-            DeepLinkManager.matchPath(path, pattern: rule.path, matchType: rule.matchType)
+        // ── 1. Page rule matching (existing) ──
+        if let pages = sdk.config?.workspaceSettings?.pageSettings.pages {
+            let path = url.path
+            let matchedRule = pages.first { rule in
+                DeepLinkManager.matchPath(path, pattern: rule.path, matchType: rule.matchType)
+            }
+            if let rule = matchedRule {
+                log("Matched page rule: \(rule.path) → type=\(rule.type.rawValue)")
+                sdk.trackScreen(path, title: nil, params: components?.queryItems?
+                    .reduce(into: [String: Any]()) { $0[$1.name] = $1.value ?? "" })
+            }
         }
 
-        if let rule = matchedRule {
-            log("Deep link matched page rule: \(rule.path) → type=\(rule.type.rawValue)")
-            // Fire screen_view for matched type immediately
-            CypienSDK.shared.trackScreen(path, title: nil, params: components?.queryItems?
-                .reduce(into: [String: Any]()) { $0[$1.name] = $1.value ?? "" })
+        // ── 2. UTM Override rules (Phase 4) ──
+        // Mirror of web's pageManager.ts utmOverride block
+        let overrides = sdk.workspaceSettings.overrides
+        guard !overrides.isEmpty else { return }
+
+        for override in overrides {
+            let isHit: Bool
+
+            switch override.type.uppercased() {
+            case "QUERY":
+                // Match ALL key-value pairs against URL query params
+                isHit = matchQueryOverride(override.keys, components: components)
+
+            case "PATH":
+                // Match path segments by index (keys are "0", "1", etc.)
+                isHit = matchPathOverride(override.keys, path: url.path)
+
+            case "STORAGE":
+                // Match against stored UserDefaults values
+                isHit = matchStorageOverride(override.keys)
+
+            default:
+                isHit = false
+            }
+
+            guard isHit else { continue }
+
+            // Interest child validation (same as web)
+            if let overrideInterest = override.interest, !overrideInterest.isEmpty {
+                let currentInterest = sdk.interestManager?.effectiveInterest
+                if let current = currentInterest {
+                    let interests = sdk.workspaceSettings.interestHierarchy?.interests ?? []
+                    let isChild = interests.contains { $0.id == overrideInterest && $0.parentId == current }
+                    if !isChild { continue }
+                } else {
+                    continue
+                }
+            }
+
+            log("UTM override hit: uid=\(override.uid) type=\(override.type)")
+
+            // Apply overrides locally (offline — no server call needed in mobile)
+            if let interest = override.interest, !interest.isEmpty {
+                sdk.interestManager?.setOverride(interest: interest, durationDays: 30)
+            }
+
+            if let segment = override.segment, !segment.isEmpty {
+                ProcessorManager.shared.setSegmentOverride(segment)
+            }
+
+            // Also call server for server-side state sync (fire-and-forget)
+            Task.detached(priority: .utility) { [weak self] in
+                await self?.syncOverrideToBackend(overrideUid: override.uid)
+            }
+        }
+    }
+
+    // MARK: - Override matching helpers
+
+    private func matchQueryOverride(_ keys: [String: String], components: URLComponents?) -> Bool {
+        guard let queryItems = components?.queryItems, !keys.isEmpty else { return false }
+        return keys.allSatisfy { key, pattern in
+            let value = queryItems.first { $0.name == key }?.value
+            return matchValue(pattern: pattern, value: value)
+        }
+    }
+
+    private func matchPathOverride(_ keys: [String: String], path: String) -> Bool {
+        guard !keys.isEmpty else { return false }
+        let segments = path.split(separator: "/").map(String.init)
+        return keys.allSatisfy { key, pattern in
+            guard let index = Int(key), index < segments.count else { return false }
+            return matchValue(pattern: pattern, value: segments[index])
+        }
+    }
+
+    private func matchStorageOverride(_ keys: [String: String]) -> Bool {
+        guard !keys.isEmpty else { return false }
+        return keys.allSatisfy { key, pattern in
+            let value = UserDefaults.standard.string(forKey: key)
+            return matchValue(pattern: pattern, value: value)
+        }
+    }
+
+    /// Supports exact match and regex patterns (e.g. "/^foo/i")
+    private func matchValue(pattern: String, value: String?) -> Bool {
+        guard let value = value else { return false }
+        // Regex pattern: /pattern/flags
+        if pattern.hasPrefix("/"), let lastSlash = pattern.lastIndex(of: "/"), lastSlash > pattern.startIndex {
+            let regexStr = String(pattern[pattern.index(after: pattern.startIndex)..<lastSlash])
+            let flags = String(pattern[pattern.index(after: lastSlash)...])
+            var options: NSRegularExpression.Options = []
+            if flags.contains("i") { options.insert(.caseInsensitive) }
+            if let regex = try? NSRegularExpression(pattern: regexStr, options: options) {
+                return regex.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil
+            }
+        }
+        return value == pattern
+    }
+
+    // MARK: - Server sync (fire-and-forget)
+
+    private func syncOverrideToBackend(overrideUid: String) async {
+        guard let config = CypienSDK.shared.config else { return }
+        var comps = URLComponents(url: config.endpointURL, resolvingAgainstBaseURL: false)
+        comps?.path = "/script/utm-overrides"
+        comps?.query = nil
+        guard let url = comps?.url else { return }
+
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["overrideUid": overrideUid])
+
+        do {
+            let (_, response) = try await URLSession.shared.data(for: req)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            log("Override synced uid=\(overrideUid) (status=\(code))")
+        } catch {
+            log("Override sync error: \(error.localizedDescription)")
         }
     }
 

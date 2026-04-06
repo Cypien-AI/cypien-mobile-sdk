@@ -1,12 +1,13 @@
 #import <React/RCTBridgeModule.h>
+#import <React/RCTEventEmitter.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
 /**
  * React Native bridge for the native CypienSDK (Swift).
- * Exposes all SDK methods to JavaScript via the RCTBridgeModule protocol.
+ * Extends RCTEventEmitter to support sending events to JS (interest, triggers, dynamic actions).
  */
-@interface CypienSDKModule : NSObject <RCTBridgeModule>
+@interface CypienSDKModule : RCTEventEmitter <RCTBridgeModule>
 @end
 
 NS_ASSUME_NONNULL_END

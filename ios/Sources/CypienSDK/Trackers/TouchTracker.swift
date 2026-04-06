@@ -79,20 +79,20 @@ internal final class TouchTracker {
         let now = Date().timeIntervalSince1970
         guard (now - lastMoveTime) >= moveThrottleMs else { return }
         lastMoveTime = now
-        record(touch: touch, type: .touchMove)
+        record(touch: touch, touchType: .touchMove)
     }
 
     // MARK: - Tap recording
 
     private func recordTap(touch: UITouch) {
-        record(touch: touch, type: .touchTap)
+        record(touch: touch, touchType: .touchTap)
         // Taps update engagement time — mirror of click handler in mouseManager.ts
         CypienSDK.shared.sessionManager?.updateEngagementTime()
     }
 
     // MARK: - Build and store track
 
-    private func record(touch: UITouch, type: CypienTouchType) {
+    private func record(touch: UITouch, touchType: CypienTouchType) {
         guard let window = touch.window else { return }
 
         let point = touch.location(in: window)
@@ -104,10 +104,10 @@ internal final class TouchTracker {
         // Get topmost view for element identification
         let hitView = window.hitTest(point, with: nil)
         let elementId = hitView?.accessibilityIdentifier
-        let viewClass = hitView.map { String(describing: type(of: $0)) }
+        let viewClass = hitView.map { String(describing: Swift.type(of: $0)) }
 
         let track = CypienTouchTrack(
-            type: type,
+            type: touchType,
             x: Float(point.x),
             y: Float(point.y),
             elementId: elementId,
@@ -118,7 +118,7 @@ internal final class TouchTracker {
         )
 
         lock.lock()
-        if type == .touchMove && tracks.count >= maxMoves {
+        if touchType == .touchMove && tracks.count >= maxMoves {
             // Drop oldest move events in bulk to amortize cost
             let overflow = tracks.count - maxMoves + 1
             tracks.removeFirst(overflow)
@@ -127,7 +127,7 @@ internal final class TouchTracker {
         lock.unlock()
 
         // Check element-based conversion rules on tap
-        if type == .touchTap, let eid = elementId {
+        if touchType == .touchTap, let eid = elementId {
             CypienSDK.shared.screenManager?.trackElementTap(elementId: eid)
         }
     }
@@ -137,6 +137,33 @@ internal final class TouchTracker {
     func getTracks() -> [CypienTouchTrack] {
         lock.lock(); defer { lock.unlock() }
         return tracks
+    }
+
+    /// Seconds since last tap/touch. Used by TriggerManager inactivity conditions.
+    var timeSinceLastInteraction: TimeInterval {
+        lock.lock(); defer { lock.unlock() }
+        let lastTap = tracks.filter { $0.type == .touchTap }.last?.timestamp ?? 0
+        if lastTap == 0 { return 9999 }
+        return (Date().timeIntervalSince1970 * 1000 - lastTap) / 1000
+    }
+
+    /// Number of rage taps detected in this session.
+    /// Rage tap = 3+ taps in the same area within 1 second.
+    var rageTapCount: Int {
+        lock.lock(); defer { lock.unlock() }
+        let taps = tracks.filter { $0.type == .touchTap }
+        guard taps.count >= 3 else { return 0 }
+
+        var count = 0
+        for i in 2..<taps.count {
+            let t0 = taps[i - 2], t1 = taps[i - 1], t2 = taps[i]
+            let timeWindow = t2.timestamp - t0.timestamp
+            let dx = abs(t2.x - t0.x), dy = abs(t2.y - t0.y)
+            if timeWindow <= 1000 && dx < 60 && dy < 60 {
+                count += 1
+            }
+        }
+        return count
     }
 
     /// Returns and clears tracks up to (and including) the given timestamp.

@@ -144,19 +144,19 @@ internal final class ConversionManager {
     // MARK: - Screen view auto-tracking
     // Mirror of `trackPageView` call in pageManager.ts
 
-    func autoTrackScreenView(track: CypienScreenTrack, extraParams: [String: Any]?) {
+    func autoTrackScreenView(screenTrack: CypienScreenTrack, extraParams: [String: Any]?) {
         var params: [String: Any] = [
-            "screen_name": track.screen,
-            "screen_type": track.screenType.rawValue,
+            "screen_name": screenTrack.screen,
+            "screen_type": screenTrack.screenType.rawValue,
         ]
-        if let title = track.title { params["screen_title"] = title }
+        if let title = screenTrack.title { params["screen_title"] = title }
         extraParams?.forEach { params[$0.key] = $0.value }
         track(event: "screen_view", parameters: params)
     }
 
     // Mirror of `autoTrackGA4PageEvents` in pageManager.ts
-    func autoTrackGA4ScreenEvents(track: CypienScreenTrack) {
-        switch track.screenType {
+    func autoTrackGA4ScreenEvents(screenTrack: CypienScreenTrack) {
+        switch screenTrack.screenType {
         case .detail:
             // auto view_item is fired via commerce.viewItem — not auto-tracked here
             // (product ID needs to come from app layer, we can't extract DOM)
@@ -164,16 +164,16 @@ internal final class ConversionManager {
 
         case .list:
             track(event: "view_item_list", parameters: [
-                "item_list_name": track.title ?? track.screen
+                "item_list_name": screenTrack.title ?? screenTrack.screen
             ])
 
         case .cart:
             track(event: "view_cart", parameters: [:])
 
         case .search:
-            if let query = track.queryParams["q"] ??
-                           track.queryParams["query"] ??
-                           track.queryParams["search"] {
+            if let query = screenTrack.queryParams["q"] ??
+                           screenTrack.queryParams["query"] ??
+                           screenTrack.queryParams["search"] {
                 track(event: "search", parameters: ["search_term": query])
             }
 
@@ -195,7 +195,7 @@ internal final class ConversionManager {
     }
 
     func trackFormSubmit(formId: String, formName: String?, fields: [String: String]?) {
-        let rule = config.workspaceSettings.conversionSettings.forms
+        let rule = config.workspaceSettings?.conversionSettings.forms
             .first { $0.formId == formId }
 
         var params: [String: Any] = ["form_id": formId]
@@ -209,8 +209,8 @@ internal final class ConversionManager {
     }
 
     private func checkFormConversionRule(formId: String, event: String) {
-        guard config.workspaceSettings.conversionSettings.forms
-            .contains(where: { $0.formId == formId }) else { return }
+        guard config.workspaceSettings?.conversionSettings.forms
+            .contains(where: { $0.formId == formId }) == true else { return }
         log("Form rule matched: formId=\(formId) event=\(event)")
     }
 
