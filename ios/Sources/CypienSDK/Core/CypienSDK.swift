@@ -70,9 +70,9 @@ public final class CypienSDK {
             workspaceId: config.workspaceId,
             endpointURL: config.endpointURL
         )
-        let initial = config.workspaceSettings
-            ?? fetcher.cachedSettings()
-            ?? .empty
+        let cached = fetcher.cachedSettings()
+        let initial = config.workspaceSettings ?? cached ?? .empty
+        let hadInitialData = config.workspaceSettings != nil || cached != nil
         self.workspaceSettings = initial
 
         // Build a resolved config with the initial settings for managers
@@ -137,7 +137,7 @@ public final class CypienSDK {
             Task.detached(priority: .utility) { [weak self] in
                 guard let fresh = await fetcher.fetch() else {
                     await MainActor.run { [weak self] in
-                        self?.log("❌ WorkspaceSettings remote fetch failed — using \(initial == .empty ? "empty defaults" : "cached data")")
+                        self?.log("❌ WorkspaceSettings remote fetch failed — using \(hadInitialData ? "cached data" : "empty defaults")")
                     }
                     return
                 }
