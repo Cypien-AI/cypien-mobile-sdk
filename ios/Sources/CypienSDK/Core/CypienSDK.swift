@@ -36,7 +36,7 @@ public final class CypienSDK {
 
     /// Resolved workspace settings — starts as provided value or cached, then
     /// refreshed from remote in the background (stale-while-revalidate).
-    internal private(set) var workspaceSettings: CypienWorkspaceSettings = .empty
+    public internal(set) var workspaceSettings: CypienWorkspaceSettings = .empty
 
     // MARK: - Initialize
 
@@ -142,6 +142,9 @@ public final class CypienSDK {
             await interestMgr?.fetchInterest()
         }
     }
+
+    /// Whether Firebase Analytics is available at runtime (GA4Bridge detected FIRAnalytics).
+    public var isFirebaseAvailable: Bool { GA4Bridge.shared.isAvailable() }
 
     // MARK: - Screen Tracking
 

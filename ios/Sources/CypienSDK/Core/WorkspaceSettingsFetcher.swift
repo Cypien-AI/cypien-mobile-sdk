@@ -13,7 +13,7 @@ import Foundation
 ///
 /// Cache: UserDefaults, TTL 1 hour. Cached value is used immediately on next launch
 /// while a fresh fetch runs in background (stale-while-revalidate).
-internal final class WorkspaceSettingsFetcher {
+public final class WorkspaceSettingsFetcher {
 
     // Cache version bumped to v2 for expanded settings format
     private static let cacheDataKey = "cypien_ws_settings_v2"
@@ -24,7 +24,7 @@ internal final class WorkspaceSettingsFetcher {
     private let baseURL: URL                    // e.g. https://client-watch.cypien.ai
     private let defaults: UserDefaults?
 
-    init(workspaceId: String, endpointURL: URL) {
+    public init(workspaceId: String, endpointURL: URL) {
         self.workspaceId = workspaceId
         // Strip path/query from endpointURL to get base host
         var comps = URLComponents(url: endpointURL, resolvingAgainstBaseURL: false)
@@ -48,7 +48,7 @@ internal final class WorkspaceSettingsFetcher {
     /// First tries the unified mobile-settings endpoint, then falls back to conversion-settings.
     /// Persists the result to cache on success.
     /// Returns nil on network error or non-200 response.
-    func fetch() async -> CypienWorkspaceSettings? {
+    public func fetch() async -> CypienWorkspaceSettings? {
         // Try unified mobile-settings endpoint first (returns all settings)
         if let result = await fetchFromEndpoint("/workspace/mobile-settings") {
             return result
