@@ -243,7 +243,13 @@ internal final class Emitter {
             body["patternScores"] = patternScores
         }
         body["bounceRisk"] = processor.latestBounceRisk
+        body["cartAbdomen"] = processor.latestCartAbdomen
         body["conversionIntent"] = processor.latestConversionIntent
+
+        // Search data
+        if let searchData = sdk.searchManager?.getSearchTracks(), !searchData.isEmpty {
+            body["searchData"] = searchData
+        }
 
         // Interest (from InterestManager — FAZ 2)
         if let interest = sdk.interestManager?.effectiveInterest, !interest.isEmpty {

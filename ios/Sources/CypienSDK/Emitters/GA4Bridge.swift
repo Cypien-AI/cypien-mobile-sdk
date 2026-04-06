@@ -230,6 +230,11 @@ internal final class GA4Bridge {
             if !uid.isEmpty { params["cypien_variant"] = "\(uid):\(variantId)" }
         }
 
+        // Platform — "web" | "ios" | "android" (optional, only if present in payload)
+        if let platform = payload["platform"] as? String, !platform.isEmpty {
+            params["cypien_platform"] = platform
+        }
+
         // Content module (set during content delivery events)
         if let contentModule = payload["content_module"] as? String, !contentModule.isEmpty {
             params["content_module"] = contentModule

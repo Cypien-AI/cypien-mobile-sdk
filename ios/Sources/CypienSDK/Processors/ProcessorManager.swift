@@ -20,8 +20,10 @@ internal final class ProcessorManager {
     private(set) var latestPattern: CypienPatternData?
     private(set) var latestBounceRisk: Double = 0.0
     private(set) var latestConversionIntent: Double = 0.0
+    private(set) var latestCartAbdomen: Double = 0.1
 
     private var firedEvents: [String] = []   // GA4 event names accumulated for intent calc
+    private var cartSkus: [String] = []      // SKUs in cart (from add_to_cart events)
 
     private var timer: Timer?
     private let queue = DispatchQueue(label: "io.cypien.sdk.processors", qos: .utility)
@@ -49,9 +51,13 @@ internal final class ProcessorManager {
 
     // MARK: - Event registration (called by ConversionManager)
 
-    func registerEvent(_ eventName: String) {
+    func registerEvent(_ eventName: String, sku: String? = nil) {
         queue.async { [weak self] in
             self?.firedEvents.append(eventName)
+            // Track cart SKUs for abandonment risk
+            if eventName == "add_to_cart", let sku = sku {
+                self?.cartSkus.append(sku)
+            }
         }
     }
 
@@ -106,7 +112,19 @@ internal final class ProcessorManager {
             events: firedEvents
         )
 
-        log("Processed: segment=\(latestSegment?.dominantSegment.rawValue ?? "—") pattern=\(latestPattern?.dominantPattern.rawValue ?? "—") bounce=\(String(format: "%.2f", latestBounceRisk)) intent=\(String(format: "%.2f", latestConversionIntent))")
+        // ── Cart abandonment risk ────────────────────────────────────────────
+        let hasPurchase = firedEvents.contains("purchase")
+        let cartScreenTimeMs = allScreens
+            .filter { $0.screenType == .cart }
+            .compactMap { $0.sessionTimeMS }
+            .reduce(0, +)
+        latestCartAbdomen = CartAbandonmentCalculator.calculate(
+            cartSkus: cartSkus,
+            hasPurchase: hasPurchase,
+            cartScreenTimeMs: cartScreenTimeMs
+        )
+
+        log("Processed: segment=\(latestSegment?.dominantSegment.rawValue ?? "—") pattern=\(latestPattern?.dominantPattern.rawValue ?? "—") bounce=\(String(format: "%.2f", latestBounceRisk)) intent=\(String(format: "%.2f", latestConversionIntent)) cart=\(String(format: "%.2f", latestCartAbdomen))")
     }
 
     // MARK: - Payload dict (merged into every emit payload)
@@ -115,6 +133,7 @@ internal final class ProcessorManager {
         var dict: [String: Any] = [
             "bounce_risk": latestBounceRisk,
             "conversion_intent": latestConversionIntent,
+            "cart_abdomen": latestCartAbdomen,
         ]
 
         if let seg = latestSegment {

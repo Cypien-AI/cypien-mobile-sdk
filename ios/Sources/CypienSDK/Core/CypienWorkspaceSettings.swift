@@ -55,6 +55,10 @@ public struct CypienWorkspaceSettings {
     /// Feature toggles — enable/disable modules without SDK update
     public let moduleSettings: [String: Bool]
 
+    /// Product URLs that have Cypien personalization — mirrors web's `cypienProductUrls`
+    /// Used to set `isCypienProduct` flag on screen tracks.
+    public let cypienProductUrls: [String]
+
     public init(
         pageSettings: CypienWorkspacePageSettings,
         conversionSettings: CypienWorkspaceConversionSettings,
@@ -67,7 +71,8 @@ public struct CypienWorkspaceSettings {
         dynamicImages: [CypienDynamicImageRule] = [],
         overrides: [CypienUTMOverrideRule] = [],
         triggers: [CypienTriggerConfig] = [],
-        moduleSettings: [String: Bool] = [:]
+        moduleSettings: [String: Bool] = [:],
+        cypienProductUrls: [String] = []
     ) {
         self.pageSettings = pageSettings
         self.conversionSettings = conversionSettings
@@ -81,6 +86,7 @@ public struct CypienWorkspaceSettings {
         self.overrides = overrides
         self.triggers = triggers
         self.moduleSettings = moduleSettings
+        self.cypienProductUrls = cypienProductUrls
     }
 
     /// Empty settings — used as initial value while remote fetch is in flight.

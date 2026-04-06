@@ -26,6 +26,7 @@ public final class CypienSDK {
     internal var screenManager: ScreenManager?
     internal var conversionManager: ConversionManager?
     internal var interestManager: InterestManager?
+    internal var searchManager: SearchManager?
     internal var contentManager: ContentManager?
     internal var abTestManager: ABTestManager?
     internal var dynamicContentManager: DynamicContentManager?
@@ -86,6 +87,7 @@ public final class CypienSDK {
         )
 
         let interestMgr = InterestManager(storage: storage, config: resolvedConfig)
+        let searchMgr   = SearchManager()
         let contentMgr  = ContentManager(config: resolvedConfig)
         let abTestMgr   = ABTestManager(storage: storage, config: resolvedConfig)
         let dynContentMgr = DynamicContentManager()
@@ -96,6 +98,7 @@ public final class CypienSDK {
         self.screenManager = screenMgr
         self.conversionManager = conversionMgr
         self.interestManager = interestMgr
+        self.searchManager = searchMgr
         self.contentManager = contentMgr
         self.abTestManager = abTestMgr
         self.dynamicContentManager = dynContentMgr
@@ -221,6 +224,9 @@ public final class CypienSDK {
         var merged: [String: Any] = ["search_term": query]
         params?.forEach { merged[$0.key] = $0.value }
         conversionManager?.track(event: "search", parameters: merged)
+        // Also record in SearchManager for payload inclusion
+        let screenType = screenManager?.currentScreen?.screenType.rawValue ?? "SEARCH"
+        searchManager?.track(query: query, screenType: screenType)
     }
 
     // MARK: - Session

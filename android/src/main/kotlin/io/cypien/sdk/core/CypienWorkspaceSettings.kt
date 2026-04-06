@@ -20,7 +20,9 @@ data class CypienWorkspaceSettings(
     // Phase 4: Triggers & Overrides
     val overrides: List<CypienUTMOverrideRule> = emptyList(),
     val triggers: List<CypienTriggerConfig> = emptyList(),
-    val moduleSettings: Map<String, Boolean> = emptyMap()
+    val moduleSettings: Map<String, Boolean> = emptyMap(),
+    /** Product URLs with Cypien personalization — mirrors web's cypienProductUrls */
+    val cypienProductUrls: List<String> = emptyList()
 ) {
     companion object {
         /** Empty settings — used as initial value while remote fetch is in flight. */

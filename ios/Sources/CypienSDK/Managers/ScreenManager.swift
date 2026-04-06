@@ -52,6 +52,12 @@ internal final class ScreenManager {
         // Build query params from params dict
         let queryParams = params?.compactMapValues { "\($0)" } ?? [:]
 
+        // isCypienProduct — mirror of web's cypienProductUrls check in pageManager.ts
+        let cypienUrls = CypienSDK.shared.workspaceSettings.cypienProductUrls
+        let isCypienProduct = cypienUrls.contains { url in
+            screenName.contains(url) || url.contains(screenName)
+        }
+
         let track = CypienScreenTrack(
             screen: screenName,
             screenType: resolvedType,
@@ -59,7 +65,8 @@ internal final class ScreenManager {
             pathSegments: segments,
             queryParams: queryParams,
             startTime: Date().timeIntervalSince1970 * 1000,
-            previousScreen: currentScreen?.screen
+            previousScreen: currentScreen?.screen,
+            isCypienProduct: isCypienProduct
         )
 
         currentScreen = track

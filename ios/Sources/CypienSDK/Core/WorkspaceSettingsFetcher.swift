@@ -245,6 +245,8 @@ private struct WorkspaceSettingsDTO: Decodable {
     let overrides:            [OverrideDTO]?
     let triggers:             [TriggerDTO]?
     let moduleSettings:       [String: Bool]?
+    let cypienProductUrls:    [String]?
+    let productUrls:          [String]?
 
     func toSettings() -> CypienWorkspaceSettings {
         // ── pageSettings ──────────────────────────────────────────────────────
@@ -380,7 +382,8 @@ private struct WorkspaceSettingsDTO: Decodable {
             dynamicImages: dynImages,
             overrides: overrideRules,
             triggers: triggerConfigs,
-            moduleSettings: moduleSettings ?? [:]
+            moduleSettings: moduleSettings ?? [:],
+            cypienProductUrls: cypienProductUrls ?? productUrls ?? []
         )
     }
 }

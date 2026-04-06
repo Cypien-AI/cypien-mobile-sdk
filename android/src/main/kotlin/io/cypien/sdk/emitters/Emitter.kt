@@ -220,8 +220,16 @@ internal class Emitter(
         // Processor data (TrackEventDto.segmentScores, patternScores, etc.)
         processor.segmentPayload()?.let { body.put("segmentScores", mapToJson(it)) }
         processor.patternPayload()?.let { body.put("patternScores", mapToJson(it)) }
-        body.put("bounceRisk",       processor.analyticsPayload()["bounce_risk"] ?: 0.0)
-        body.put("conversionIntent", processor.analyticsPayload()["conversion_intent"] ?: 0.0)
+        val analytics = processor.analyticsPayload()
+        body.put("bounceRisk",       analytics["bounce_risk"] ?: 0.0)
+        body.put("cartAbdomen",      analytics["cart_abdomen"] ?: 0.1)
+        body.put("conversionIntent", analytics["conversion_intent"] ?: 0.0)
+
+        // Search data
+        val searchData = io.cypien.sdk.managers.SearchManager.getSearchTracks()
+        if (searchData.isNotEmpty()) {
+            body.put("searchData", org.json.JSONArray(searchData.map { mapToJson(it) }))
+        }
 
         // Interest (from InterestManager — FAZ 2)
         CypienSDK.interestManager?.effectiveInterest?.let {

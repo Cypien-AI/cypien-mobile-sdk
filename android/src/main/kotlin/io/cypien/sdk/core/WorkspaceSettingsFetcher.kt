@@ -299,6 +299,13 @@ internal class WorkspaceSettingsFetcher(
             m.keys().asSequence().associate { it to m.optBoolean(it) }
         } ?: emptyMap()
 
+        // ── cypienProductUrls — mirrors web's cypienProductUrls ──────────────
+        val cypienProductUrls = root.optJSONArray("cypienProductUrls")?.let { arr ->
+            (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotEmpty() }
+        } ?: root.optJSONArray("productUrls")?.let { arr ->
+            (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotEmpty() }
+        } ?: emptyList()
+
         return CypienWorkspaceSettings(
             pageSettings = CypienWorkspacePageSettings(excludePaths = excludeList, pages = pages),
             conversionSettings = CypienWorkspaceConversionSettings(
@@ -313,7 +320,8 @@ internal class WorkspaceSettingsFetcher(
             dynamicImages = dynImages,
             overrides = overrideRules,
             triggers = triggerConfigs,
-            moduleSettings = modSettings
+            moduleSettings = modSettings,
+            cypienProductUrls = cypienProductUrls
         )
     }
 

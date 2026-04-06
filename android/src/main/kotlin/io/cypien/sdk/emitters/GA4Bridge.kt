@@ -270,6 +270,9 @@ internal object GA4Bridge {
             if (uid.isNotEmpty()) bundle.putString("cypien_variant", "$uid:$variantId")
         }
 
+        // Platform — "web" | "ios" | "android" (optional, only if present)
+        payload["platform"]?.toString()?.let { if (it.isNotEmpty()) bundle.putString("cypien_platform", it) }
+
         // Content module (set during content delivery)
         payload["content_module"]?.toString()?.let { if (it.isNotEmpty()) bundle.putString("content_module", it) }
         payload["product_description_interest_id"]?.toString()?.let { if (it.isNotEmpty()) bundle.putString("product_description_interest_id", it) }
