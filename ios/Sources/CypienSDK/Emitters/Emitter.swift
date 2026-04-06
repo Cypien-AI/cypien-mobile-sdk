@@ -210,75 +210,85 @@ internal final class Emitter {
         guard !events.isEmpty else { return nil }
 
         let sdk = CypienSDK.shared
+        let processor = ProcessorManager.shared
+        let userId = storage.getUserId() ?? ""
+        let sessionId = sdk.sessionManager?.currentSession?.sessionId ?? ""
 
-        var body: [String: Any] = [
-            "events": events,
-            "sent_at": Date().timeIntervalSince1970 * 1000,
+        // Build one payload item per flush — mirrors web dataBuilderManager.buildData()
+        // Web sends: POST /user-watch/register with body = [{temp_uid, userId, session, conversionData, ...}]
+        var item: [String: Any] = [
+            "temp_uid":    UUID().uuidString,
+            "userId":      userId,
+            "sessionId":   sessionId,
+            // Mobile-specific fields so backend can identify platform
             "workspace_id": config.workspaceId,
-            "api_key": config.apiKey,
-            "device": DeviceTracker.shared.payloadDict(),
-            "mobile": true,
-            "platform": "ios",
-            // TrackEventDto required fields
-            "temp_uid": UUID().uuidString,
-            "userId": storage.getUserId() ?? "",
-            "sessionId": sdk.sessionManager?.currentSession?.sessionId ?? "",
+            "mobile":      true,
+            "platform":    "ios",
+            "device":      DeviceTracker.shared.payloadDict(),
+            "sent_at":     Date().timeIntervalSince1970 * 1000,
+            // conversionData mirrors web's conversionData array
+            "conversionData": events,
         ]
 
-        // Session payload (TrackEventDto.session)
+        // session — mirrors web session object
         if let session = sdk.sessionManager?.currentSession {
-            body["session"] = [
-                "session_id": session.sessionId,
+            item["session"] = [
+                "session_id":     session.sessionId,
                 "is_new_session": session.isNewSession,
                 "session_source": session.sessionSource.rawValue,
                 "session_number": session.sessionNumber,
-            ]
-            body["sessionMetrics"] = [
-                "total_duration_ms": session.engagementTimeMs,
+                "session_start":  session.sessionStart,
+                "last_activity_time": session.lastActivityTime,
                 "engagement_time_ms": session.engagementTimeMs,
                 "engagement_event_count": session.engagementEventCount,
                 "ga4_event_count": session.ga4EventCount,
-                "session_start_time": session.sessionStart,
+            ]
+            item["sessionMetrics"] = [
+                "total_duration_ms":      session.engagementTimeMs,
+                "engagement_time_ms":     session.engagementTimeMs,
+                "engagement_event_count": session.engagementEventCount,
+                "ga4_event_count":        session.ga4EventCount,
+                "session_start_time":     session.sessionStart,
                 "session_last_activity_time": session.lastActivityTime,
             ]
         }
 
-        // Processor data (TrackEventDto.segmentScores, patternScores, etc.)
-        let processor = ProcessorManager.shared
-        if let segmentScores = processor.segmentPayload() {
-            body["segmentScores"] = segmentScores
-        }
-        if let patternScores = processor.patternPayload() {
-            body["patternScores"] = patternScores
-        }
-        body["bounceRisk"] = processor.latestBounceRisk
-        body["cartAbdomen"] = processor.latestCartAbdomen
-        body["conversionIntent"] = processor.latestConversionIntent
+        // Processor scores — mirrors web segmentScores, patternScores, etc.
+        if let segmentScores = processor.segmentPayload() { item["segmentScores"] = segmentScores }
+        if let patternScores = processor.patternPayload() { item["patternScores"] = patternScores }
+        item["bounceRisk"]       = processor.latestBounceRisk
+        item["cartAbdomen"]      = processor.latestCartAbdomen
+        item["conversionIntent"] = processor.latestConversionIntent
 
-        // Search data
+        // Search data — mirrors web searchData
         if let searchData = sdk.searchManager?.getSearchTracks(), !searchData.isEmpty {
-            body["searchData"] = searchData
+            item["searchData"] = searchData
         }
 
-        // Interest (from InterestManager — FAZ 2)
+        // Interest — mirrors web interest field
         if let interest = sdk.interestManager?.effectiveInterest, !interest.isEmpty {
-            body["interest"] = interest
+            item["interest"] = interest
         }
 
-        // A/B test variant assignments and exposures (FAZ 3)
+        // A/B test variant data — mirrors web cyVariant / abTestExposures
         if let assignments = sdk.abTestManager?.variantAssignments, !assignments.isEmpty {
-            body["cyVariant"] = assignments
+            item["cyVariant"] = assignments
         }
         if let exposures = sdk.abTestManager?.exposures, !exposures.isEmpty {
-            body["abTestExposures"] = exposures
+            item["abTestExposures"] = exposures
         }
+
+        // Wrap as array — web sends [{...}] to /user-watch/register
+        let body: [[String: Any]] = [item]
 
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
 
         var request = URLRequest(url: config.endpointURL)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(config.apiKey, forHTTPHeaderField: "X-Cypien-Api-Key")
+        if !config.apiKey.isEmpty {
+            request.setValue(config.apiKey, forHTTPHeaderField: "X-Cypien-Api-Key")
+        }
         request.httpBody = data
         return request
     }

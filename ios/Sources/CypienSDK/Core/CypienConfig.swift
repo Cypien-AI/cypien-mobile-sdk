@@ -34,9 +34,9 @@ public enum CypienEnvironment {
         }
     }
 
-    /// Track/emit endpoint URL.
+    /// Track/emit endpoint URL — mirrors web's defaultAddress.emit = "/user-watch/register"
     internal var trackURL: URL {
-        baseURL.appendingPathComponent("/v1/track")
+        baseURL.appendingPathComponent("/user-watch/register")
     }
 
     /// Human-readable description.

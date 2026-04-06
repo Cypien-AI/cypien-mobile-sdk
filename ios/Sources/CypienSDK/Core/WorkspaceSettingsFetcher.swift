@@ -58,13 +58,9 @@ public final class WorkspaceSettingsFetcher {
     /// Persists the result to cache on success.
     /// Returns nil on network error or non-200 response.
     public func fetch() async -> CypienWorkspaceSettings? {
-        sdkLog("📡 Fetching WS-\(workspaceId) — trying mobile-settings endpoint")
-        if let result = await fetchFromEndpoint("/workspace/mobile-settings") {
-            return result
-        }
-
-        sdkLog("📡 mobile-settings failed — trying conversion-settings fallback")
-        return await fetchFromEndpoint("/workspace/conversion-settings")
+        // Mirrors web: defaultAddress.conversionData = "/script/workspace/conversion-settings"
+        sdkLog("📡 Fetching WS-\(workspaceId) settings")
+        return await fetchFromEndpoint("/script/workspace/conversion-settings")
     }
 
     private func fetchFromEndpoint(_ path: String) async -> CypienWorkspaceSettings? {

@@ -133,7 +133,7 @@ public final class CypienSDK {
         // ── Background settings refresh ────────────────────────────────────────
         // Skip fetch if settings were provided manually or cache is still fresh
         if config.workspaceSettings == nil && !fetcher.isCacheFresh {
-            log("📡 WorkspaceSettings: cache stale/empty — fetching from remote for WS-\(config.workspaceId)")
+            log("📡 WorkspaceSettings: cache stale/empty — fetching /script/workspace/conversion-settings?workspace_id=\(config.workspaceId)")
             Task.detached(priority: .utility) { [weak self] in
                 guard let fresh = await fetcher.fetch() else {
                     await MainActor.run { [weak self] in
