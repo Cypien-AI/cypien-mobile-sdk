@@ -59,6 +59,10 @@ public final class WorkspaceSettingsFetcher {
     /// Returns nil on network error or non-200 response.
     public func fetch() async -> CypienWorkspaceSettings? {
         sdkLog("📡 Fetching WS-\(workspaceId) settings")
+        if let result = await fetchFromEndpoint("/script/workspace/mobile-settings") {
+            return result
+        }
+        sdkLog("⚠️ mobile-settings failed — falling back to conversion-settings")
         return await fetchFromEndpoint("/script/workspace/conversion-settings")
     }
 
@@ -249,6 +253,7 @@ private struct WorkspaceSettingsDTO: Decodable {
         }
     }
 
+    let space:              String?
     let pageSettings:       PageSettings?
     let conversionSettings: ConversionSettings?
 
@@ -400,7 +405,8 @@ private struct WorkspaceSettingsDTO: Decodable {
             overrides: overrideRules,
             triggers: triggerConfigs,
             moduleSettings: moduleSettings ?? [:],
-            cypienProductUrls: cypienProductUrls ?? productUrls ?? []
+            cypienProductUrls: cypienProductUrls ?? productUrls ?? [],
+            workspaceSpace: space
         )
     }
 }

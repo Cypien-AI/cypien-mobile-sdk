@@ -43,6 +43,10 @@ public final class CypienSDK {
     /// refreshed from remote in the background (stale-while-revalidate).
     public internal(set) var workspaceSettings: CypienWorkspaceSettings = .empty
 
+    /// Deep link URL stored when it arrives before workspace settings are fetched.
+    /// Re-evaluated once overrides are available.
+    private var pendingDeepLinkURL: URL?
+
     // MARK: - Initialize
 
     /// Initialize the SDK. Must be called before any tracking.
@@ -133,7 +137,7 @@ public final class CypienSDK {
         // ── Background settings refresh ────────────────────────────────────────
         // Skip fetch if settings were provided manually or cache is still fresh
         if config.workspaceSettings == nil && !fetcher.isCacheFresh {
-            log("📡 WorkspaceSettings: cache stale/empty — fetching /script/workspace/conversion-settings?workspace_id=\(config.workspaceId)")
+            log("📡 WorkspaceSettings: cache stale/empty — fetching mobile-settings for workspace_id=\(config.workspaceId)")
             Task.detached(priority: .utility) { [weak self] in
                 guard let fresh = await fetcher.fetch() else {
                     await MainActor.run { [weak self] in
@@ -142,13 +146,22 @@ public final class CypienSDK {
                     return
                 }
                 await MainActor.run { [weak self] in
-                    self?.workspaceSettings = fresh
+                    guard let self else { return }
+                    self.workspaceSettings = fresh
                     let ws = fresh
-                    self?.log("✅ WorkspaceSettings refreshed — pages=\(ws.pageSettings.pages.count) conversions=\(ws.conversionSettings.screens.count) abTests=\(ws.abTests.count) triggers=\(ws.triggers.count) interests=\(ws.interestHierarchy?.interests.count ?? 0)")
+                    self.log("✅ WorkspaceSettings refreshed — pages=\(ws.pageSettings.pages.count) conversions=\(ws.conversionSettings.screens.count) abTests=\(ws.abTests.count) triggers=\(ws.triggers.count) overrides=\(ws.overrides.count) space=\(ws.workspaceSpace ?? "nil")")
+                    // Apply module settings (emit mode override from backend)
+                    self.applyModuleSettings(fresh)
+                    // Re-evaluate any pending deep link that arrived before overrides were ready
+                    if let url = self.pendingDeepLinkURL {
+                        self.pendingDeepLinkURL = nil
+                        self.handleDeepLink(url)
+                    }
                 }
             }
         } else if fetcher.isCacheFresh {
             log("✅ WorkspaceSettings: using fresh cache — pages=\(initial.pageSettings.pages.count) conversions=\(initial.conversionSettings.screens.count) abTests=\(initial.abTests.count)")
+            applyModuleSettings(initial)
         }
 
         // ── Background interest fetch ──────────────────────────────────────────
@@ -405,7 +418,42 @@ public final class CypienSDK {
         CypienDebugAPI(sdk: self)
     }
 
+    // MARK: - Deep Link Handling
+
+    /// Call this from your App's `onOpenURL` or `application(_:open:options:)`.
+    /// SDK parses UTM parameters and applies workspace override rules (segment/interest lock).
+    /// If workspace settings are not yet available, the URL will be re-evaluated once they load.
+    public func handleDeepLink(_ url: URL) {
+        guard checkInitialized() else { return }
+        if workspaceSettings.overrides.isEmpty {
+            // Overrides not yet loaded — store URL and process after settings fetch completes
+            pendingDeepLinkURL = url
+            log("📎 Deep link stored pending workspace overrides: \(url.absoluteString)")
+        }
+        // Always call handle immediately so UTM params are stored even without overrides
+        DeepLinkManager.shared.handle(url: url)
+    }
+
     // MARK: - Private helpers
+
+    /// Apply emit mode and other module-level settings from workspace config.
+    /// Called after background settings fetch completes — overrides the initial config values.
+    private func applyModuleSettings(_ settings: CypienWorkspaceSettings) {
+        let newMode: EmitMode
+        if settings.moduleSettings["calculation_engine"] == true {
+            newMode = .backendOnly
+        } else if settings.moduleSettings["ga4"] == true {
+            newMode = .ga4Only
+        } else {
+            newMode = config?.emitMode ?? .dual
+        }
+        if var updated = config {
+            updated.emitMode = newMode
+            config = updated
+        }
+        emitter?.updateEmitMode(newMode)
+        log("✅ [ModuleSettings] Effective emit mode: \(newMode) — calculation_engine=\(settings.moduleSettings["calculation_engine"] ?? false) ga4=\(settings.moduleSettings["ga4"] ?? false)")
+    }
 
     @discardableResult
     private func checkTracking() -> Bool {

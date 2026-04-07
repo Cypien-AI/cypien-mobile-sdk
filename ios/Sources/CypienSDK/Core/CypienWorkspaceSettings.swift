@@ -59,6 +59,10 @@ public struct CypienWorkspaceSettings {
     /// Used to set `isCypienProduct` flag on screen tracks.
     public let cypienProductUrls: [String]
 
+    /// Workspace space/domain string (e.g. "brand.com") — returned from mobile-settings endpoint.
+    /// Used as the `cypien_workspace` Firebase user property (mirrors web SDK).
+    public let workspaceSpace: String?
+
     public init(
         pageSettings: CypienWorkspacePageSettings,
         conversionSettings: CypienWorkspaceConversionSettings,
@@ -72,7 +76,8 @@ public struct CypienWorkspaceSettings {
         overrides: [CypienUTMOverrideRule] = [],
         triggers: [CypienTriggerConfig] = [],
         moduleSettings: [String: Bool] = [:],
-        cypienProductUrls: [String] = []
+        cypienProductUrls: [String] = [],
+        workspaceSpace: String? = nil
     ) {
         self.pageSettings = pageSettings
         self.conversionSettings = conversionSettings
@@ -87,6 +92,7 @@ public struct CypienWorkspaceSettings {
         self.triggers = triggers
         self.moduleSettings = moduleSettings
         self.cypienProductUrls = cypienProductUrls
+        self.workspaceSpace = workspaceSpace
     }
 
     /// Empty settings — used as initial value while remote fetch is in flight.

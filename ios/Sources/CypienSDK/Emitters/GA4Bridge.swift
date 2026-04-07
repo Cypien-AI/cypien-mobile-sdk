@@ -71,6 +71,15 @@ internal final class GA4Bridge {
             _ = (cls as AnyObject).perform(setUserProperty, with: "true", with: "cypien_active")
             _ = (cls as AnyObject).perform(setUserProperty, with: userId, with: "cypien_user_id")
 
+            // cypien_workspace — workspace domain/space string (mirrors web SDK user property)
+            // Falls back to numeric workspaceId if space string is not yet available
+            let workspaceSpace = CypienSDK.shared.workspaceSettings.workspaceSpace
+                                 ?? CypienSDK.shared.config?.workspaceId
+                                 ?? ""
+            if !workspaceSpace.isEmpty {
+                _ = (cls as AnyObject).perform(setUserProperty, with: workspaceSpace, with: "cypien_workspace")
+            }
+
             // User-scoped interest dimensions
             if let interest = CypienSDK.shared.interestManager?.effectiveInterest, !interest.isEmpty {
                 _ = (cls as AnyObject).perform(setUserProperty, with: interest, with: "cypien_interest")

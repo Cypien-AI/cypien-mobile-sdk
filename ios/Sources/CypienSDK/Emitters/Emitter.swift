@@ -27,7 +27,8 @@ internal final class Emitter {
         return URLSession(configuration: cfg)
     }()
 
-    /// Resolved emit mode — ga4Only falls back to backendOnly if Firebase unavailable
+    /// Resolved emit mode — ga4Only falls back to backendOnly if Firebase unavailable.
+    /// Can be updated at runtime via `updateEmitMode(_:)` when moduleSettings are received.
     private lazy var resolvedMode: EmitMode = {
         switch config.emitMode {
         case .ga4Only:
@@ -50,6 +51,20 @@ internal final class Emitter {
 
     private var shouldSendGA4: Bool { resolvedMode == .dual || resolvedMode == .ga4Only }
     private var shouldSendBackend: Bool { resolvedMode == .dual || resolvedMode == .backendOnly }
+
+    /// Update emit mode at runtime — called by SDK after moduleSettings are fetched from backend.
+    /// Applies the same ga4Only→backendOnly fallback logic as the initial resolution.
+    internal func updateEmitMode(_ mode: EmitMode) {
+        let effective: EmitMode
+        switch mode {
+        case .ga4Only:
+            effective = GA4Bridge.shared.isAvailable() ? .ga4Only : .backendOnly
+        default:
+            effective = mode
+        }
+        resolvedMode = effective
+        log("📡 Emit mode updated from moduleSettings → \(effective)")
+    }
 
     // MARK: - Init
 
