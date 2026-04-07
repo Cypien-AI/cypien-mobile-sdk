@@ -72,7 +72,8 @@ public final class CypienSDK {
         // ── Resolve workspace settings (stale-while-revalidate) ───────────────
         let fetcher = WorkspaceSettingsFetcher(
             workspaceId: config.workspaceId,
-            endpointURL: config.endpointURL
+            endpointURL: config.endpointURL,
+            workspaceBaseURL: config.workspaceBaseURL
         )
         let cached = fetcher.cachedSettings()
         let initial = config.workspaceSettings ?? cached ?? .empty

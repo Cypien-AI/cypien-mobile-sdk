@@ -106,6 +106,15 @@ public struct CypienConfig {
     /// Event emission mode. Default: .dual (both GA4 + backend).
     public var emitMode: EmitMode
 
+    /// Optional separate base URL for workspace settings (mobile-settings endpoint).
+    /// When set, the SDK fetches WorkspaceSettings from this URL instead of deriving
+    /// it from endpointURL. Useful when the settings API is on a different host
+    /// than the event tracking endpoint.
+    ///
+    /// Example: `URL(string: "https://api.cypien.ai")` → fetches from
+    /// `https://api.cypien.ai/api/v1/workspace/mobile-settings`
+    public var workspaceBaseURL: URL?
+
     // MARK: - Init (minimal — just workspaceId)
 
     /// Initialize with minimal config. Endpoint is determined by environment.
@@ -117,7 +126,8 @@ public struct CypienConfig {
         debugMode: Bool = false,
         emitInterval: TimeInterval = 15.0,
         autoInterceptNetwork: Bool = false,
-        emitMode: EmitMode = .dual
+        emitMode: EmitMode = .dual,
+        workspaceBaseURL: URL? = nil
     ) {
         self.workspaceId = workspaceId
         self.apiKey = apiKey
@@ -128,6 +138,7 @@ public struct CypienConfig {
         self.emitInterval = emitInterval
         self.autoInterceptNetwork = autoInterceptNetwork
         self.emitMode = emitMode
+        self.workspaceBaseURL = workspaceBaseURL
     }
 
     /// Initialize with explicit endpoint URL (backwards compatible).
@@ -139,7 +150,8 @@ public struct CypienConfig {
         debugMode: Bool = false,
         emitInterval: TimeInterval = 15.0,
         autoInterceptNetwork: Bool = false,
-        emitMode: EmitMode = .dual
+        emitMode: EmitMode = .dual,
+        workspaceBaseURL: URL? = nil
     ) {
         self.workspaceId = workspaceId
         self.apiKey = apiKey
@@ -150,6 +162,7 @@ public struct CypienConfig {
         self.emitInterval = emitInterval
         self.autoInterceptNetwork = autoInterceptNetwork
         self.emitMode = emitMode
+        self.workspaceBaseURL = workspaceBaseURL
     }
 
     /// Returns a copy with the given settings applied (used internally after remote fetch).
@@ -162,7 +175,8 @@ public struct CypienConfig {
             debugMode: debugMode,
             emitInterval: emitInterval,
             autoInterceptNetwork: autoInterceptNetwork,
-            emitMode: emitMode
+            emitMode: emitMode,
+            workspaceBaseURL: workspaceBaseURL
         )
         return config
     }

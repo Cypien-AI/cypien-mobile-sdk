@@ -24,13 +24,21 @@ public final class WorkspaceSettingsFetcher {
     private let baseURL: URL                    // e.g. https://client-watch.cypien.ai
     private let defaults: UserDefaults?
 
-    public init(workspaceId: String, endpointURL: URL) {
+    public init(workspaceId: String, endpointURL: URL, workspaceBaseURL: URL? = nil) {
         self.workspaceId = workspaceId
-        // Strip path/query from endpointURL to get base host
-        var comps = URLComponents(url: endpointURL, resolvingAgainstBaseURL: false)
-        comps?.path  = ""
-        comps?.query = nil
-        self.baseURL  = comps?.url ?? endpointURL
+        if let explicit = workspaceBaseURL {
+            // Use explicitly provided base URL (e.g. calculation-engine host)
+            var comps = URLComponents(url: explicit, resolvingAgainstBaseURL: false)
+            comps?.path  = ""
+            comps?.query = nil
+            self.baseURL = comps?.url ?? explicit
+        } else {
+            // Derive base from endpointURL by stripping path/query
+            var comps = URLComponents(url: endpointURL, resolvingAgainstBaseURL: false)
+            comps?.path  = ""
+            comps?.query = nil
+            self.baseURL = comps?.url ?? endpointURL
+        }
         self.defaults = UserDefaults(suiteName: "io.cypien.sdk")
     }
 
@@ -69,7 +77,7 @@ public final class WorkspaceSettingsFetcher {
     private func fetchFromEndpoint(_ path: String) async -> CypienWorkspaceSettings? {
         var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
         comps?.path       = path
-        comps?.queryItems = [URLQueryItem(name: "workspace_id", value: workspaceId)]
+        comps?.queryItems = [URLQueryItem(name: "workspaceId", value: workspaceId)]
 
         guard let url = comps?.url else { return nil }
 
