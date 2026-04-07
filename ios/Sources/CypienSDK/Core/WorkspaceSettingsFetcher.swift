@@ -59,11 +59,11 @@ public final class WorkspaceSettingsFetcher {
     /// Returns nil on network error or non-200 response.
     public func fetch() async -> CypienWorkspaceSettings? {
         sdkLog("📡 Fetching WS-\(workspaceId) settings")
-        if let result = await fetchFromEndpoint("/script/workspace/mobile-settings") {
+        if let result = await fetchFromEndpoint("/api/v1/workspace/mobile-settings") {
             return result
         }
         sdkLog("⚠️ mobile-settings failed — falling back to conversion-settings")
-        return await fetchFromEndpoint("/script/workspace/conversion-settings")
+        return await fetchFromEndpoint("/api/v1/workspace/conversion-settings")
     }
 
     private func fetchFromEndpoint(_ path: String) async -> CypienWorkspaceSettings? {

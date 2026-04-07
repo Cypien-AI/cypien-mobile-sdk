@@ -115,6 +115,7 @@ public final class CypienSDK {
         self.emitter = emitter
 
         sessionMgr.startSession()
+        configureFirebaseIfNeeded()
         emitter.startPeriodicEmit()
 
         // Start trackers
@@ -167,6 +168,24 @@ public final class CypienSDK {
         // ── Background interest fetch ──────────────────────────────────────────
         Task.detached(priority: .utility) { [weak interestMgr] in
             await interestMgr?.fetchInterest()
+        }
+    }
+
+    /// Configures Firebase via runtime reflection if not already configured.
+    /// Called internally during initialize() so host apps don't need to import FirebaseCore.
+    private func configureFirebaseIfNeeded() {
+        guard let appClass = NSClassFromString("FIRApp") else { return }
+        let isConfiguredSel = NSSelectorFromString("isConfigured")
+        if appClass.responds(to: isConfiguredSel),
+           let result = (appClass as AnyObject).perform(isConfiguredSel),
+           result.takeUnretainedValue() as? Bool == true {
+            log("Firebase already configured — skipping")
+            return
+        }
+        let configureSel = NSSelectorFromString("configure")
+        if appClass.responds(to: configureSel) {
+            _ = (appClass as AnyObject).perform(configureSel)
+            log("✅ Firebase configured by SDK")
         }
     }
 
