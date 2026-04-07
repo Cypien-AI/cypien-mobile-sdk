@@ -263,12 +263,6 @@ internal final class DeepLinkManager {
 
 extension CypienSDK {
 
-    /// Call from `application(_:open:options:)` and `scene(_:continue:)`.
-    public func handleDeepLink(_ url: URL) {
-        guard isInitialized else { return }
-        DeepLinkManager.shared.handle(url: url)
-    }
-
     /// Returns UTM params extracted from the last deep link (for manual use if needed).
     public var deepLinkUTMParams: [String: String]? {
         DeepLinkManager.shared.getStoredUTMParams()
