@@ -25,5 +25,6 @@ Pod::Spec.new do |s|
   }
 
   s.frameworks    = 'Foundation', 'UIKit', 'Network'
-  s.weak_frameworks = 'SwiftUI'
+  s.weak_frameworks = 'SwiftUI', 'FirebaseCore', 'FirebaseAnalytics'
+  s.dependency 'Firebase/Core', '~> 10.0'
 end
