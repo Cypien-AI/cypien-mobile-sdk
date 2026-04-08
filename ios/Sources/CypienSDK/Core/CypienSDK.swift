@@ -170,7 +170,7 @@ public final class CypienSDK {
                 }
             }
         } else if fetcher.isCacheFresh {
-            log("✅ WorkspaceSettings: using fresh cache — pages=\(initial.pageSettings.pages.count) conversions=\(initial.conversionSettings.screens.count) abTests=\(initial.abTests.count)")
+            log("✅ WorkspaceSettings (cache) — pages=\(initial.pageSettings.pages.count) conversions=\(initial.conversionSettings.screens.count) abTests=\(initial.abTests.count) interests=\(initial.interestHierarchy?.interests.count ?? 0) triggers=\(initial.triggers.count) space=\(initial.workspaceSpace ?? "nil")")
             applyModuleSettings(initial)
         }
 
