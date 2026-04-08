@@ -99,7 +99,6 @@ internal final class Emitter {
         bufferLock.lock()
         buffer.append(event)
         bufferLock.unlock()
-        log("Enqueued \(tier) event: \(event["event"] ?? "?")")
     }
 
     // MARK: - Tier 1: Immediate

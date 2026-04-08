@@ -151,7 +151,15 @@ public final class CypienSDK {
                     guard let self else { return }
                     self.workspaceSettings = fresh
                     let ws = fresh
-                    self.log("✅ WorkspaceSettings refreshed — pages=\(ws.pageSettings.pages.count) conversions=\(ws.conversionSettings.screens.count) abTests=\(ws.abTests.count) triggers=\(ws.triggers.count) overrides=\(ws.overrides.count) space=\(ws.workspaceSpace ?? "nil")")
+                    self.log("✅ WorkspaceSettings refreshed — space=\(ws.workspaceSpace ?? "nil") pages=\(ws.pageSettings.pages.count) conversions=\(ws.conversionSettings.screens.count) abTests=\(ws.abTests.count) triggers=\(ws.triggers.count) overrides=\(ws.overrides.count) interests=\(ws.interestHierarchy?.interests.count ?? 0) modules=\(ws.moduleSettings)")
+                    let modeStr: String
+                    switch self.config?.emitMode {
+                    case .dual: modeStr = "dual"
+                    case .ga4Only: modeStr = "ga4Only"
+                    case .backendOnly: modeStr = "backendOnly"
+                    case .none: modeStr = "?"
+                    }
+                    self.log("📋 Config — workspaceId=\(self.config?.workspaceId ?? "?") emitMode=\(modeStr) emitInterval=\(self.config?.emitInterval ?? 0)s endpoint=\(self.config?.endpointURL.host ?? "?")")
                     // Apply module settings (emit mode override from backend)
                     self.applyModuleSettings(fresh)
                     // Re-evaluate any pending deep link that arrived before overrides were ready

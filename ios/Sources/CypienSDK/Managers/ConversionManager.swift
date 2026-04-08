@@ -74,10 +74,7 @@ internal final class ConversionManager {
 
         // Dedup check
         let dedupeKey = "\(event):\(stableHash(parameters))"
-        if sentEventKeys.contains(dedupeKey) {
-            log("Duplicate suppressed: \(event)")
-            return
-        }
+        if sentEventKeys.contains(dedupeKey) { return }
         sentEventKeys.insert(dedupeKey)
 
         // Clear dedup key after window

@@ -67,11 +67,51 @@ public final class WorkspaceSettingsFetcher {
     /// Returns nil on network error or non-200 response.
     public func fetch() async -> CypienWorkspaceSettings? {
         sdkLog("📡 Fetching WS-\(workspaceId) settings")
+        await registerGA4DimensionsIfNeeded()
         if let result = await fetchFromEndpoint("/api/v1/workspace/mobile-settings") {
             return result
         }
         sdkLog("⚠️ mobile-settings failed — falling back to conversion-settings")
         return await fetchFromEndpoint("/api/v1/workspace/conversion-settings")
+    }
+
+    // MARK: - One-time GA4 dimension registration
+
+    /// Called once per workspace per device installation.
+    /// Asks the backend to register Cypien custom dimensions on the connected GA4 property.
+    /// Uses a UserDefaults flag — skips on subsequent launches.
+    private func registerGA4DimensionsIfNeeded() async {
+        let flagKey = "cypien_ga4_dims_v1_\(workspaceId)"
+        guard defaults?.bool(forKey: flagKey) != true else { return }
+
+        var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+        comps?.path = "/api/v1/workspace/register-mobile-ga4-dimensions"
+        comps?.queryItems = [URLQueryItem(name: "workspaceId", value: workspaceId)]
+        guard let url = comps?.url else { return }
+
+        var req = URLRequest(url: url, timeoutInterval: 5)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200 || status == 201 {
+                defaults?.set(true, forKey: flagKey)
+                if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let result = json["data"] as? [String: Any] {
+                    let created = (result["created"] as? [String])?.count ?? 0
+                    let skipped = (result["skipped"] as? [String])?.count ?? 0
+                    sdkLog("✅ GA4 custom dimensions ready — created=\(created) skipped=\(skipped)")
+                } else {
+                    sdkLog("✅ GA4 custom dimensions registered")
+                }
+            } else {
+                sdkLog("⚠️ GA4 dimension registration HTTP \(status) — will retry next launch")
+            }
+        } catch {
+            // Silently fail — non-blocking, will retry next launch
+        }
     }
 
     private func fetchFromEndpoint(_ path: String) async -> CypienWorkspaceSettings? {
@@ -83,7 +123,7 @@ public final class WorkspaceSettingsFetcher {
 
         sdkLog("📡 GET \(url.absoluteString)")
 
-        var req = URLRequest(url: url, timeoutInterval: 10)
+        var req = URLRequest(url: url, timeoutInterval: 5)
         req.httpMethod = "GET"
         req.setValue("application/json", forHTTPHeaderField: "Accept")
 
