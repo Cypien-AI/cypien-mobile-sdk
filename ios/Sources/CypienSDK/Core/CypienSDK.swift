@@ -549,6 +549,50 @@ public struct CypienContentAPI {
             await sdk?.contentManager?.fetchImage(tag: tag, lang: lang)
         }
     }
+
+    /// Register + fetch personalized description in one call.
+    /// Shorthand for `onContentReady` + `fetchDescription`.
+    ///
+    /// ```swift
+    /// CypienSDK.shared.content.bindDescription(sku: product.sku, tag: "product_description") { result in
+    ///     if case .description(let text) = result { self.desc = text }
+    /// }
+    /// ```
+    public func bindDescription(
+        sku: String,
+        tag: String = "product_description",
+        category: String? = nil,
+        lang: String? = nil,
+        callback: @escaping (CypienContentResult) -> Void
+    ) {
+        sdk?.contentManager?.onContentReady(tag: tag) { result in
+            DispatchQueue.main.async { callback(result) }
+        }
+        Task.detached(priority: .utility) { [weak sdk] in
+            await sdk?.contentManager?.fetchDescription(sku: sku, tag: tag, category: category, lang: lang)
+        }
+    }
+
+    /// Register + fetch a dynamic image in one call.
+    /// Shorthand for `onContentReady` + `fetchImage`.
+    ///
+    /// ```swift
+    /// CypienSDK.shared.content.bindImage(tag: "home_banner") { result in
+    ///     if case .image(let url, _) = result { self.bannerUrl = url }
+    /// }
+    /// ```
+    public func bindImage(
+        tag: String,
+        lang: String? = nil,
+        callback: @escaping (CypienContentResult) -> Void
+    ) {
+        sdk?.contentManager?.onContentReady(tag: tag) { result in
+            DispatchQueue.main.async { callback(result) }
+        }
+        Task.detached(priority: .utility) { [weak sdk] in
+            await sdk?.contentManager?.fetchImage(tag: tag, lang: lang)
+        }
+    }
 }
 
 // MARK: - A/B Test API
@@ -749,6 +793,25 @@ public struct CypienTriggerAPI {
     /// Manually evaluate triggers for a screen.
     public func evaluate(forScreen screenName: String) {
         sdk?.triggerManager?.evaluate(forScreen: screenName)
+    }
+
+    /// Register a global trigger callback. SDK evaluates triggers automatically on every trackScreen.
+    ///
+    /// Recommended one-line trigger setup — place in AppDelegate or root view:
+    /// ```swift
+    /// CypienSDK.shared.triggers.bind { trigger in
+    ///     switch trigger.type {
+    ///     case "popup":       MyPopup.show(trigger.content)
+    ///     case "banner":      MyBanner.show(trigger.content)
+    ///     case "bottomSheet": MySheet.show(trigger.content)
+    ///     default: break
+    ///     }
+    /// }
+    /// ```
+    public func bind(callback: @escaping (CypienTriggerEvent) -> Void) {
+        sdk?.triggerManager?.onTrigger { event in
+            DispatchQueue.main.async { callback(event) }
+        }
     }
 }
 

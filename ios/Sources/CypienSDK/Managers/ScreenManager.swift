@@ -82,6 +82,14 @@ internal final class ScreenManager {
 
         // Auto-trigger conversion rules for this screen
         checkScreenConversionRules(screenName: screenName)
+
+        // ── Auto-evaluate content, triggers, dynamic content ──────────────────
+        // Called here so developer only needs trackScreen() — no manual evaluate() needed.
+        // All managers use dedup sets (firedThisSession, firedRules) → double-call safe.
+        let sdk = CypienSDK.shared
+        sdk.triggerManager?.evaluate(forScreen: screenName)
+        sdk.dynamicContentManager?.evaluate(forScreen: screenName)
+        sdk.contentManager?.autoFetchContent(forScreenType: resolvedType.rawValue)
     }
 
     // MARK: - Screen Finalization

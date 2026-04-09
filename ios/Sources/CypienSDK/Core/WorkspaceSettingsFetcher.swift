@@ -91,11 +91,18 @@ public final class WorkspaceSettingsFetcher {
                 return nil
             }
 
-            let dto = try JSONDecoder().decode(WorkspaceSettingsDTO.self, from: data)
-            let settings = dto.toSettings()
+            // Gateway wraps response as { status, data } — try both formats
+            let decoded: WorkspaceSettingsDTO
+            if let wrapper = try? JSONDecoder().decode(WrappedResponseDTO.self, from: data),
+               wrapper.status == "success", let inner = wrapper.data {
+                decoded = inner
+            } else {
+                decoded = try JSONDecoder().decode(WorkspaceSettingsDTO.self, from: data)
+            }
+            let settings = decoded.toSettings()
             defaults?.set(data, forKey: Self.cacheDataKey)
             defaults?.set(Date().timeIntervalSince1970, forKey: Self.cacheTTLKey)
-            sdkLog("✅ \(path) → HTTP 200 — pages=\(settings.pageSettings.pages.count) conversions=\(settings.conversionSettings.screens.count) abTests=\(settings.abTests.count) triggers=\(settings.triggers.count) interests=\(settings.interestHierarchy?.interests.count ?? 0) modules=\(settings.moduleSettings.count) bytes=\(data.count)")
+            sdkLog("✅ \(path) → HTTP 200 — pages=\(settings.pageSettings.pages.count) conversions=\(settings.conversionSettings.screens.count) abTests=\(settings.abTests.count) triggers=\(settings.triggers.count) interests=\(settings.interestHierarchy?.interests.count ?? 0) slots=\(settings.contentSettings.slots.count) descEnabled=\(settings.contentSettings.descriptionEnabled) modules=\(settings.moduleSettings.count) bytes=\(data.count)")
             return settings
         } catch {
             sdkLog("❌ \(path) → error: \(error.localizedDescription)")
@@ -116,6 +123,11 @@ public final class WorkspaceSettingsFetcher {
 }
 
 // MARK: - DTO — mirrors `IScriptConstants` subset (prebuild/interface.ts)
+
+private struct WrappedResponseDTO: Decodable {
+    let status: String?
+    let data: WorkspaceSettingsDTO?
+}
 
 private struct WorkspaceSettingsDTO: Decodable {
 

@@ -88,14 +88,21 @@ internal final class ContentManager {
         if !subInterests.isEmpty {
             queryItems.append(URLQueryItem(name: "subInterests", value: subInterests.joined(separator: ",")))
         }
-        if !queryItems.isEmpty {
-            comps?.queryItems = queryItems
+        // Pass space so user-watch can resolve workspace (mirrors web's SCRIPT_CONSTANTS.space)
+        if let space = sdk.workspaceSettings.workspaceSpace, !space.isEmpty {
+            queryItems.append(URLQueryItem(name: "space", value: space))
+        } else {
+            // Fallback: send workspaceId so server can attempt lookup by ID
+            queryItems.append(URLQueryItem(name: "workspaceId", value: workspaceId))
         }
+        comps?.queryItems = queryItems
 
         guard let url = comps?.url else {
             deliverResult(tag: tag, result: .error(CypienContentError.invalidResponse))
             return
         }
+
+        sdk.log("[ContentManager] → GET \(url.absoluteString) interest=\(interest) segment=\(segment) subInterests=\(subInterests.joined(separator: ","))")
 
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.httpMethod = "GET"
@@ -104,7 +111,10 @@ internal final class ContentManager {
 
         do {
             let (data, response) = try await URLSession.shared.data(for: req)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard statusCode == 200 else {
+                let body = String(data: data, encoding: .utf8) ?? ""
+                sdk.log("[ContentManager] ❌ HTTP \(statusCode) for sku=\(cleanSku) body=\(body.prefix(200))")
                 deliverResult(tag: tag, result: .empty)
                 return
             }
@@ -113,21 +123,27 @@ internal final class ContentManager {
             if let description = json?["description"] as? String, !description.isEmpty {
                 deliverResult(tag: tag, result: .description(text: description))
 
-                // Track content delivery GA4 dimensions
                 let interestName = sdk.workspaceSettings.interestHierarchy?.interests.first {
                     ($0.secondId != nil && String($0.secondId!) == interest) || $0.id == interest
                 }?.name
+                let segmentFinal = ProcessorManager.shared.latestSegment?.dominantSegment.rawValue ?? ""
+                let workspace = sdk.workspaceSettings.workspaceSpace ?? sdk.config?.workspaceId ?? ""
                 sdk.track(event: "cypien_content_served", parameters: [
                     "content_module": "product_description",
                     "product_description_interest_id": interest,
-                    "product_description_interest": interestName ?? ""
+                    "product_description_interest": interestName ?? "",
+                    "cypien_workspace": workspace,
+                    "cypien_segment": segmentFinal
                 ])
 
-                sdk.log("[ContentManager] Description fetched for sku=\(cleanSku) tag=\(tag)")
+                sdk.log("[ContentManager] ✅ Description served: sku=\(cleanSku) interest=\(interest)(\(interestName ?? "?")) segment=\(segmentFinal) length=\(description.count)")
             } else {
+                let body = String(data: data, encoding: .utf8) ?? ""
+                sdk.log("[ContentManager] ⚠️ Empty description for sku=\(cleanSku) response=\(body.prefix(200))")
                 deliverResult(tag: tag, result: .empty)
             }
         } catch {
+            sdk.log("[ContentManager] ❌ Network error: \(error.localizedDescription)")
             deliverResult(tag: tag, result: .error(CypienContentError.networkError(error.localizedDescription)))
         }
     }
@@ -193,7 +209,16 @@ internal final class ContentManager {
             if let imgUrlStr = json?["imgUrl"] as? String, let imgUrl = URL(string: imgUrlStr) {
                 let hrefLink = (json?["hrefLink"] as? String).flatMap { URL(string: $0) }
                 deliverResult(tag: tag, result: .image(url: imgUrl, link: hrefLink))
-                sdk.log("[ContentManager] Image fetched for tag=\(tag)")
+                let imgSegment = ProcessorManager.shared.latestSegment?.dominantSegment.rawValue ?? ""
+                let imgWorkspace = sdk.workspaceSettings.workspaceSpace ?? sdk.config?.workspaceId ?? ""
+                sdk.track(event: "cypien_content_served", parameters: [
+                    "content_module": "dynamic_image",
+                    "product_description_interest_id": interest,
+                    "product_description_interest": "",
+                    "cypien_workspace": imgWorkspace,
+                    "cypien_segment": imgSegment
+                ])
+                sdk.log("[ContentManager] Image served: tag=\(tag) url=\(imgUrlStr) interest=\(interest)")
             } else {
                 deliverResult(tag: tag, result: .empty)
             }
