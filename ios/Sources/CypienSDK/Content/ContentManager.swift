@@ -69,6 +69,8 @@ internal final class ContentManager {
         lang: String? = nil
     ) async {
         let sdk = CypienSDK.shared
+        // Wait for interest to be ready before fetching content
+        await sdk.interestManager?.waitUntilReady()
         let interest = sdk.interestManager?.effectiveInterest ?? "-1"
         let segment = ProcessorManager.shared.latestSegment?.dominantSegment.rawValue ?? "NONE"
         let subInterests = sdk.interestManager?.subInterests ?? []
@@ -77,23 +79,19 @@ internal final class ContentManager {
         // SKU sanitization (mirrors web: split on space, take first part)
         let cleanSku = sku.contains(" ") ? String(sku.split(separator: " ").first ?? Substring(sku)) : sku
 
-        // Build URL
-        var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-        comps?.path = "/script/description/\(cleanSku)/\(segment)/\(interest)/\(cat)"
+        // Build URL — use gateway mobile endpoint which resolves space from workspaceId
+        let wsBaseURL = sdk.config?.workspaceBaseURL ?? baseURL
+        var comps = URLComponents(url: wsBaseURL, resolvingAgainstBaseURL: false)
+        comps?.path = "/script/mobile/description/\(cleanSku)/\(segment)/\(interest)/\(cat)"
 
-        var queryItems: [URLQueryItem] = []
+        var queryItems: [URLQueryItem] = [
+            URLQueryItem(name: "workspaceId", value: workspaceId)
+        ]
         if let lang = lang, lang.count > 1 {
             queryItems.append(URLQueryItem(name: "lang", value: lang))
         }
         if !subInterests.isEmpty {
             queryItems.append(URLQueryItem(name: "subInterests", value: subInterests.joined(separator: ",")))
-        }
-        // Pass space so user-watch can resolve workspace (mirrors web's SCRIPT_CONSTANTS.space)
-        if let space = sdk.workspaceSettings.workspaceSpace, !space.isEmpty {
-            queryItems.append(URLQueryItem(name: "space", value: space))
-        } else {
-            // Fallback: send workspaceId so server can attempt lookup by ID
-            queryItems.append(URLQueryItem(name: "workspaceId", value: workspaceId))
         }
         comps?.queryItems = queryItems
 
@@ -166,17 +164,19 @@ internal final class ContentManager {
         lang: String? = nil
     ) async {
         let sdk = CypienSDK.shared
+        await sdk.interestManager?.waitUntilReady()
         let interest = sdk.interestManager?.effectiveInterest ?? ""
 
-        var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-        comps?.path = "/script/dynamic-content/dynamic-image/get/v2"
+        let wsBaseURL = sdk.config?.workspaceBaseURL ?? baseURL
+        var comps = URLComponents(url: wsBaseURL, resolvingAgainstBaseURL: false)
+        comps?.path = "/script/mobile/dynamic-image"
+        comps?.queryItems = [URLQueryItem(name: "workspaceId", value: workspaceId)]
 
         guard let url = comps?.url else {
             deliverResult(tag: tag, result: .error(CypienContentError.invalidResponse))
             return
         }
 
-        // Build POST body — slotTag replaces web's xPath
         var body: [String: Any] = [
             "interest": interest,
             "slotTag": tag,

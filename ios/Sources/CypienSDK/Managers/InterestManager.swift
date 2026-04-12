@@ -46,6 +46,32 @@ internal final class InterestManager {
     /// Prevents duplicate in-flight fetches (mirrors web's MemoryStorage "interest-data-call" flag)
     private var isFetching = false
 
+    /// Continuations waiting for interest to be ready (resolved on first fetch or cache load)
+    private var readyWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// Whether interest has been resolved at least once (cache or server)
+    private(set) var isReady: Bool = false
+
+    /// Async wait until interest is available (cache or first server fetch).
+    /// Returns immediately if already resolved.
+    func waitUntilReady() async {
+        if isReady { return }
+        await withCheckedContinuation { continuation in
+            if isReady {
+                continuation.resume()
+            } else {
+                readyWaiters.append(continuation)
+            }
+        }
+    }
+
+    private func markReady() {
+        guard !isReady else { return }
+        isReady = true
+        for waiter in readyWaiters { waiter.resume() }
+        readyWaiters.removeAll()
+    }
+
     /// Last fetch timestamp for refresh logic
     private var lastFetchTime: TimeInterval = 0
 
@@ -102,14 +128,15 @@ internal final class InterestManager {
             let overrideExpired = cached.lockedAt.map { Date().timeIntervalSince1970 >= $0 } ?? false
 
             if minutesSinceUpdate <= Self.refreshMinutes && !overrideExpired {
-                // Cache is fresh, no need to fetch
+                markReady()
+                CypienSDK.shared.log("[InterestManager] Using cached interest: \(cached.interest) age=\(Int(minutesSinceUpdate))min")
                 return cached.interest
             }
         }
 
         // Fetch from server
         guard let serverInterest = await fetchFromServer() else {
-            // Server failed — return cached value
+            markReady() // Unblock content fetch even on failure
             return currentInterest
         }
 
@@ -128,11 +155,12 @@ internal final class InterestManager {
         self.subInterests = subs
         self.interestData = data
         saveToCache(data)
+        markReady()
 
         // Notify listeners
         notifyCallbacks(serverInterest)
 
-        CypienSDK.shared.log("[InterestManager] Interest updated: \(serverInterest)")
+        CypienSDK.shared.log("[InterestManager] Interest updated: \(serverInterest) subInterests=\(subs.joined(separator: ","))")
         return serverInterest
     }
 
@@ -248,11 +276,14 @@ internal final class InterestManager {
 
         let userId = storage.getOrCreateUserId()
 
-        var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-        comps?.path = "/script/user/insterest-data/\(userId)"
-        // TODO: lang parameter if multi-language support needed later
+        // Use workspaceBaseURL (gateway) which resolves space from workspaceId
+        let wsBaseURL = CypienSDK.shared.config?.workspaceBaseURL ?? baseURL
+        var comps = URLComponents(url: wsBaseURL, resolvingAgainstBaseURL: false)
+        comps?.path = "/script/mobile/interest/\(userId)"
+        comps?.queryItems = [URLQueryItem(name: "workspaceId", value: workspaceId)]
 
         guard let url = comps?.url else { return nil }
+        CypienSDK.shared.log("[InterestManager] → GET \(url.absoluteString)")
 
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.httpMethod = "GET"
@@ -286,6 +317,8 @@ internal final class InterestManager {
             self.overrideInterest = cached.interest
             self.overrideExpiry = lockedAt
         }
+
+        markReady()
     }
 
     private func saveToCache(_ data: InterestCacheData) {
