@@ -6,59 +6,46 @@
 [![Version](https://img.shields.io/badge/version-1.0.0-orange)](https://github.com/Cypien-AI/cypien-mobile-sdk/releases)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
-Kullanıcı davranışını analiz ederek ilgi segmentleri oluşturan ve her kullanıcıya özel ürün açıklaması, görsel ve içerik sunan mobil SDK.
+Mobile SDK for behavioral analytics and personalized content delivery. Tracks user interactions to build interest profiles and serves personalized product descriptions, images, and banners — bringing web-level personalization to native mobile apps.
 
-**Nasıl çalışır:** Ekran gezinmesi, ürün inceleme ve satın alma davranışları otomatik toplanır. Backend bu verileri işleyerek kullanıcıya bir ilgi segmenti atar (ör. `sport`, `electronics`). Ürün detay sayfalarında bu ilgiye göre filtrelenmiş açıklama ve görsel döner — web'deki kişiselleştirme deneyimi mobil uygulamaya taşınmış olur.
-
----
-
-## İçindekiler
-
-- [Örnek Uygulama](#örnek-uygulama)
-- [Gereksinimler](#gereksinimler)
-- [Kurulum](#kurulum)
-- [İlk Kurulum](#ilk-kurulum)
-- [Sayfa Bazlı Entegrasyon](#sayfa-bazlı-entegrasyon)
-  - [Ana Sayfa](#ana-sayfa)
-  - [Kategori / Ürün Listesi](#kategori--ürün-listesi)
-  - [Ürün Detay](#ürün-detay-sayfası)
-  - [Sepet](#sepet)
-  - [Ödeme](#ödeme)
-  - [Satın Alma](#satın-alma)
-  - [Arama](#arama)
-- [Kullanıcı Yönetimi](#kullanıcı-yönetimi)
-- [Kişiselleştirme](#kişiselleştirme)
-- [Trigger ve Dinamik İçerik](#trigger-ve-dinamik-içerik)
-- [Debug ve Test](#debug-ve-test)
-- [Gizlilik / GDPR](#gizlilik--gdpr)
-- [Nasıl Çalışır](#nasıl-çalışır)
-- [Yapılandırma](#yapılandırma)
-- [API Referansı](#api-referansı)
+**How it works:** Screen views, product interactions, and purchase events are collected automatically. The backend processes this data to assign the user an interest segment (e.g. `sport`, `electronics`). On product detail pages, descriptions and images are filtered by that interest in real time.
 
 ---
 
-## Örnek Uygulama
+## Example App
 
-SDK'nın tüm özelliklerini çalışır halde görmek için örnek uygulamayı inceleyebilirsiniz:
+See the SDK in action with a full working integration for iOS and Android:
 
-**[Cypien SDK Test App](https://github.com/Cypien-AI/sdk-test-app)** — iOS ve Android için tam entegrasyon örneği. Ana sayfa, ürün detay, kategori, sepet ve ödeme sayfalarının hepsinde SDK kullanımını içerir.
-
----
-
-## Ön Koşul — Analitik Hesabı Bağlantısı
-
-Kişiselleştirme boyutlarının (ilgi segmenti, içerik etkileşimleri, dönüşüm skorları) GA4 hesabınızda görünebilmesi için **SDK kurulumundan önce Cypien Dashboard'dan analitik hesabınıza bağlantı yapmanız** gerekir.
-
-1. [Cypien Dashboard](https://dashboard.cypien.ai)'a giriş yapın
-2. **Settings → Analytics → Connect GA4** adımına gidin
-3. Google ile oturum açın — açılır pencerede GA4 property'nize **en az Editor yetkisi** olan Google hesabını seçin
-4. Yetkilendirme sonrasında bağlanmak istediğiniz GA4 property'yi seçin
-
-> Bu adım olmadan SDK olayları toplanmaya ve backend'e iletilmeye devam eder. Ancak GA4'te Cypien'a ait özel boyutlar (ilgi segmenti, kişiselleştirme skoru vb.) görünmez ve analytics raporlaması eksik kalır.
+**[Cypien SDK Test App](https://github.com/Cypien-AI/sdk-test-app)** — covers home, category, product detail, cart, and checkout screens.
 
 ---
 
-## Gereksinimler
+## Table of Contents
+
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Setup](#setup)
+- [Analytics Account](#analytics-account)
+- [Page Integration](#page-integration)
+  - [Home](#home)
+  - [Category / List](#category--list)
+  - [Product Detail](#product-detail)
+  - [Cart](#cart)
+  - [Checkout](#checkout)
+  - [Purchase](#purchase)
+  - [Search](#search)
+- [User Management](#user-management)
+- [Personalization](#personalization)
+- [Triggers & Dynamic Content](#triggers--dynamic-content)
+- [Debug & Testing](#debug--testing)
+- [Privacy / GDPR](#privacy--gdpr)
+- [How It Works](#how-it-works)
+- [Configuration](#configuration)
+- [API Reference](#api-reference)
+
+---
+
+## Requirements
 
 | Platform | Minimum |
 |----------|---------|
@@ -68,17 +55,17 @@ Kişiselleştirme boyutlarının (ilgi segmenti, içerik etkileşimleri, dönü�
 
 ---
 
-## Kurulum
+## Installation
 
 ### iOS — Swift Package Manager
 
-Xcode'da **File → Add Package Dependencies** menüsünü açın ve şu URL'yi girin:
+In Xcode, open **File → Add Package Dependencies** and enter:
 
 ```
 https://github.com/Cypien-AI/cypien-mobile-sdk.git
 ```
 
-Veya `Package.swift` dosyanıza ekleyin:
+Or add to your `Package.swift`:
 
 ```swift
 dependencies: [
@@ -94,15 +81,15 @@ targets: [
 ]
 ```
 
-> **Firebase (Opsiyonel):** Uygulamanızda zaten `FirebaseAnalytics` varsa, Cypien olayları otomatik olarak GA4'e iletilir. Ekstra yapılandırma gerekmez.
+> **Firebase (Optional):** If your app already includes `FirebaseAnalytics`, Cypien events are automatically forwarded to GA4. No extra configuration needed.
 
 ---
 
 ### Android — Gradle
 
-> **Not:** Android paketi yakında GitHub Packages üzerinden yayınlanacaktır (`https://maven.pkg.github.com/Cypien-AI/cypien-mobile-sdk`). Paket yayına girdiğinde bu bölüm güncellenecektir. Şu an için erken erişim almak üzere [iletişime geçin](#lisans).
+> **Note:** The Android package will be published to GitHub Packages (`https://maven.pkg.github.com/Cypien-AI/cypien-mobile-sdk`). Contact us for early access.
 
-Paket yayına girdikten sonra `settings.gradle` dosyanıza ekleyin:
+Once published, add to `settings.gradle`:
 
 ```gradle
 dependencyResolutionManagement {
@@ -122,7 +109,7 @@ dependencyResolutionManagement {
 }
 ```
 
-`app/build.gradle` dosyanıza:
+And to `app/build.gradle`:
 
 ```gradle
 dependencies {
@@ -130,33 +117,27 @@ dependencies {
 }
 ```
 
-> **Firebase (Opsiyonel):** `google-services.json` dosyanız projede varsa, Cypien olayları otomatik olarak GA4'e iletilir.
+> **Firebase (Optional):** If `google-services.json` is present, Cypien events are automatically forwarded to GA4.
 
 ---
 
-### React Native — npm / yarn
+### React Native — npm
 
-> **Not:** `@cypien/react-native-sdk` paketi yakında npm üzerinden yayınlanacaktır. Şu an için erken erişim almak üzere [iletişime geçin](#lisans).
+> **Note:** `@cypien/react-native-sdk` will be available on npm soon. Contact us for early access.
 
-Paket yayına girdikten sonra:
+Once published:
 
 ```bash
 npm install @cypien/react-native-sdk
-# veya
-yarn add @cypien/react-native-sdk
-```
-
-iOS için:
-
-```bash
+# then
 cd ios && pod install
 ```
 
 ---
 
-## İlk Kurulum
+## Setup
 
-SDK, uygulama ilk açıldığında **bir kez** başlatılır.
+Initialize the SDK once at app startup.
 
 ### iOS
 
@@ -176,7 +157,7 @@ struct MyApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
-                .cypienTriggers()          // Popup/banner otomatik gösterimi
+                .cypienTriggers()
                 .onOpenURL { url in
                     CypienSDK.shared.handleDeepLink(url)
                 }
@@ -190,26 +171,22 @@ struct MyApp: App {
 ```swift
 import CypienSDK
 
-@UIApplicationMain
-class AppDelegate: UIResponder, UIApplicationDelegate {
+func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+) -> Bool {
+    CypienSDK.shared.initialize(config: CypienConfig(
+        workspaceId: "YOUR_WORKSPACE_ID"
+    ))
+    return true
+}
 
-    func application(
-        _ application: UIApplication,
-        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-    ) -> Bool {
-        CypienSDK.shared.initialize(config: CypienConfig(
-            workspaceId: "YOUR_WORKSPACE_ID"
-        ))
-        return true
-    }
+func applicationDidBecomeActive(_ application: UIApplication) {
+    CypienSDK.shared.applicationDidBecomeActive()
+}
 
-    func applicationDidBecomeActive(_ application: UIApplication) {
-        CypienSDK.shared.applicationDidBecomeActive()
-    }
-
-    func applicationDidEnterBackground(_ application: UIApplication) {
-        CypienSDK.shared.applicationDidEnterBackground()
-    }
+func applicationDidEnterBackground(_ application: UIApplication) {
+    CypienSDK.shared.applicationDidEnterBackground()
 }
 ```
 
@@ -217,7 +194,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
 ### Android
 
-`Application` sınıfı oluşturun (yoksa):
+Create (or update) your `Application` class:
 
 ```kotlin
 import android.app.Application
@@ -235,19 +212,17 @@ class MyApplication : Application() {
 }
 ```
 
-`AndroidManifest.xml` dosyanızda tanımlayın:
+Register it in `AndroidManifest.xml`:
 
 ```xml
-<application
-    android:name=".MyApplication"
-    ...>
+<application android:name=".MyApplication" ...>
 ```
 
 ---
 
 ### React Native
 
-`index.js` veya `App.tsx` dosyanızın en üstüne ekleyin:
+At the top of `index.js` or `App.tsx`:
 
 ```ts
 import { initialize } from '@cypien/react-native-sdk'
@@ -257,24 +232,37 @@ initialize({ workspaceId: 'YOUR_WORKSPACE_ID' })
 
 ---
 
-## Sayfa Bazlı Entegrasyon
+## Analytics Account
 
-Her sayfada yapılması gerekenler özeti:
+To surface Cypien dimensions (interest segment, personalization score, content interactions) in your GA4 account, connect your analytics property before going live:
 
-| Sayfa | Zorunlu | Kişiselleştirme |
-|-------|---------|-----------------|
-| **Her Sayfa** | `trackScreen(path, title)` | — |
-| **Ana Sayfa** | `trackScreen("/")` | `fetchImage(tag:)` — dinamik banner |
-| **Kategori / Liste** | `trackScreen("/collections/slug")`, `viewItemList()` | — |
-| **Ürün Detay** | `trackScreen("/products/sku")`, `viewItem()` | `fetchDescription()`, `fetchProductImage()` |
-| **Sepet** | `trackScreen("/cart")`, `viewCart()` | — |
-| **Ödeme** | `trackScreen("/checkout")`, `beginCheckout()` | — |
-| **Satın Alma** | `purchase()` | — |
-| **Arama** | `trackScreen("/search")`, `trackSearch(query)` | — |
+1. Open [Cypien Dashboard](https://dashboard.cypien.ai)
+2. Go to **Settings → Analytics → Connect GA4**
+3. Sign in with Google — use an account with at least **Editor** access on the GA4 property
+4. Select the GA4 property to connect
+
+> Without this step, the SDK continues to collect and send events. However, Cypien-specific dimensions will not appear in GA4 reports.
 
 ---
 
-### Ana Sayfa
+## Page Integration
+
+Quick reference:
+
+| Page | Required | Personalization |
+|------|----------|-----------------|
+| **Every page** | `trackScreen(path, title)` | — |
+| **Home** | `trackScreen("/")` | `fetchImage(tag:)` — dynamic banner |
+| **Category / List** | `trackScreen("/collections/slug")`, `viewItemList()` | — |
+| **Product Detail** | `trackScreen("/products/sku")`, `viewItem()` | `fetchDescription()`, `fetchProductImage()` |
+| **Cart** | `trackScreen("/cart")`, `viewCart()` | — |
+| **Checkout** | `trackScreen("/checkout")`, `beginCheckout()` | — |
+| **Purchase** | `purchase()` | — |
+| **Search** | `trackScreen("/search")`, `trackSearch(query)` | — |
+
+---
+
+### Home
 
 <details>
 <summary><strong>iOS (SwiftUI)</strong></summary>
@@ -285,17 +273,15 @@ struct HomeView: View {
 
     var body: some View {
         ScrollView {
-            // Kişiselleştirilmiş kampanya banner'ı
             if let url = bannerUrl {
                 AsyncImage(url: url)
                     .frame(maxWidth: .infinity, height: 200)
                     .clipped()
             }
-
-            // Ürün listesi...
+            // Product list...
         }
         .onAppear {
-            CypienSDK.shared.trackScreen("/", title: "Ana Sayfa")
+            CypienSDK.shared.trackScreen("/", title: "Home")
         }
         .cypienImage(tag: "home_banner") { url, _ in
             bannerUrl = url
@@ -313,16 +299,14 @@ struct HomeView: View {
 @Composable
 fun HomeScreen() {
     LaunchedEffect(Unit) {
-        CypienSDK.trackScreen("/", "Ana Sayfa")
+        CypienSDK.trackScreen("/", "Home")
         CypienSDK.dynamicContent.evaluate("/")
         CypienSDK.triggers.evaluate("/")
     }
 
     Column {
-        // Kişiselleştirilmiş kampanya banner'ı
         CypienImageSlot(tag = "home_banner")
-
-        // Ürün listesi...
+        // Product list...
     }
 }
 ```
@@ -340,7 +324,7 @@ function HomeScreen() {
     const [bannerUrl, setBannerUrl] = useState<string | null>(null)
 
     useFocusEffect(useCallback(() => {
-        trackScreen('/', 'Ana Sayfa')
+        trackScreen('/', 'Home')
         content.fetchImage({ tag: 'home_banner' }, (result) => {
             if (result.type === 'image') setBannerUrl(result.url)
         })
@@ -351,7 +335,6 @@ function HomeScreen() {
             {bannerUrl && (
                 <Image source={{ uri: bannerUrl }} style={{ height: 200 }} resizeMode="cover" />
             )}
-            {/* Ürün listesi */}
         </ScrollView>
     )
 }
@@ -361,7 +344,7 @@ function HomeScreen() {
 
 ---
 
-### Kategori / Ürün Listesi
+### Category / List
 
 <details>
 <summary><strong>iOS (SwiftUI)</strong></summary>
@@ -406,10 +389,6 @@ fun CategoryScreen(category: Category, products: List<Product>) {
             listId = category.slug
         )
     }
-
-    LazyVerticalGrid(columns = GridCells.Fixed(2)) {
-        items(products) { ProductCard(product = it) }
-    }
 }
 ```
 
@@ -433,9 +412,9 @@ useFocusEffect(useCallback(() => {
 
 ---
 
-### Ürün Detay Sayfası
+### Product Detail
 
-En kritik entegrasyon noktası. Hem analytics olayları hem kişiselleştirilmiş içerik buradan çekilir.
+The primary personalization touchpoint. Fetches interest-matched descriptions and images alongside commerce tracking.
 
 <details>
 <summary><strong>iOS (SwiftUI)</strong></summary>
@@ -448,24 +427,19 @@ struct ProductDetailView: View {
 
     var body: some View {
         ScrollView {
-            // Görsel: kişiselleştirilmişse Cypien görseli, yoksa varsayılan
             AsyncImage(url: personalizedImageUrl ?? URL(string: product.imageUrl))
                 .frame(maxWidth: .infinity, height: 380)
                 .clipped()
 
             VStack(alignment: .leading, spacing: 12) {
                 Text(product.name).font(.title2.bold())
-                Text("₺\(product.price, specifier: "%.2f")").font(.title3)
-
-                // Açıklama: kişiselleştirilmişse Cypien açıklaması, yoksa varsayılan
                 Text(personalizedDesc ?? product.description)
-                    .font(.body)
                     .foregroundColor(.secondary)
 
-                Button("Sepete Ekle") {
+                Button("Add to Cart") {
                     CypienSDK.shared.commerce.addToCart(
                         item: product.toCypienItem(),
-                        currency: "TRY",
+                        currency: "USD",
                         value: product.price
                     )
                 }
@@ -477,22 +451,19 @@ struct ProductDetailView: View {
             CypienSDK.shared.trackScreen("/products/\(product.sku)", title: product.name)
             CypienSDK.shared.commerce.viewItem(
                 item: product.toCypienItem(),
-                currency: "TRY",
+                currency: "USD",
                 value: product.price
             )
         }
-        // Kişiselleştirilmiş açıklama
         .cypienDescription(sku: product.sku, category: product.category) { text in
             personalizedDesc = text
         }
-        // Kişiselleştirilmiş ürün görseli
         .cypienProductImage(sku: product.sku, category: product.category) { url in
             personalizedImageUrl = url
         }
     }
 }
 
-// MARK: — Yardımcı extension
 extension Product {
     func toCypienItem(quantity: Int = 1) -> CypienItem {
         CypienItem(
@@ -521,30 +492,16 @@ fun ProductDetailScreen(product: Product) {
     LaunchedEffect(product.sku) {
         val screenPath = "/products/${product.sku}"
         CypienSDK.trackScreen(screenPath, product.name)
-        CypienSDK.commerce.viewItem(product.toCypienItem(), "TRY", product.price)
+        CypienSDK.commerce.viewItem(product.toCypienItem(), "USD", product.price)
 
-        // Kişiselleştirilmiş açıklama
-        CypienSDK.content.fetchDescription(
-            sku = product.sku,
-            tag = "product_description",
-            category = product.category
-        )
+        CypienSDK.content.fetchDescription(product.sku, "product_description", product.category)
         CypienSDK.content.onContentReady("product_description") { result ->
-            if (result is CypienContentResult.Description) {
-                personalizedDesc = result.text
-            }
+            if (result is CypienContentResult.Description) personalizedDesc = result.text
         }
 
-        // Kişiselleştirilmiş görsel
-        CypienSDK.content.fetchProductImage(
-            sku = product.sku,
-            tag = "product_image",
-            category = product.category
-        )
+        CypienSDK.content.fetchProductImage(product.sku, "product_image", product.category)
         CypienSDK.content.onContentReady("product_image") { result ->
-            if (result is CypienContentResult.Image) {
-                personalizedImageUrl = result.url.toString()
-            }
+            if (result is CypienContentResult.Image) personalizedImageUrl = result.url.toString()
         }
     }
 
@@ -555,34 +512,21 @@ fun ProductDetailScreen(product: Product) {
             modifier = Modifier.fillMaxWidth().height(380.dp),
             contentScale = ContentScale.Crop
         )
-
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(text = product.name, style = MaterialTheme.typography.headlineSmall)
-            Text(text = "₺${product.price}", style = MaterialTheme.typography.titleMedium)
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(text = personalizedDesc ?: product.description)
-            Spacer(modifier = Modifier.height(16.dp))
-
+            Text(product.name, style = MaterialTheme.typography.headlineSmall)
+            Text(personalizedDesc ?: product.description)
+            Spacer(Modifier.height(16.dp))
             Button(
-                onClick = {
-                    CypienSDK.commerce.addToCart(product.toCypienItem(), "TRY", product.price)
-                },
+                onClick = { CypienSDK.commerce.addToCart(product.toCypienItem(), "USD", product.price) },
                 modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Sepete Ekle")
-            }
+            ) { Text("Add to Cart") }
         }
     }
 }
 
-// Yardımcı extension
 fun Product.toCypienItem(quantity: Int = 1) = CypienItem(
-    itemId = sku,
-    itemName = name,
-    itemCategory = category,
-    itemBrand = brand,
-    price = price,
-    quantity = quantity
+    itemId = sku, itemName = name, itemCategory = category,
+    itemBrand = brand, price = price, quantity = quantity
 )
 ```
 
@@ -600,9 +544,8 @@ function ProductDetailScreen({ route }) {
     const [personalizedImage, setPersonalizedImage] = useState<string | null>(null)
 
     useFocusEffect(useCallback(() => {
-        const screenPath = `/products/${product.sku}`
-        trackScreen(screenPath, product.name)
-        commerce.viewItem({ item: toCypienItem(product), currency: 'TRY', value: product.price })
+        trackScreen(`/products/${product.sku}`, product.name)
+        commerce.viewItem({ item: toCypienItem(product), currency: 'USD', value: product.price })
 
         content.fetchDescription(
             { sku: product.sku, tag: 'product_description', category: product.category },
@@ -622,18 +565,13 @@ function ProductDetailScreen({ route }) {
                 resizeMode="cover"
             />
             <View style={{ padding: 16 }}>
-                <Text style={styles.title}>{product.name}</Text>
-                <Text style={styles.price}>₺{product.price.toFixed(2)}</Text>
+                <Text>{product.name}</Text>
                 <Text>{personalizedDesc ?? product.description}</Text>
                 <Button
-                    title="Sepete Ekle"
-                    onPress={() =>
-                        commerce.addToCart({
-                            item: toCypienItem(product),
-                            currency: 'TRY',
-                            value: product.price,
-                        })
-                    }
+                    title="Add to Cart"
+                    onPress={() => commerce.addToCart({
+                        item: toCypienItem(product), currency: 'USD', value: product.price,
+                    })}
                 />
             </View>
         </ScrollView>
@@ -641,14 +579,8 @@ function ProductDetailScreen({ route }) {
 }
 
 function toCypienItem(product: Product, quantity = 1) {
-    return {
-        itemId: product.sku,
-        itemName: product.name,
-        itemCategory: product.category,
-        itemBrand: product.brand,
-        price: product.price,
-        quantity,
-    }
+    return { itemId: product.sku, itemName: product.name, itemCategory: product.category,
+             itemBrand: product.brand, price: product.price, quantity }
 }
 ```
 
@@ -656,17 +588,17 @@ function toCypienItem(product: Product, quantity = 1) {
 
 ---
 
-### Sepet
+### Cart
 
 <details>
-<summary><strong>iOS (SwiftUI)</strong></summary>
+<summary><strong>iOS</strong></summary>
 
 ```swift
 .onAppear {
-    CypienSDK.shared.trackScreen("/cart", title: "Sepet")
+    CypienSDK.shared.trackScreen("/cart", title: "Cart")
     CypienSDK.shared.commerce.viewCart(
         items: cartItems.map { $0.toCypienItem(quantity: $0.quantity) },
-        currency: "TRY",
+        currency: "USD",
         value: cartTotal
     )
 }
@@ -679,10 +611,10 @@ function toCypienItem(product: Product, quantity = 1) {
 
 ```kotlin
 LaunchedEffect(Unit) {
-    CypienSDK.trackScreen("/cart", "Sepet")
+    CypienSDK.trackScreen("/cart", "Cart")
     CypienSDK.commerce.viewCart(
         items = cartItems.map { it.toCypienItem(it.quantity) },
-        currency = "TRY",
+        currency = "USD",
         value = cartTotal
     )
 }
@@ -695,12 +627,8 @@ LaunchedEffect(Unit) {
 
 ```ts
 useFocusEffect(useCallback(() => {
-    trackScreen('/cart', 'Sepet')
-    commerce.viewCart({
-        items: cartItems.map((item) => toCypienItem(item.product, item.quantity)),
-        currency: 'TRY',
-        value: cartTotal,
-    })
+    trackScreen('/cart', 'Cart')
+    commerce.viewCart({ items: cartItems.map(toCypienItem), currency: 'USD', value: cartTotal })
 }, [cartItems]))
 ```
 
@@ -708,17 +636,17 @@ useFocusEffect(useCallback(() => {
 
 ---
 
-### Ödeme
+### Checkout
 
 <details>
-<summary><strong>iOS (SwiftUI)</strong></summary>
+<summary><strong>iOS</strong></summary>
 
 ```swift
 .onAppear {
-    CypienSDK.shared.trackScreen("/checkout", title: "Ödeme")
+    CypienSDK.shared.trackScreen("/checkout", title: "Checkout")
     CypienSDK.shared.commerce.beginCheckout(
         items: cartItems.map { $0.toCypienItem() },
-        currency: "TRY",
+        currency: "USD",
         value: cartTotal
     )
 }
@@ -731,10 +659,10 @@ useFocusEffect(useCallback(() => {
 
 ```kotlin
 LaunchedEffect(Unit) {
-    CypienSDK.trackScreen("/checkout", "Ödeme")
+    CypienSDK.trackScreen("/checkout", "Checkout")
     CypienSDK.commerce.beginCheckout(
         items = cartItems.map { it.toCypienItem() },
-        currency = "TRY",
+        currency = "USD",
         value = cartTotal
     )
 }
@@ -747,12 +675,8 @@ LaunchedEffect(Unit) {
 
 ```ts
 useFocusEffect(useCallback(() => {
-    trackScreen('/checkout', 'Ödeme')
-    commerce.beginCheckout({
-        items: cartItems.map(toCypienItem),
-        currency: 'TRY',
-        value: cartTotal,
-    })
+    trackScreen('/checkout', 'Checkout')
+    commerce.beginCheckout({ items: cartItems.map(toCypienItem), currency: 'USD', value: cartTotal })
 }, []))
 ```
 
@@ -760,16 +684,16 @@ useFocusEffect(useCallback(() => {
 
 ---
 
-### Satın Alma
+### Purchase
 
-Sipariş onay sayfasında veya ödeme başarılı callback'inde çağrılır.
+Call on the order confirmation screen or inside the payment success callback.
 
 ```swift
 // iOS
 CypienSDK.shared.commerce.purchase(
     transactionId: order.id,
     items: order.items.map { $0.toCypienItem(quantity: $0.quantity) },
-    currency: "TRY",
+    currency: "USD",
     value: order.total,
     tax: order.tax,
     shipping: order.shippingCost
@@ -781,7 +705,7 @@ CypienSDK.shared.commerce.purchase(
 CypienSDK.commerce.purchase(
     transactionId = order.id,
     items = order.items.map { it.toCypienItem(it.quantity) },
-    currency = "TRY",
+    currency = "USD",
     value = order.total,
     tax = order.tax,
     shipping = order.shippingCost
@@ -793,7 +717,7 @@ CypienSDK.commerce.purchase(
 commerce.purchase({
     transactionId: order.id,
     items: order.items.map((i) => toCypienItem(i.product, i.quantity)),
-    currency: 'TRY',
+    currency: 'USD',
     value: order.total,
     tax: order.tax,
     shipping: order.shippingCost,
@@ -802,116 +726,102 @@ commerce.purchase({
 
 ---
 
-### Arama
+### Search
 
 ```swift
 // iOS
-CypienSDK.shared.trackScreen("/search", title: "Arama")
+CypienSDK.shared.trackScreen("/search", title: "Search")
 CypienSDK.shared.trackSearch(query)
 ```
 
 ```kotlin
 // Android
-CypienSDK.trackScreen("/search", "Arama")
+CypienSDK.trackScreen("/search", "Search")
 CypienSDK.trackSearch(query)
 ```
 
 ```ts
 // React Native
-trackScreen('/search', 'Arama')
+trackScreen('/search', 'Search')
 trackSearch(query)
 ```
 
 ---
 
-## Kullanıcı Yönetimi
+## User Management
 
-Kullanıcı girişi ve çıkışında SDK'yı bilgilendirin. Bu, anonim ile kayıtlı kullanıcı verilerini doğru şekilde birleştirir.
+Identify users on login and clear their identity on logout. This correctly merges anonymous and authenticated event streams.
 
 ```swift
-// iOS — Giriş sonrası
+// iOS
 CypienSDK.shared.setUserId("user-123")
-CypienSDK.shared.setUserProperties([
-    "plan": "premium",
-    "city": "Istanbul"
-])
+CypienSDK.shared.setUserProperties(["plan": "premium", "country": "US"])
 
-// Çıkış sonrası
+// On logout
 CypienSDK.shared.resetUser()
 ```
 
 ```kotlin
-// Android — Giriş sonrası
+// Android
 CypienSDK.setUserId("user-123")
-CypienSDK.setUserProperties(mapOf("plan" to "premium", "city" to "Istanbul"))
+CypienSDK.setUserProperties(mapOf("plan" to "premium", "country" to "US"))
 
-// Çıkış sonrası
+// On logout
 CypienSDK.resetUser()
 ```
 
 ```ts
-// React Native — Giriş sonrası
+// React Native
 setUserId('user-123')
-setUserProperties({ plan: 'premium', city: 'Istanbul' })
-
-// Çıkış sonrası
-resetUser()
+setUserProperties({ plan: 'premium', country: 'US' })
+resetUser() // on logout
 ```
 
 ---
 
-## Kişiselleştirme
+## Personalization
 
-SDK, kullanıcıyı otomatik olarak bir ilgi segmentine atar. Ürün detay sayfalarında `fetchDescription` ve `fetchProductImage` çağrıldığında bu ilgiye göre filtrelenmiş içerik döner.
+The SDK automatically assigns an interest segment based on browsing behavior. Calling `fetchDescription` or `fetchProductImage` returns content filtered by that segment.
 
-### İlgi Callback'i
+### Interest Updates
 
 ```swift
-// iOS — İlgi değişimini dinle (uygulama genelinde, bir kez kaydet)
+// iOS — register once at app start
 CypienSDK.shared.onInterestUpdated { interest in
-    // interest: "sport", "electronics", "home" gibi değerler
-    print("Kullanıcı ilgisi: \(interest ?? "belirsiz")")
+    // "sport", "electronics", "home", etc.
 }
 
-// Anlık ilgi
 let currentInterest = CypienSDK.shared.currentInterest
 ```
 
 ```kotlin
 // Android
-CypienSDK.onInterestUpdated { interest ->
-    Log.d("Cypien", "İlgi: $interest")
-}
+CypienSDK.onInterestUpdated { interest -> }
 ```
 
-### İçerik Sonuç Tipleri
+### Content Result Types
 
 ```swift
-// CypienContentResult
 switch result {
-case .description(let text):
-    // Metin içerik
-case .image(let url, let link):
-    // url: görsel URL, link: tıklandığında gidilecek URL (opsiyonel)
-case .empty:
-    // Bu kullanıcı için içerik tanımlanmamış — varsayılan içeriği gösterin
-case .error(let error):
-    // Ağ hatası — varsayılan içeriği gösterin
+case .description(let text):    // Text content
+case .image(let url, let link): // Image URL + optional click-through link
+case .empty:                    // No content defined — show default
+case .error(let error):         // Network failure — show default
 }
 ```
 
 ---
 
-## Trigger ve Dinamik İçerik
+## Triggers & Dynamic Content
 
-### Triggerlar (Popup / Banner / Toast / Bottom Sheet)
+### Triggers (Popup / Banner / Toast / Bottom Sheet)
 
-Tetikleyiciler kullanıcı davranışına ve kurallara göre otomatik olarak devreye girer.
+Triggers fire automatically based on user behavior and rules defined in the dashboard.
 
-**iOS:** `ContentView`'a `.cypienTriggers()` modifier'ı eklemeniz yeterlidir — popup ve banner'lar otomatik gösterilir.
+**iOS:** Add `.cypienTriggers()` to your root view — popups and banners display automatically.
 
 ```kotlin
-// Android — Callback kayıt + değerlendirme
+// Android
 CypienSDK.triggers.onTrigger { event ->
     when (event.type) {
         "popup"       -> showPopupDialog(event.content)
@@ -921,55 +831,46 @@ CypienSDK.triggers.onTrigger { event ->
     }
 }
 
-// Her sayfada tetikleyicileri değerlendir
 CypienSDK.triggers.evaluate(forScreen = "/products/sku-123")
 ```
 
-### Dinamik İçerik (Göster / Gizle / Değiştir)
+### Dynamic Content (Show / Hide / Replace)
 
 ```swift
-// iOS — Uygulama genelinde bir kez kaydet
+// iOS — register once at app start
 CypienSDK.shared.dynamicContent.onAction { action in
     DispatchQueue.main.async {
         switch action {
-        case .show(let tag, let content):
-            // tag'a göre UI elementini göster
-        case .hide(let tag):
-            // tag'a göre UI elementini gizle
-        case .replace(let tag, let content):
-            // tag'a göre içeriği güncelle
+        case .show(let tag, let content):   // show UI element for tag
+        case .hide(let tag):                // hide UI element for tag
+        case .replace(let tag, let content): // update content for tag
         }
     }
 }
 
-// Her sayfada dinamik içerikleri değerlendir
 CypienSDK.shared.dynamicContent.evaluate(forScreen: "/")
 ```
 
 ---
 
-## Debug ve Test
+## Debug & Testing
 
 ```swift
-// iOS — Geliştirme sırasında
+// iOS — development config
 CypienSDK.shared.initialize(config: CypienConfig(
     workspaceId: "YOUR_WORKSPACE_ID",
-    debugMode: true,       // Konsol loglarını etkinleştir
-    emitInterval: 5.0      // Test için hızlı batch (5 saniye)
+    debugMode: true,      // Enable console logging
+    emitInterval: 5.0     // Flush every 5s instead of 15s
 ))
 
-// Test için ilgi segmentini zorla
+// Force a specific interest segment
 CypienSDK.shared.debug.setInterestOverride(interest: "sport", durationDays: 1)
 
-// Event buffer'ı hemen gönder
+// Flush the event buffer immediately
 CypienSDK.shared.debug.forceEmit()
 
-// Backend'den güncel ilgiyi çek
+// Fetch the current assigned interest from the backend
 let interest = await CypienSDK.shared.debug.fetchInterest()
-
-// Mevcut segmenti görüntüle
-let segment = CypienSDK.shared.debug.currentSegment
-// QUICK_SCANNER | SIMPLE_VISITOR | DETAIL_ORIENTED
 ```
 
 ```kotlin
@@ -978,17 +879,17 @@ CypienSDK.debug.setInterestOverride("sport", durationDays = 1)
 CypienSDK.debug.forceEmit()
 ```
 
-> **Üretim ortamında** `debugMode: false` ve `emitInterval: 15.0` (varsayılan) kullanın.
+> Use `debugMode: false` and the default `emitInterval: 15.0` in production.
 
 ---
 
-## Gizlilik / GDPR
+## Privacy / GDPR
 
 ```swift
 // iOS
-CypienSDK.shared.optOut()          // İzlemeyi durdur (oturum boyunca kalıcı)
-CypienSDK.shared.optIn()           // İzlemeyi yeniden başlat
-CypienSDK.shared.deleteUserData()  // Tüm kullanıcı verisini sil (GDPR Madde 17)
+CypienSDK.shared.optOut()          // Stop all tracking
+CypienSDK.shared.optIn()           // Resume tracking
+CypienSDK.shared.deleteUserData()  // Erase all user data (GDPR Art. 17)
 ```
 
 ```kotlin
@@ -1007,80 +908,79 @@ deleteUserData()
 
 ---
 
-## Nasıl Çalışır
+## How It Works
 
 ```
 1. SDK Init
-   └─ Workspace ayarları çekilir: trigger kuralları, içerik slotları, ilgi hiyerarşisi
+   └─ Fetches workspace settings: trigger rules, content slots, interest hierarchy
 
-2. Kullanıcı Davranışı Toplanır
+2. Behavioral Data Collection
    └─ trackScreen(), commerce.viewItem(), addToCart(), trackSearch() ...
-      Olaylar bellekte biriktilir (event buffer)
+      Events are buffered in memory
 
-3. Event Batch Gönderimi (her 15 sn)
-   └─ Cypien backend'ine POST /v1/events
-   └─ Firebase GA4'e iletim (opsiyonel, varsa)
+3. Batch Emission (every 15s)
+   └─ POST /v1/events → Cypien backend
+   └─ Forwarded to Firebase GA4 (if available)
 
-4. İlgi Belirlenir (backend)
-   └─ Kullanıcının gezinme örüntüsü analiz edilir
-   └─ İlgi segmenti atanır: "sport", "electronics", vb.
+4. Interest Assignment (backend)
+   └─ Browsing patterns are analyzed
+   └─ User is assigned an interest segment
 
-5. Kişiselleştirme İsteği
-   └─ Ürün detay sayfası açıldığında fetchDescription() / fetchProductImage()
-   └─ Backend kullanıcının ilgisine göre filtrelenmiş içerik döner
+5. Personalization Request
+   └─ fetchDescription() / fetchProductImage() on product detail page
+   └─ Backend returns content filtered by the user's interest
 
-6. İçerik Gösterilir
-   └─ Ürün açıklaması ve/veya görseli kişiselleştirilmiş versiyonla değiştirilir
+6. Content Rendered
+   └─ Product description and/or image replaced with personalized version
 ```
 
 ---
 
-## Yapılandırma
+## Configuration
 
 ```swift
-// iOS — Tüm seçenekler
 CypienConfig(
-    workspaceId: "YOUR_WORKSPACE_ID",   // Zorunlu
-    apiKey: "",                          // Opsiyonel (gelecekte kullanım için)
-    environment: .production,            // .production | .staging | .custom(url:)
-    debugMode: false,                    // Konsol logları
-    emitInterval: 15.0,                  // Event batch aralığı (saniye)
-    emitMode: .dual                      // .dual | .ga4Only | .backendOnly
+    workspaceId: "YOUR_WORKSPACE_ID",  // Required
+    apiKey: "",                         // Optional (reserved for future use)
+    environment: .production,           // .production | .staging | .custom(url:)
+    debugMode: false,
+    emitInterval: 15.0,                 // Seconds between batch sends
+    emitMode: .dual                     // .dual | .ga4Only | .backendOnly
 )
 ```
 
-| Parametre | Varsayılan | Açıklama |
-|-----------|-----------|---------|
-| `workspaceId` | — | **Zorunlu.** Cypien dashboard'dan alınan ID |
-| `debugMode` | `false` | Konsol loglarını etkinleştirir |
-| `emitInterval` | `15.0` | Saniye cinsinden batch gönderim aralığı |
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `workspaceId` | — | **Required.** Obtained from Cypien Dashboard |
+| `debugMode` | `false` | Enables verbose console logging |
+| `emitInterval` | `15.0` | Seconds between event batch sends |
 | `emitMode` | `.dual` | `dual`: GA4 + backend, `ga4Only`, `backendOnly` |
-| `environment` | `.production` | Hangi ortama bağlanılacağı |
+| `environment` | `.production` | Target environment |
 
 ---
 
-## API Referansı
+## API Reference
 
-### Çekirdek
+### Core
 
-| Metot | Açıklama |
-|-------|---------|
-| `initialize(config:)` | SDK'yı başlat |
-| `trackScreen(_ path:title:params:)` | Ekran görüntülemesini kaydet |
-| `trackSearch(_ query:params:)` | Arama sorgusunu kaydet |
-| `track(event:parameters:)` | Özel GA4 standardı olay gönder |
-| `setUserId(_)` | Kullanıcıyı tanımla |
-| `resetUser()` | Kullanıcı kimliğini temizle (çıkış) |
-| `setUserProperties(_)` | Kalıcı kullanıcı özellikleri tanımla |
-| `handleDeepLink(_)` | Deep link işle, UTM parametrelerini yakala |
-| `optOut()` | İzlemeyi durdur |
-| `optIn()` | İzlemeyi yeniden başlat |
-| `deleteUserData()` | Tüm kullanıcı verisini sil |
+| Method | Description |
+|--------|-------------|
+| `initialize(config:)` | Initialize the SDK |
+| `trackScreen(_ path:title:params:)` | Record a screen view |
+| `trackSearch(_ query:params:)` | Record a search query |
+| `track(event:parameters:)` | Send a custom GA4 event |
+| `setUserId(_)` | Identify the current user |
+| `resetUser()` | Clear user identity (logout) |
+| `setUserProperties(_)` | Set persistent user properties |
+| `handleDeepLink(_)` | Process a deep link and capture UTM parameters |
+| `optOut()` | Stop all tracking |
+| `optIn()` | Resume tracking |
+| `deleteUserData()` | Erase all user data |
 
-### E-Ticaret (`commerce`)
+### Commerce (`commerce`)
 
-| Metot | GA4 Olayı |
-|-------|----------|
+| Method | GA4 Event |
+|--------|-----------|
 | `viewItem(item:currency:value:)` | `view_item` |
 | `viewItemList(items:listName:listId:)` | `view_item_list` |
 | `selectItem(item:listName:)` | `select_item` |
@@ -1092,63 +992,55 @@ CypienConfig(
 | `addPaymentInfo(items:currency:value:paymentType:)` | `add_payment_info` |
 | `purchase(transactionId:items:currency:value:tax:shipping:coupon:)` | `purchase` |
 
-### İçerik (`content`)
+### Content (`content`)
 
-| Metot | Açıklama |
-|-------|---------|
-| `fetchDescription(sku:tag:category:lang:)` | Kişiselleştirilmiş ürün açıklaması |
-| `fetchProductImage(sku:tag:category:lang:)` | Kişiselleştirilmiş ürün görseli |
-| `fetchImage(tag:lang:)` | Dinamik kampanya / banner görseli |
-| `onContentReady(tag:callback:)` | İçerik hazır olduğunda callback |
+| Method | Description |
+|--------|-------------|
+| `fetchDescription(sku:tag:category:lang:)` | Fetch a personalized product description |
+| `fetchProductImage(sku:tag:category:lang:)` | Fetch a personalized product image |
+| `fetchImage(tag:lang:)` | Fetch a dynamic campaign / banner image |
+| `onContentReady(tag:callback:)` | Register a callback for when content is ready |
 
-### iOS SwiftUI Modifier'ları
+### iOS SwiftUI Modifiers
 
-| Modifier | Açıklama |
-|----------|---------|
-| `.cypienDescription(sku:category:) { text in }` | Ürün açıklaması callback |
-| `.cypienProductImage(sku:category:) { url in }` | Ürün görseli callback |
-| `.cypienImage(tag:) { url, link in }` | Dinamik görsel callback |
-| `.cypienTriggers()` | Popup/banner otomatik gösterimi |
+| Modifier | Description |
+|----------|-------------|
+| `.cypienDescription(sku:category:) { text in }` | Product description callback |
+| `.cypienProductImage(sku:category:) { url in }` | Product image callback |
+| `.cypienImage(tag:) { url, link in }` | Dynamic image callback |
+| `.cypienTriggers()` | Auto-display popups and banners |
 
 ### CypienItem
 
 ```swift
 CypienItem(
-    itemId: "SKU-001",          // Zorunlu: ürün kodu
-    itemName: "Ürün Adı",
-    itemCategory: "Kategori",
-    itemBrand: "Marka",
-    price: 299.90,
+    itemId: "SKU-001",          // Required
+    itemName: "Product Name",
+    itemCategory: "Category",
+    itemBrand: "Brand",
+    price: 49.99,
     quantity: 1,
-    currency: "TRY",
-    discount: 50.0,
-    index: 0,                   // Listedeki sıra
-    itemListName: "Öne Çıkanlar"
+    currency: "USD",
+    discount: 5.0,
+    index: 0,
+    itemListName: "Featured"
 )
 ```
 
-### Gizlilik
-
-| Metot | Açıklama |
-|-------|---------|
-| `optOut()` | İzlemeyi durdur |
-| `optIn()` | İzlemeyi yeniden başlat |
-| `deleteUserData()` | Tüm kullanıcı verisini sil |
-
 ---
 
-## Proje Yapısı
+## Project Structure
 
 ```
 cypien-mobile-sdk/
 ├── ios/Sources/CypienSDK/
-│   ├── Core/           # CypienSDK, CypienConfig, modeller
-│   ├── Content/        # İçerik yönetimi (açıklama, görsel)
-│   ├── Managers/       # Session, ilgi, deep link, ekran yönetimi
-│   ├── Emitters/       # Event emission, GA4 köprüsü
-│   ├── Processors/     # Segment/pattern hesaplama
-│   ├── Trackers/       # Dokunma, kaydırma, form takibi
-│   └── SwiftUI/        # View modifier'ları
+│   ├── Core/           # CypienSDK, CypienConfig, models
+│   ├── Content/        # Content management (description, image)
+│   ├── Managers/       # Session, interest, deep link, screen
+│   ├── Emitters/       # Event emission, GA4 bridge
+│   ├── Processors/     # Segment and pattern calculation
+│   ├── Trackers/       # Touch, scroll, form tracking
+│   └── SwiftUI/        # View modifiers
 ├── android/            # Android SDK (Kotlin)
 ├── react-native/       # React Native wrapper (TypeScript)
 └── flutter/            # Flutter wrapper
@@ -1156,6 +1048,6 @@ cypien-mobile-sdk/
 
 ---
 
-## Lisans
+## License
 
-MIT © Cypien AI
+MIT © [Cypien AI](https://cypien.ai)
