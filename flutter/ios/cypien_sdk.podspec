@@ -5,7 +5,7 @@ Pod::Spec.new do |s|
   s.description      = 'Flutter MethodChannel bridge to the native Cypien iOS SDK.'
   s.homepage         = 'https://cypien.io'
   s.license          = { :type => 'MIT' }
-  s.author           = { 'Cypien' => 'sdk@cypien.io' }
+  s.author           = { 'Cypien' => 'developer@cypien.ai' }
   s.source           = { :path => '.' }
   s.source_files     = 'Classes/**/*.swift'
   s.dependency 'Flutter'

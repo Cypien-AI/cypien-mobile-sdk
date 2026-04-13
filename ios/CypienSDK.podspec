@@ -11,7 +11,7 @@ Pod::Spec.new do |s|
 
   s.homepage         = 'https://github.com/Cypien-AI/cypien-mobile-sdk'
   s.license          = { :type => 'MIT', :file => '../LICENSE' }
-  s.author           = { 'Cypien' => 'sdk@cypien.io' }
+  s.author           = { 'Cypien' => 'developer@cypien.ai' }
   s.source           = {
     :git => 'https://github.com/Cypien-AI/cypien-mobile-sdk.git',
     :tag => "v#{s.version}"

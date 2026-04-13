@@ -86,12 +86,12 @@ afterEvaluate {
                 pom {
                     name        = 'Cypien SDK Android'
                     description = 'Client-side CRO SDK for Android'
-                    url         = 'https://github.com/cypien/mobile-sdk'
+                    url         = 'https://github.com/Cypien-AI/cypien-mobile-sdk'
                     licenses {
                         license { name = 'MIT'; url = 'https://opensource.org/licenses/MIT' }
                     }
                     developers {
-                        developer { id = 'cypien'; name = 'Cypien'; email = 'sdk@cypien.io' }
+                        developer { id = 'cypien'; name = 'Cypien'; email = 'developer@cypien.ai' }
                     }
                 }
             }
@@ -99,7 +99,7 @@ afterEvaluate {
         repositories {
             maven {
                 name = 'GitHubPackages'
-                url  = uri('https://maven.pkg.github.com/cypien/mobile-sdk')
+                url  = uri('https://maven.pkg.github.com/Cypien-AI/cypien-mobile-sdk')
                 credentials {
                     username = project.findProperty('githubUser') ?: System.getenv('GITHUB_ACTOR')
                     password = project.findProperty('githubToken') ?: System.getenv('GITHUB_TOKEN')

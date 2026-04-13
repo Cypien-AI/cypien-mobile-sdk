@@ -100,7 +100,9 @@ targets: [
 
 ### Android — Gradle
 
-`settings.gradle` dosyanıza Maven repository ekleyin:
+> **Not:** Android paketi yakında GitHub Packages üzerinden yayınlanacaktır (`https://maven.pkg.github.com/Cypien-AI/cypien-mobile-sdk`). Paket yayına girdiğinde bu bölüm güncellenecektir. Şu an için erken erişim almak üzere [iletişime geçin](#lisans).
+
+Paket yayına girdikten sonra `settings.gradle` dosyanıza ekleyin:
 
 ```gradle
 dependencyResolutionManagement {
@@ -120,7 +122,7 @@ dependencyResolutionManagement {
 }
 ```
 
-`app/build.gradle` dosyanıza bağımlılığı ekleyin:
+`app/build.gradle` dosyanıza:
 
 ```gradle
 dependencies {
@@ -133,6 +135,10 @@ dependencies {
 ---
 
 ### React Native — npm / yarn
+
+> **Not:** `@cypien/react-native-sdk` paketi yakında npm üzerinden yayınlanacaktır. Şu an için erken erişim almak üzere [iletişime geçin](#lisans).
+
+Paket yayına girdikten sonra:
 
 ```bash
 npm install @cypien/react-native-sdk

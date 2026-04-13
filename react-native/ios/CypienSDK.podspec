@@ -3,7 +3,7 @@ Pod::Spec.new do |s|
   s.version      = '1.0.0'
   s.summary      = 'Cypien CRO SDK — React Native bridge'
   s.license      = 'MIT'
-  s.author       = { 'Cypien' => 'sdk@cypien.io' }
+  s.author       = { 'Cypien' => 'developer@cypien.ai' }
   s.source       = { :path => '.' }
   s.platform     = :ios, '13.0'
 
