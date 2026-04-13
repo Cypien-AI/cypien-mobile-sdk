@@ -230,9 +230,8 @@ internal class InterestManager(
     // MARK: - Network
 
     /**
-     * Fetch from: GET {baseURL}/script/user/insterest-data/{userId}
+     * Fetch from: GET {workspaceBaseURL}/script/mobile/interest/{userId}?workspaceId={workspaceId}
      * Response: { "audience": "interest_id" }
-     * Note: "insterest" typo matches web endpoint.
      */
     private suspend fun fetchFromServer(): String? {
         if (isFetching) return null
@@ -241,7 +240,9 @@ internal class InterestManager(
         return try {
             withContext(Dispatchers.IO) {
                 val userId = storage.getOrCreateUserId()
-                val url = URL("$baseURL/script/user/insterest-data/$userId")
+                val workspaceId = CypienSDK.config?.workspaceId
+                val wsBaseURL = CypienSDK.config?.workspaceBaseURL?.toString() ?: baseURL
+                val url = URL("$wsBaseURL/script/mobile/interest/$userId?workspaceId=$workspaceId")
                 val conn = url.openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
                 conn.setRequestProperty("Content-Type", "application/json")

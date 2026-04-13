@@ -28,7 +28,35 @@ struct CypienDescriptionModifier: ViewModifier {
     }
 }
 
-// MARK: - Image Modifier
+// MARK: - Product Image Modifier
+
+struct CypienProductImageModifier: ViewModifier {
+    let sku: String
+    let tag: String
+    let category: String?
+    let lang: String?
+    let onResult: (URL) -> Void
+
+    func body(content: Content) -> some View {
+        content.onAppear { fetch() }
+    }
+
+    private func fetch() {
+        let tagToUse = tag.isEmpty ? "product_image" : tag
+        CypienSDK.shared.content.onContentReady(tag: tagToUse) { result in
+            if case .image(let url, _) = result {
+                DispatchQueue.main.async { onResult(url) }
+            }
+        }
+        Task.detached(priority: .utility) {
+            await CypienSDK.shared.contentManager?.fetchProductImage(
+                sku: sku, tag: tagToUse, category: category, lang: lang
+            )
+        }
+    }
+}
+
+// MARK: - Dynamic Image Modifier
 
 struct CypienImageModifier: ViewModifier {
     let tag: String
@@ -62,6 +90,18 @@ public extension View {
         onResult: @escaping (String) -> Void
     ) -> some View {
         modifier(CypienDescriptionModifier(
+            sku: sku, tag: tag, category: category, lang: lang, onResult: onResult
+        ))
+    }
+
+    func cypienProductImage(
+        sku: String,
+        tag: String = "product_image",
+        category: String? = nil,
+        lang: String? = nil,
+        onResult: @escaping (URL) -> Void
+    ) -> some View {
+        modifier(CypienProductImageModifier(
             sku: sku, tag: tag, category: category, lang: lang, onResult: onResult
         ))
     }

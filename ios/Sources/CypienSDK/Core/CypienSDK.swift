@@ -539,6 +539,19 @@ public struct CypienContentAPI {
         }
     }
 
+    /// Fetch a personalized product image for a product.
+    ///
+    /// - Parameters:
+    ///   - sku: Product SKU identifier
+    ///   - tag: Content slot tag for callback delivery
+    ///   - category: Product category (optional)
+    ///   - lang: Language code (optional)
+    public func fetchProductImage(sku: String, tag: String, category: String? = nil, lang: String? = nil) {
+        Task.detached(priority: .utility) { [weak sdk] in
+            await sdk?.contentManager?.fetchProductImage(sku: sku, tag: tag, category: category, lang: lang)
+        }
+    }
+
     /// Fetch a dynamic image for a content slot.
     ///
     /// - Parameters:
@@ -570,6 +583,29 @@ public struct CypienContentAPI {
         }
         Task.detached(priority: .utility) { [weak sdk] in
             await sdk?.contentManager?.fetchDescription(sku: sku, tag: tag, category: category, lang: lang)
+        }
+    }
+
+    /// Register + fetch personalized product image in one call.
+    /// Shorthand for `onContentReady` + `fetchProductImage`.
+    ///
+    /// ```swift
+    /// CypienSDK.shared.content.bindProductImage(sku: product.sku, tag: "product_image") { result in
+    ///     if case .image(let url, _) = result { self.imageUrl = url }
+    /// }
+    /// ```
+    public func bindProductImage(
+        sku: String,
+        tag: String = "product_image",
+        category: String? = nil,
+        lang: String? = nil,
+        callback: @escaping (CypienContentResult) -> Void
+    ) {
+        sdk?.contentManager?.onContentReady(tag: tag) { result in
+            DispatchQueue.main.async { callback(result) }
+        }
+        Task.detached(priority: .utility) { [weak sdk] in
+            await sdk?.contentManager?.fetchProductImage(sku: sku, tag: tag, category: category, lang: lang)
         }
     }
 

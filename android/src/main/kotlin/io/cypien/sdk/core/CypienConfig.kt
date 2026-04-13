@@ -56,6 +56,14 @@ data class CypienConfig(
     /** Endpoint URL — derived from environment. Can be overridden for custom/local setups. */
     val endpointURL: URL = environment.trackURL,
 
+    /**
+     * Optional separate base URL for workspace settings (mobile-settings endpoint).
+     * When set, the SDK fetches WorkspaceSettings from this URL instead of deriving
+     * it from endpointURL. Useful when the settings API is on a different host
+     * than the event tracking endpoint.
+     */
+    val workspaceBaseURL: URL? = null,
+
     /** Pre-loaded workspace settings. Pass null (default) to fetch from backend automatically. */
     val workspaceSettings: CypienWorkspaceSettings? = null,
 

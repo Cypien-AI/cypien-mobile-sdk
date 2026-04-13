@@ -146,7 +146,101 @@ internal final class ContentManager {
         }
     }
 
-    // MARK: - Image Fetch
+    // MARK: - Product Image Fetch
+
+    /// Fetch a personalized product image for a product.
+    ///
+    /// Endpoint: `GET /script/mobile/image/{sku}/{segment}/{interest}/{category}?workspaceId=X&subInterests=X,Y`
+    /// Response: `{ "imageUrl": "https://..." }`
+    ///
+    /// Mirrors `fetchDescription` but returns an image URL from ProductImageVariant.
+    ///
+    /// - Parameters:
+    ///   - sku: Product SKU identifier
+    ///   - tag: Content slot tag (for callback delivery)
+    ///   - category: Product category (optional, defaults to "none")
+    ///   - lang: Language code (optional)
+    func fetchProductImage(
+        sku: String,
+        tag: String,
+        category: String? = nil,
+        lang: String? = nil
+    ) async {
+        let sdk = CypienSDK.shared
+        await sdk.interestManager?.waitUntilReady()
+        let interest = sdk.interestManager?.effectiveInterest ?? "-1"
+        let segment = ProcessorManager.shared.latestSegment?.dominantSegment.rawValue ?? "NONE"
+        let subInterests = sdk.interestManager?.subInterests ?? []
+        let cat = category ?? "none"
+
+        let cleanSku = sku.contains(" ") ? String(sku.split(separator: " ").first ?? Substring(sku)) : sku
+
+        let wsBaseURL = sdk.config?.workspaceBaseURL ?? baseURL
+        var comps = URLComponents(url: wsBaseURL, resolvingAgainstBaseURL: false)
+        comps?.path = "/script/mobile/image/\(cleanSku)/\(segment)/\(interest)/\(cat)"
+
+        var queryItems: [URLQueryItem] = [
+            URLQueryItem(name: "workspaceId", value: workspaceId)
+        ]
+        if let lang = lang, lang.count > 1 {
+            queryItems.append(URLQueryItem(name: "lang", value: lang))
+        }
+        if !subInterests.isEmpty {
+            queryItems.append(URLQueryItem(name: "subInterests", value: subInterests.joined(separator: ",")))
+        }
+        comps?.queryItems = queryItems
+
+        guard let url = comps?.url else {
+            deliverResult(tag: tag, result: .error(CypienContentError.invalidResponse))
+            return
+        }
+
+        sdk.log("[ContentManager] → GET \(url.absoluteString) [product-image] interest=\(interest) segment=\(segment)")
+
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.httpMethod = "GET"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard statusCode == 200 else {
+                let body = String(data: data, encoding: .utf8) ?? ""
+                sdk.log("[ContentManager] product-image HTTP \(statusCode) for sku=\(cleanSku) body=\(body.prefix(200))")
+                deliverResult(tag: tag, result: .empty)
+                return
+            }
+
+            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if let imgUrlStr = json?["imageUrl"] as? String, !imgUrlStr.isEmpty, let imgUrl = URL(string: imgUrlStr) {
+                deliverResult(tag: tag, result: .image(url: imgUrl, link: nil))
+
+                let interestName = sdk.workspaceSettings.interestHierarchy?.interests.first {
+                    ($0.secondId != nil && String($0.secondId!) == interest) || $0.id == interest
+                }?.name
+                let segmentFinal = ProcessorManager.shared.latestSegment?.dominantSegment.rawValue ?? ""
+                let workspace = sdk.workspaceSettings.workspaceSpace ?? sdk.config?.workspaceId ?? ""
+                sdk.track(event: "cypien_content_served", parameters: [
+                    "content_module": "product_image",
+                    "product_description_interest_id": interest,
+                    "product_description_interest": interestName ?? "",
+                    "cypien_workspace": workspace,
+                    "cypien_segment": segmentFinal
+                ])
+
+                sdk.log("[ContentManager] Product image served: sku=\(cleanSku) interest=\(interest)(\(interestName ?? "?")) url=\(imgUrlStr.prefix(80))")
+            } else {
+                sdk.log("[ContentManager] Empty product image for sku=\(cleanSku)")
+                deliverResult(tag: tag, result: .empty)
+            }
+        } catch {
+            sdk.log("[ContentManager] product-image error: \(error.localizedDescription)")
+            deliverResult(tag: tag, result: .error(CypienContentError.networkError(error.localizedDescription)))
+        }
+    }
+
+    // MARK: - Dynamic Image Fetch
 
     /// Fetch a dynamic image for a content slot.
     ///
@@ -246,6 +340,9 @@ internal final class ContentManager {
                 switch slotConfig.type.lowercased() {
                 case "description":
                     // Description needs SKU — developer must call fetchDescription manually
+                    break
+                case "product_image":
+                    // Product image needs SKU — developer must call fetchProductImage manually
                     break
                 case "dynamic_image":
                     await self?.fetchImage(tag: tag)

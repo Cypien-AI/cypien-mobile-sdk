@@ -80,17 +80,16 @@ internal class ContentManager(config: CypienConfig) {
         // SKU sanitization (mirrors web)
         val cleanSku = if (sku.contains(" ")) sku.split(" ").first() else sku
 
-        // Build URL
-        val urlBuilder = StringBuilder("$baseURL/script/description/$cleanSku/$segment/$interest/$cat")
-        val params = mutableListOf<String>()
+        // Build URL using workspaceBaseURL if available
+        val wsBaseURL = CypienSDK.config?.workspaceBaseURL?.toString() ?: baseURL
+        val urlBuilder = StringBuilder("$wsBaseURL/script/mobile/description/$cleanSku/$segment/$interest/$cat?workspaceId=$workspaceId")
+
+        // Add optional query params
         if (lang != null && lang.length > 1) {
-            params.add("lang=${java.net.URLEncoder.encode(lang, "UTF-8")}")
+            urlBuilder.append("&lang=${java.net.URLEncoder.encode(lang, "UTF-8")}")
         }
         if (subInterests.isNotEmpty()) {
-            params.add("subInterests=${subInterests.joinToString(",")}")
-        }
-        if (params.isNotEmpty()) {
-            urlBuilder.append("?${params.joinToString("&")}")
+            urlBuilder.append("&subInterests=${subInterests.joinToString(",")}")
         }
 
         try {
@@ -139,8 +138,8 @@ internal class ContentManager(config: CypienConfig) {
     /**
      * Fetch a dynamic image for a content slot.
      *
-     * Endpoint: `POST /script/dynamic-content/dynamic-image/get/v2`
-     * Body: `{ interest, slotTag, type: "mobile", platform: "android" }`
+     * Endpoint: `POST /script/mobile/dynamic-image`
+     * Body: `{ interest, slotTag, type: "mobile", platform: "android", workspaceId }`
      * Response: `{ imgUrl, hrefLink }`
      */
     suspend fun fetchImage(
@@ -154,6 +153,7 @@ internal class ContentManager(config: CypienConfig) {
             put("slotTag", tag)
             put("type", "mobile")
             put("platform", "android")
+            put("workspaceId", workspaceId)
             if (lang != null && lang.length > 1) {
                 put("lang", lang)
             }
@@ -161,7 +161,8 @@ internal class ContentManager(config: CypienConfig) {
 
         try {
             val result = withContext(Dispatchers.IO) {
-                val conn = URL("$baseURL/script/dynamic-content/dynamic-image/get/v2")
+                val wsBaseURL = CypienSDK.config?.workspaceBaseURL?.toString() ?: baseURL
+                val conn = URL("$wsBaseURL/script/mobile/dynamic-image")
                     .openConnection() as HttpURLConnection
                 conn.requestMethod = "POST"
                 conn.setRequestProperty("Content-Type", "application/json")

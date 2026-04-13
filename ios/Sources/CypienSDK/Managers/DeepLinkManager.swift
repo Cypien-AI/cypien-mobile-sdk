@@ -257,6 +257,20 @@ internal final class DeepLinkManager {
     private func log(_ msg: String) {
         CypienSDK.shared.log("[DeepLinkManager] \(msg)")
     }
+
+    // MARK: - Test Helpers (Internal use only)
+
+    #if DEBUG
+    /// Exposed for unit testing
+    func matchQueryOverrideForTest(_ keys: [String: String], components: URLComponents?) -> Bool {
+        matchQueryOverride(keys, components: components)
+    }
+
+    /// Exposed for unit testing
+    func matchPathOverrideForTest(_ keys: [String: String], path: String) -> Bool {
+        matchPathOverride(keys, path: path)
+    }
+    #endif
 }
 
 // MARK: - Public API on CypienSDK

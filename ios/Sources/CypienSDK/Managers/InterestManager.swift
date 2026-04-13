@@ -343,4 +343,18 @@ internal final class InterestManager {
         isFetching = false
         storage.defaults.remove(key: Self.cacheKey)
     }
+
+    // MARK: - Test Helpers (Internal use only)
+
+    #if DEBUG
+    /// Save cache data directly for testing
+    func saveToCacheForTest(_ data: InterestCacheData) {
+        saveToCache(data)
+    }
+
+    /// Compute sub-interests for testing
+    func computeSubInterestsForTest(interestId: String, hierarchy: CypienInterestHierarchy?) {
+        subInterests = Self.computeSubInterests(interestId: interestId, hierarchy: hierarchy)
+    }
+    #endif
 }
