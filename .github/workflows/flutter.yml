@@ -9,6 +9,7 @@ on:
     paths: ['flutter/**']
   release:
     types: [published]
+  workflow_call:
 
 jobs:
   build:

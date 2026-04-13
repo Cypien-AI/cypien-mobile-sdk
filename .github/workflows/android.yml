@@ -9,6 +9,7 @@ on:
     paths: ['android/**']
   release:
     types: [published]
+  workflow_call:
 
 jobs:
   build:

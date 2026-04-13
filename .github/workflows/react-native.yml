@@ -9,6 +9,7 @@ on:
     paths: ['react-native/**']
   release:
     types: [published]
+  workflow_call:
 
 jobs:
   build:
