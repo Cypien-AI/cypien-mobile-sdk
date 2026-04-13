@@ -25,6 +25,7 @@ internal final class ConversionManager {
     // MARK: - Duplicate detection (in-memory, per-session)
 
     private var sentEventKeys = Set<String>()
+    private let dedupeQueue = DispatchQueue(label: "io.cypien.sdk.dedupe")
     private let dedupeWindowMs: Double = 2000   // 2s window — same as web
 
     // MARK: - Dependencies
@@ -72,13 +73,17 @@ internal final class ConversionManager {
     func track(event: String, parameters: [String: Any]? = nil) {
         let payload = buildPayload(event: event, parameters: parameters)
 
-        // Dedup check
+        // Dedup check (thread-safe via serial queue)
         let dedupeKey = "\(event):\(stableHash(parameters))"
-        if sentEventKeys.contains(dedupeKey) { return }
-        sentEventKeys.insert(dedupeKey)
+        let isDuplicate = dedupeQueue.sync { () -> Bool in
+            if sentEventKeys.contains(dedupeKey) { return true }
+            sentEventKeys.insert(dedupeKey)
+            return false
+        }
+        if isDuplicate { return }
 
         // Clear dedup key after window
-        DispatchQueue.main.asyncAfter(deadline: .now() + dedupeWindowMs / 1000) { [weak self] in
+        dedupeQueue.asyncAfter(deadline: .now() + dedupeWindowMs / 1000) { [weak self] in
             self?.sentEventKeys.remove(dedupeKey)
         }
 
@@ -319,7 +324,7 @@ internal final class ConversionManager {
     // MARK: - Session event listener
 
     @objc private func onSessionStarted(_ notification: Notification) {
-        sentEventKeys.removeAll()
+        dedupeQueue.sync { sentEventKeys.removeAll() }
 
         let isNewUser = notification.userInfo?["isNewUser"] as? Bool ?? false
 
