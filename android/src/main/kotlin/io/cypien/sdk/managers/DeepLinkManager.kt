@@ -2,6 +2,8 @@ package io.cypien.sdk.managers
 
 import android.net.Uri
 import io.cypien.sdk.core.*
+import io.cypien.sdk.processors.ProcessorManager
+import kotlinx.coroutines.launch
 
 /**
  * Parses UTM parameters and deep links, applies workspace override rules.
@@ -108,7 +110,7 @@ internal object DeepLinkManager {
             }
 
             // Server sync (fire-and-forget)
-            kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            CypienSDK.sdkScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                 syncOverrideToBackend(override.uid)
             }
         }

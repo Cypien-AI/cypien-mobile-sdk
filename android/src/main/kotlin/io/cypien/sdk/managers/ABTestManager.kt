@@ -5,6 +5,7 @@ import io.cypien.sdk.core.CypienSDK
 import io.cypien.sdk.processors.ProcessorManager
 import io.cypien.sdk.storage.StorageProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.OutputStreamWriter
@@ -114,10 +115,8 @@ internal class ABTestManager(
                     CypienSDK.interestManager?.setOverride(test.toInterest, test.days)
                 }
                 // Save to backend async
-                CypienSDK.sdkScope.let { scope ->
-                    kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
-                        saveToBackend(test.uid)
-                    }
+                CypienSDK.sdkScope.launch(Dispatchers.IO) {
+                    saveToBackend(test.uid)
                 }
             }
 
@@ -192,6 +191,19 @@ internal class ABTestManager(
             })
         }
         storage.prefs.setString(CACHE_KEY, obj.toString())
+    }
+
+    /** Manually record an exposure for a test. */
+    fun trackExposure(testUid: String, screen: String, sku: String? = null) {
+        val now = System.currentTimeMillis()
+        val exposure = mutableMapOf<String, Any>(
+            "experiment_id" to testUid,
+            "variant_id" to (getVariant(testUid) ?: "control"),
+            "exposed_at" to now,
+            "page_path" to screen
+        )
+        sku?.let { exposure["sku"] = it }
+        exposures.add(exposure)
     }
 
     fun reset() {

@@ -29,6 +29,21 @@ object TouchTracker {
     /** Hard cap on stored MOVE events — prevents OOM on long sessions. */
     private const val MAX_MOVES = 2000
 
+    private var lastInteractionTime = System.currentTimeMillis()
+    private var lastTapTime = 0L
+    private var lastTapX = 0f
+    private var lastTapY = 0f
+    private var consecutiveTaps = 0
+    @Volatile private var _rageTapCount = 0
+
+    /** Time in seconds since the last touch interaction. */
+    val timeSinceLastInteraction: Double
+        get() = (System.currentTimeMillis() - lastInteractionTime) / 1000.0
+
+    /** Number of rage taps detected during the session. */
+    val rageTapCount: Int
+        get() = _rageTapCount
+
     // MARK: - Start
 
     fun start(metrics: DisplayMetrics? = null) {
@@ -44,6 +59,8 @@ object TouchTracker {
         if (!isTracking) return
 
         val now = System.currentTimeMillis()
+        lastInteractionTime = now
+
         when (event.actionMasked) {
             android.view.MotionEvent.ACTION_MOVE -> {
                 if (now - lastMoveTime >= THROTTLE_MS) {
@@ -54,10 +71,30 @@ object TouchTracker {
             android.view.MotionEvent.ACTION_UP -> {
                 if (event.pointerCount == 1) {
                     record(event, CypienTouchType.TOUCH_TAP)
+                    detectRageTap(now, event.x, event.y)
                     CypienSDK.sessionManager?.updateEngagementTime()
                 }
             }
         }
+    }
+
+    private fun detectRageTap(now: Long, x: Float, y: Float) {
+        val dx = kotlin.math.abs(x - lastTapX)
+        val dy = kotlin.math.abs(y - lastTapY)
+        val withinWindow = now - lastTapTime <= 300L
+        val withinDistance = dx <= 50f && dy <= 50f
+
+        if (withinWindow && withinDistance) {
+            consecutiveTaps++
+            if (consecutiveTaps >= 2) {
+                _rageTapCount++
+            }
+        } else {
+            consecutiveTaps = 1
+            lastTapX = x
+            lastTapY = y
+        }
+        lastTapTime = now
     }
 
     private fun record(event: android.view.MotionEvent, type: CypienTouchType) {

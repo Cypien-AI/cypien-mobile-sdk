@@ -46,7 +46,7 @@ internal object ProcessorManager {
     /** Override dominant segment from UTM deep link rules. */
     fun setSegmentOverride(segment: String) {
         val segType = try {
-            io.cypien.sdk.core.CypienSegmentType.valueOf(segment)
+            io.cypien.sdk.core.CypienSegment.valueOf(segment)
         } catch (_: Exception) {
             CypienSDK.log("[ProcessorManager] Unknown segment override: $segment")
             return

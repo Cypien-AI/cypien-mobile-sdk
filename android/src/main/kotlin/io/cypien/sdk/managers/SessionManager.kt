@@ -23,6 +23,10 @@ internal class SessionManager(
     var currentSession: CypienUserSession? = null
         private set
 
+    /** Current session duration in seconds. */
+    val sessionDurationSeconds: Double
+        get() = currentSession?.let { (System.currentTimeMillis() - it.sessionStart) / 1000.0 } ?: 0.0
+
     private var backgroundedAt: Long = 0L
 
     // MARK: - Start / Restore

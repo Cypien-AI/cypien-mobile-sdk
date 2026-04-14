@@ -279,13 +279,13 @@ internal object GA4Bridge {
         payload["product_description_interest"]?.toString()?.let { if (it.isNotEmpty()) bundle.putString("product_description_interest", it) }
 
         // Pass through standard GA4 e-commerce params
-        event["value"]?.let { bundle.putDouble("value", (it as? Number)?.toDouble() ?: 0.0) }
-        event["currency"]?.toString()?.let { bundle.putString("currency", it) }
-        event["transaction_id"]?.toString()?.let { bundle.putString("transaction_id", it) }
+        payload["value"]?.let { bundle.putDouble("value", (it as? Number)?.toDouble() ?: 0.0) }
+        payload["currency"]?.toString()?.let { bundle.putString("currency", it) }
+        payload["transaction_id"]?.toString()?.let { bundle.putString("transaction_id", it) }
 
         // Items array (for e-commerce events)
         @Suppress("UNCHECKED_CAST")
-        val items = event["items"] as? List<Map<String, Any>>
+        val items = payload["items"] as? List<Map<String, Any>>
         if (!items.isNullOrEmpty()) {
             val itemBundles = items.map { item ->
                 Bundle().apply {

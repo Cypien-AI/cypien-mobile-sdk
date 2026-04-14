@@ -61,7 +61,7 @@ internal class WorkspaceSettingsFetcher(
     }
 
     private fun fetchFromEndpoint(path: String): CypienWorkspaceSettings? {
-        val url = "$baseURL${path}?workspace_id=$workspaceId"
+        val url = "$baseURL${path}?workspaceId=$workspaceId"
         return runCatching {
             val conn = URL(url).openConnection() as HttpURLConnection
             conn.apply {
@@ -321,7 +321,8 @@ internal class WorkspaceSettingsFetcher(
             overrides = overrideRules,
             triggers = triggerConfigs,
             moduleSettings = modSettings,
-            cypienProductUrls = cypienProductUrls
+            cypienProductUrls = cypienProductUrls,
+            workspaceSpace = root.optString("workspaceSpace").takeIf { it.isNotEmpty() && it != "null" }
         )
     }
 

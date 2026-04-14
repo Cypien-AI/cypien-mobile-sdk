@@ -43,6 +43,9 @@ object CypienSDK {
     @Volatile internal var config: CypienConfig? = null
     @Volatile var isInitialized: Boolean = false
         private set
+
+    /** Optional log observer — receives all SDK debug log messages (like iOS logObserver). */
+    var logObserver: ((String) -> Unit)? = null
     @Volatile private var application: Application? = null
 
     /** Application context — exposed for GA4Bridge Firebase Analytics access */
@@ -370,7 +373,10 @@ object CypienSDK {
     }
 
     internal fun log(msg: String) {
-        if (config?.debugMode == true) Log.d("CypienSDK", msg)
+        if (config?.debugMode == true) {
+            Log.d("CypienSDK", msg)
+            logObserver?.invoke(msg)
+        }
     }
 }
 
@@ -397,6 +403,19 @@ object CypienContentAPI {
     fun fetchDescription(sku: String, tag: String, category: String? = null, lang: String? = null) {
         CypienSDK.sdkScope.launch {
             CypienSDK.contentManager?.fetchDescription(sku, tag, category, lang)
+        }
+    }
+
+    /**
+     * Fetch a personalized product image for a product.
+     * @param sku Product SKU identifier
+     * @param tag Content slot tag for callback delivery
+     * @param category Product category (optional)
+     * @param lang Language code (optional)
+     */
+    fun fetchProductImage(sku: String, tag: String, category: String? = null, lang: String? = null) {
+        CypienSDK.sdkScope.launch {
+            CypienSDK.contentManager?.fetchProductImage(sku, tag, category, lang)
         }
     }
 
@@ -541,6 +560,24 @@ object CypienDebugAPI {
     /** Current A/B test variant assignments ([{experiment_id, variant_id}]). */
     val variantAssignments: List<Map<String, String>>
         get() = CypienSDK.abTestManager?.variantAssignments ?: emptyList()
+
+    /** Workspace identifier (for debug apps). */
+    val workspaceId: String? get() = CypienSDK.config?.workspaceId
+
+    /** Workspace space identifier from resolved settings (for debug apps). */
+    val workspaceSpace: String? get() = CypienSDK.workspaceSettings.workspaceSpace
+
+    /** Resolved emit mode from workspace settings (for debug apps). */
+    val resolvedEmitMode: String get() = CypienSDK.workspaceSettings.sdkSettings.emitMode ?: "dual"
+
+    /** SDK configuration (for debug/test apps — mirrors iOS's public config access). */
+    val config: CypienConfig? get() = CypienSDK.config
+
+    /** Resolved workspace settings (for debug/test apps — mirrors iOS's public workspaceSettings access). */
+    val workspaceSettings: CypienWorkspaceSettings get() = CypienSDK.workspaceSettings
+
+    /** Whether Firebase Analytics (GA4) is available at runtime. */
+    val isFirebaseAvailable: Boolean get() = io.cypien.sdk.emitters.GA4Bridge.isAvailable()
 
     /** Force flush the event buffer immediately. */
     fun forceEmit() { CypienSDK.emitter?.flushBuffer() }

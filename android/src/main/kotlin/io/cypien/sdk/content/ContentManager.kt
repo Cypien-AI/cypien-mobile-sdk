@@ -133,6 +133,70 @@ internal class ContentManager(config: CypienConfig) {
         }
     }
 
+    // MARK: - Product Image Fetch
+
+    /**
+     * Fetch a personalized product image for a product.
+     *
+     * Endpoint: `GET /script/mobile/image/{sku}/{segment}/{interest}/{category}?workspaceId=X&subInterests=X,Y`
+     * Response: `{ "imageUrl": "https://..." }`
+     *
+     * Mirrors `fetchDescription` but returns an image URL from ProductImageVariant.
+     */
+    suspend fun fetchProductImage(
+        sku: String,
+        tag: String,
+        category: String? = null,
+        lang: String? = null
+    ) {
+        val interest = CypienSDK.interestManager?.effectiveInterest ?: "-1"
+        val segment = ProcessorManager.latestSegmentName() ?: "NONE"
+        val subInterests = CypienSDK.interestManager?.subInterests ?: emptyList()
+        val cat = category ?: "none"
+
+        val cleanSku = if (sku.contains(" ")) sku.split(" ").first() else sku
+
+        val wsBaseURL = CypienSDK.config?.workspaceBaseURL?.toString() ?: baseURL
+        val urlBuilder = StringBuilder("$wsBaseURL/script/mobile/image/$cleanSku/$segment/$interest/$cat?workspaceId=$workspaceId")
+
+        if (lang != null && lang.length > 1) {
+            urlBuilder.append("&lang=${java.net.URLEncoder.encode(lang, "UTF-8")}")
+        }
+        if (subInterests.isNotEmpty()) {
+            urlBuilder.append("&subInterests=${subInterests.joinToString(",")}")
+        }
+
+        try {
+            val result = withContext(Dispatchers.IO) {
+                val conn = URL(urlBuilder.toString()).openConnection() as HttpURLConnection
+                conn.requestMethod = "GET"
+                conn.setRequestProperty("Accept", "application/json")
+                conn.connectTimeout = 10_000
+                conn.readTimeout = 10_000
+                conn.useCaches = false
+
+                try {
+                    if (conn.responseCode != 200) return@withContext CypienContentResult.Empty
+
+                    val body = conn.inputStream.bufferedReader().readText()
+                    val json = JSONObject(body)
+                    val imgUrl = json.optString("imageUrl", "")
+                    if (imgUrl.isNotEmpty()) {
+                        CypienSDK.log("[ContentManager] Product image fetched for sku=$cleanSku tag=$tag")
+                        CypienContentResult.Image(URL(imgUrl), null)
+                    } else {
+                        CypienContentResult.Empty
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            }
+            deliverResult(tag, result)
+        } catch (e: Exception) {
+            deliverResult(tag, CypienContentResult.Error("Network error: ${e.message}"))
+        }
+    }
+
     // MARK: - Image Fetch
 
     /**
@@ -214,6 +278,7 @@ internal class ContentManager(config: CypienConfig) {
 
             when (slotConfig.type.lowercase()) {
                 "description" -> { /* Needs SKU — developer must call fetchDescription manually */ }
+                "product_image" -> { /* Needs SKU — developer must call fetchProductImage manually */ }
                 "dynamic_image" -> fetchImage(tag)
             }
         }

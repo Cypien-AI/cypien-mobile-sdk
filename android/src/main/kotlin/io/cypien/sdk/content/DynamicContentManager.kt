@@ -115,7 +115,7 @@ internal class DynamicContentManager {
             if (idleMs < inactivityMs) return false
         }
 
-        // rageTapCount
+        // rageTapCoun
         conditions.rageTapCount?.let { rageTapCount ->
             if (TouchTracker.rageTapCount < rageTapCount) return false
         }

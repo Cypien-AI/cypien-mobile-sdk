@@ -22,7 +22,9 @@ data class CypienWorkspaceSettings(
     val triggers: List<CypienTriggerConfig> = emptyList(),
     val moduleSettings: Map<String, Boolean> = emptyMap(),
     /** Product URLs with Cypien personalization — mirrors web's cypienProductUrls */
-    val cypienProductUrls: List<String> = emptyList()
+    val cypienProductUrls: List<String> = emptyList(),
+    /** Workspace space identifier from backend (used by description endpoint resolution) */
+    val workspaceSpace: String? = null
 ) {
     companion object {
         /** Empty settings — used as initial value while remote fetch is in flight. */

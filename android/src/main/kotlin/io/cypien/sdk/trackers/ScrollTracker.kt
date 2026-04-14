@@ -17,6 +17,10 @@ object ScrollTracker {
     private val tracks = ConcurrentHashMap<String, CypienScrollTrack>()
     @Volatile var isTracking = false
 
+    /** Maximum scroll depth across all tracked screens (0.0 - 100.0). */
+    val currentScrollDepth: Double
+        get() = tracks.values.maxOfOrNull { it.scrollDepthPercent } ?: 0.0
+
     fun start() { isTracking = true }
     fun stop()  { isTracking = false }
 
