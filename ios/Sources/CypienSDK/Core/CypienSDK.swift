@@ -73,7 +73,8 @@ public final class CypienSDK {
         let fetcher = WorkspaceSettingsFetcher(
             workspaceId: config.workspaceId,
             endpointURL: config.endpointURL,
-            workspaceBaseURL: config.workspaceBaseURL
+            workspaceBaseURL: config.workspaceBaseURL,
+            apiKey: config.apiKey
         )
         let cached = fetcher.cachedSettings()
         let initial = config.workspaceSettings ?? cached ?? .empty

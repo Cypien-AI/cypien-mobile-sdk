@@ -97,6 +97,10 @@ internal class ContentManager(config: CypienConfig) {
                 val conn = URL(urlBuilder.toString()).openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
                 conn.setRequestProperty("Content-Type", "application/json")
+                val descApiKey = CypienSDK.config?.apiKey
+                if (!descApiKey.isNullOrEmpty()) {
+                    conn.setRequestProperty("X-Cypien-Api-Key", descApiKey)
+                }
                 conn.connectTimeout = 10_000
                 conn.readTimeout = 10_000
                 conn.useCaches = false
@@ -171,6 +175,10 @@ internal class ContentManager(config: CypienConfig) {
                 val conn = URL(urlBuilder.toString()).openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
                 conn.setRequestProperty("Accept", "application/json")
+                val imgApiKey = CypienSDK.config?.apiKey
+                if (!imgApiKey.isNullOrEmpty()) {
+                    conn.setRequestProperty("X-Cypien-Api-Key", imgApiKey)
+                }
                 conn.connectTimeout = 10_000
                 conn.readTimeout = 10_000
                 conn.useCaches = false

@@ -91,7 +91,8 @@ object CypienSDK {
         val fetcher = WorkspaceSettingsFetcher(
             workspaceId  = config.workspaceId,
             endpointURL  = config.endpointURL.toString(),
-            prefs        = ctx.getSharedPreferences("io.cypien.sdk", Context.MODE_PRIVATE)
+            prefs        = ctx.getSharedPreferences("io.cypien.sdk", Context.MODE_PRIVATE),
+            apiKey       = config.apiKey
         )
         val initial = config.workspaceSettings
             ?: fetcher.cachedSettings()

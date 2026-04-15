@@ -106,6 +106,9 @@ internal final class ContentManager {
         req.httpMethod = "GET"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.cachePolicy = .reloadIgnoringLocalCacheData
+        if let apiKey = sdk.config?.apiKey, !apiKey.isEmpty {
+            req.setValue(apiKey, forHTTPHeaderField: "X-Cypien-Api-Key")
+        }
 
         do {
             let (data, response) = try await URLSession.shared.data(for: req)
@@ -201,6 +204,9 @@ internal final class ContentManager {
         req.httpMethod = "GET"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.cachePolicy = .reloadIgnoringLocalCacheData
+        if let apiKey = sdk.config?.apiKey, !apiKey.isEmpty {
+            req.setValue(apiKey, forHTTPHeaderField: "X-Cypien-Api-Key")
+        }
 
         do {
             let (data, response) = try await URLSession.shared.data(for: req)

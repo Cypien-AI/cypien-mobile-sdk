@@ -20,7 +20,8 @@ import java.net.URL
 internal class WorkspaceSettingsFetcher(
     private val workspaceId: String,
     endpointURL: String,
-    private val prefs: SharedPreferences
+    private val prefs: SharedPreferences,
+    private val apiKey: String = ""
 ) {
     companion object {
         // Cache version bumped to v2 for expanded settings format
@@ -67,6 +68,9 @@ internal class WorkspaceSettingsFetcher(
             conn.apply {
                 requestMethod  = "GET"
                 setRequestProperty("Accept", "application/json")
+                if (apiKey.isNotEmpty()) {
+                    setRequestProperty("X-Cypien-Api-Key", apiKey)
+                }
                 connectTimeout = 10_000
                 readTimeout    = 10_000
             }

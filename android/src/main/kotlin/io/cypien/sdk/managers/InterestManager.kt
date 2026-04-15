@@ -246,6 +246,10 @@ internal class InterestManager(
                 val conn = url.openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
                 conn.setRequestProperty("Content-Type", "application/json")
+                val apiKey = CypienSDK.config?.apiKey
+                if (!apiKey.isNullOrEmpty()) {
+                    conn.setRequestProperty("X-Cypien-Api-Key", apiKey)
+                }
                 conn.connectTimeout = 10_000
                 conn.readTimeout = 10_000
 

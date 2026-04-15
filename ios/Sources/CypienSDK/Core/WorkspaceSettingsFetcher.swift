@@ -21,11 +21,13 @@ public final class WorkspaceSettingsFetcher {
     private static let cacheTTL: TimeInterval = 3600 // 1 hour
 
     private let workspaceId: String
+    private let apiKey: String
     private let baseURL: URL                    // e.g. https://client-watch.cypien.ai
     private let defaults: UserDefaults?
 
-    public init(workspaceId: String, endpointURL: URL, workspaceBaseURL: URL? = nil) {
+    public init(workspaceId: String, endpointURL: URL, workspaceBaseURL: URL? = nil, apiKey: String = "") {
         self.workspaceId = workspaceId
+        self.apiKey = apiKey
         if let explicit = workspaceBaseURL {
             var comps = URLComponents(url: explicit, resolvingAgainstBaseURL: false)
             comps?.path  = ""
@@ -82,6 +84,9 @@ public final class WorkspaceSettingsFetcher {
         var req = URLRequest(url: url, timeoutInterval: 5)
         req.httpMethod = "GET"
         req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if !apiKey.isEmpty {
+            req.setValue(apiKey, forHTTPHeaderField: "X-Cypien-Api-Key")
+        }
 
         do {
             let (data, response) = try await URLSession.shared.data(for: req)

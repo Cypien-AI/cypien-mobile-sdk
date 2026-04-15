@@ -288,6 +288,9 @@ internal final class InterestManager {
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.httpMethod = "GET"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let apiKey = CypienSDK.shared.config?.apiKey, !apiKey.isEmpty {
+            req.setValue(apiKey, forHTTPHeaderField: "X-Cypien-Api-Key")
+        }
 
         do {
             let (data, response) = try await URLSession.shared.data(for: req)
