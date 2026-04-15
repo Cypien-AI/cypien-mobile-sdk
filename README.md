@@ -137,7 +137,7 @@ cd ios && pod install
 
 ## Setup
 
-Initialize the SDK once at app startup.
+Initialize the SDK once at app startup. You need two values from the Cypien Dashboard: **Workspace ID** and **API Key**.
 
 ### iOS
 
@@ -150,7 +150,8 @@ import CypienSDK
 struct MyApp: App {
     init() {
         CypienSDK.shared.initialize(config: CypienConfig(
-            workspaceId: "YOUR_WORKSPACE_ID"
+            workspaceId: "YOUR_WORKSPACE_ID",
+            apiKey: "YOUR_API_KEY"
         ))
     }
 
@@ -176,7 +177,8 @@ func application(
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
 ) -> Bool {
     CypienSDK.shared.initialize(config: CypienConfig(
-        workspaceId: "YOUR_WORKSPACE_ID"
+        workspaceId: "YOUR_WORKSPACE_ID",
+        apiKey: "YOUR_API_KEY"
     ))
     return true
 }
@@ -198,15 +200,18 @@ Create (or update) your `Application` class:
 
 ```kotlin
 import android.app.Application
-import io.cypien.sdk.CypienSDK
-import io.cypien.sdk.CypienConfig
+import io.cypien.sdk.core.CypienConfig
+import io.cypien.sdk.core.CypienSDK
 
 class MyApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         CypienSDK.initialize(
             application = this,
-            config = CypienConfig(workspaceId = "YOUR_WORKSPACE_ID")
+            config = CypienConfig(
+                workspaceId = "YOUR_WORKSPACE_ID",
+                apiKey = "YOUR_API_KEY"
+            )
         )
     }
 }
@@ -939,23 +944,37 @@ deleteUserData()
 ## Configuration
 
 ```swift
+// iOS
 CypienConfig(
     workspaceId: "YOUR_WORKSPACE_ID",  // Required
-    apiKey: "",                         // Optional (reserved for future use)
-    environment: .production,           // .production | .staging | .custom(url:)
+    apiKey: "YOUR_API_KEY",            // Required — obtain from Cypien Dashboard
+    environment: .production,           // .production (default)
     debugMode: false,
     emitInterval: 15.0,                 // Seconds between batch sends
     emitMode: .dual                     // .dual | .ga4Only | .backendOnly
 )
 ```
 
+```kotlin
+// Android
+CypienConfig(
+    workspaceId = "YOUR_WORKSPACE_ID", // Required
+    apiKey = "YOUR_API_KEY",           // Required — obtain from Cypien Dashboard
+    environment = CypienEnvironment.PRODUCTION,
+    debugMode = false,
+    emitInterval = 15L,
+    emitMode = EmitMode.DUAL
+)
+```
+
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `workspaceId` | — | **Required.** Obtained from Cypien Dashboard |
+| `apiKey` | — | **Required.** SDK API key — obtained from Cypien Dashboard |
 | `debugMode` | `false` | Enables verbose console logging |
 | `emitInterval` | `15.0` | Seconds between event batch sends |
 | `emitMode` | `.dual` | `dual`: GA4 + backend, `ga4Only`, `backendOnly` |
-| `environment` | `.production` | Target environment |
+| `environment` | `.production` | Target environment (`.production` only) |
 
 ---
 

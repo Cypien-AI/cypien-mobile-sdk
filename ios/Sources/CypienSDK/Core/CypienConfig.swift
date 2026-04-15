@@ -17,8 +17,6 @@ public enum EmitMode {
 public enum CypienEnvironment {
     /// Production — https://client-watch.cypien.ai
     case production
-    /// Staging — https://staging-client-watch.cypien.ai
-    case staging
     /// Custom endpoint — for local development or self-hosted backends
     case custom(URL)
 
@@ -27,8 +25,6 @@ public enum CypienEnvironment {
         switch self {
         case .production:
             return URL(string: "https://client-watch.cypien.ai")!
-        case .staging:
-            return URL(string: "https://staging-client-watch.cypien.ai")!
         case .custom(let url):
             return url
         }
