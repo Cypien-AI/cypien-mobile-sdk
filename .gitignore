@@ -108,3 +108,6 @@ google-services.json
 coverage/
 .nyc_output/
 *.lcov
+
+# Build output
+build/

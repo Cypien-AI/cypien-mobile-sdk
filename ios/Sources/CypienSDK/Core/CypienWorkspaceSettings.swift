@@ -484,7 +484,7 @@ public struct CypienInterestNode: Codable {
 
 // MARK: - Interest Detect Rules (Phase 2)
 
-/// Rule for manual interest detection via `CypienSDK.shared.interestDetect()`.
+/// Rule for manual interest detection via `Cypien.shared.interestDetect()`.
 /// Maps source+userType+trigger combinations to interest IDs.
 public struct CypienInterestDetectRule: Codable {
     public let source: String

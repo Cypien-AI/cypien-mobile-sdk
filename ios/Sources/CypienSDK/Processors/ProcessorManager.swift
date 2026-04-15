@@ -70,7 +70,7 @@ internal final class ProcessorManager {
     }
 
     private func process() {
-        guard let sdk = Optional(CypienSDK.shared), sdk.isInitialized else { return }
+        guard let sdk = Optional(Cypien.shared), sdk.isInitialized else { return }
         guard let session = sdk.sessionManager?.currentSession else { return }
 
         // Gather raw data
@@ -198,7 +198,7 @@ internal final class ProcessorManager {
     /// Web equivalent: `segmentManager.registerSegmentData({ override_segment })`.
     func setSegmentOverride(_ segment: String) {
         guard let segType = CypienSegment(rawValue: segment) else {
-            CypienSDK.shared.log("[ProcessorManager] Unknown segment override: \(segment)")
+            Cypien.shared.log("[ProcessorManager] Unknown segment override: \(segment)")
             return
         }
         let current = latestSegment
@@ -210,7 +210,7 @@ internal final class ProcessorManager {
             confidence: 1.0,
             dominantSegment: segType
         )
-        CypienSDK.shared.log("[ProcessorManager] Segment overridden to: \(segment)")
+        Cypien.shared.log("[ProcessorManager] Segment overridden to: \(segment)")
     }
 
     // MARK: - Session reset
@@ -226,6 +226,6 @@ internal final class ProcessorManager {
     }
 
     private func log(_ msg: String) {
-        CypienSDK.shared.log("[ProcessorManager] \(msg)")
+        Cypien.shared.log("[ProcessorManager] \(msg)")
     }
 }

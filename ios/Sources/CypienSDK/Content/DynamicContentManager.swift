@@ -44,7 +44,7 @@ internal final class DynamicContentManager {
     ///
     /// Usage:
     /// ```swift
-    /// CypienSDK.shared.dynamicContent.onAction { action in
+    /// Cypien.shared.dynamicContent.onAction { action in
     ///     switch action {
     ///     case .show(let tag, let content):
     ///         bannerView.isHidden = false
@@ -67,7 +67,7 @@ internal final class DynamicContentManager {
     ///
     /// Web equivalent: `dynamicElementAdd/Remove/Replace/Swap` in dynamicContent/ modules.
     func evaluate(forScreen screenName: String) {
-        let sdk = CypienSDK.shared
+        let sdk = Cypien.shared
         let rules = sdk.workspaceSettings.dynamicContents
         guard !rules.isEmpty else { return }
 

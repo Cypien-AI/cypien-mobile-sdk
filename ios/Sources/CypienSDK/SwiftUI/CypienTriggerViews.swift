@@ -80,7 +80,7 @@ struct CypienTriggersModifier: ViewModifier {
             }
         }
         .onAppear {
-            CypienSDK.shared.triggers.bind { event in
+            Cypien.shared.triggers.bind { event in
                 CypienTriggerState.shared.handle(event)
             }
         }

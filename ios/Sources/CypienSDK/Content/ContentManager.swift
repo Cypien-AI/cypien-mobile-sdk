@@ -34,7 +34,7 @@ internal final class ContentManager {
     ///
     /// Usage:
     /// ```swift
-    /// CypienSDK.shared.content.onContentReady(tag: "product_description") { result in
+    /// Cypien.shared.content.onContentReady(tag: "product_description") { result in
     ///     switch result {
     ///     case .description(let text): label.text = text
     ///     case .image(let url, let link): imageView.load(url)
@@ -68,7 +68,7 @@ internal final class ContentManager {
         category: String? = nil,
         lang: String? = nil
     ) async {
-        let sdk = CypienSDK.shared
+        let sdk = Cypien.shared
         // Wait for interest to be ready before fetching content
         await sdk.interestManager?.waitUntilReady()
         let interest = sdk.interestManager?.effectiveInterest ?? "-1"
@@ -174,7 +174,7 @@ internal final class ContentManager {
         category: String? = nil,
         lang: String? = nil
     ) async {
-        let sdk = CypienSDK.shared
+        let sdk = Cypien.shared
         await sdk.interestManager?.waitUntilReady()
         let interest = sdk.interestManager?.effectiveInterest ?? "-1"
         let segment = ProcessorManager.shared.latestSegment?.dominantSegment.rawValue ?? "NONE"
@@ -274,7 +274,7 @@ internal final class ContentManager {
         tag: String,
         lang: String? = nil
     ) async {
-        let sdk = CypienSDK.shared
+        let sdk = Cypien.shared
         await sdk.interestManager?.waitUntilReady()
         let interest = sdk.interestManager?.effectiveInterest ?? ""
 
@@ -346,7 +346,7 @@ internal final class ContentManager {
     /// Checks workspace `contentSettings.slots` for slots matching the screen type,
     /// then fetches content for each slot that has `autoFetch: true`.
     func autoFetchContent(forScreenType screenType: String) {
-        let slots = CypienSDK.shared.workspaceSettings.contentSettings.slots
+        let slots = Cypien.shared.workspaceSettings.contentSettings.slots
 
         for (tag, slotConfig) in slots {
             guard slotConfig.autoFetch else { continue }

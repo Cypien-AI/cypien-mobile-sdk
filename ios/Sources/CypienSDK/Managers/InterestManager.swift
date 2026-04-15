@@ -129,7 +129,7 @@ internal final class InterestManager {
 
             if minutesSinceUpdate <= Self.refreshMinutes && !overrideExpired {
                 markReady()
-                CypienSDK.shared.log("[InterestManager] Using cached interest: \(cached.interest) age=\(Int(minutesSinceUpdate))min")
+                Cypien.shared.log("[InterestManager] Using cached interest: \(cached.interest) age=\(Int(minutesSinceUpdate))min")
                 return cached.interest
             }
         }
@@ -141,7 +141,7 @@ internal final class InterestManager {
         }
 
         // Update state
-        let hierarchy = CypienSDK.shared.workspaceSettings.interestHierarchy
+        let hierarchy = Cypien.shared.workspaceSettings.interestHierarchy
         let subs = Self.computeSubInterests(interestId: serverInterest, hierarchy: hierarchy)
 
         let data = InterestCacheData(
@@ -160,26 +160,26 @@ internal final class InterestManager {
         // Notify listeners
         notifyCallbacks(serverInterest)
 
-        CypienSDK.shared.log("[InterestManager] Interest updated: \(serverInterest) subInterests=\(subs.joined(separator: ","))")
+        Cypien.shared.log("[InterestManager] Interest updated: \(serverInterest) subInterests=\(subs.joined(separator: ","))")
         return serverInterest
     }
 
     // MARK: - Public: Interest Detect (Manual)
 
     /// Evaluate `interestDetectRules` from remote config.
-    /// Developer calls: `CypienSDK.shared.interestDetect(source:userType:trigger:)`
+    /// Developer calls: `Cypien.shared.interestDetect(source:userType:trigger:)`
     ///
     /// Matches `source + userType + trigger` against rules. If found, sets interest + caches.
     /// Returns the matched interest name, or nil if no match.
     ///
     /// Web equivalent: No direct equivalent — this is a mobile-only API.
     func detectInterest(source: String, userType: String, trigger: String) -> String? {
-        let rules = CypienSDK.shared.workspaceSettings.interestDetectRules
+        let rules = Cypien.shared.workspaceSettings.interestDetectRules
 
         guard let match = rules.first(where: {
             $0.source == source && $0.userType == userType && $0.trigger == trigger
         }) else {
-            CypienSDK.shared.log("[InterestManager] interestDetect: no matching rule for source=\(source) userType=\(userType) trigger=\(trigger)")
+            Cypien.shared.log("[InterestManager] interestDetect: no matching rule for source=\(source) userType=\(userType) trigger=\(trigger)")
             return nil
         }
 
@@ -189,7 +189,7 @@ internal final class InterestManager {
             durationDays: Self.overrideExpirationDays
         )
 
-        CypienSDK.shared.log("[InterestManager] interestDetect matched: \(match.interestName) (id=\(match.interestId))")
+        Cypien.shared.log("[InterestManager] interestDetect matched: \(match.interestName) (id=\(match.interestId))")
         return match.interestName
     }
 
@@ -206,7 +206,7 @@ internal final class InterestManager {
         self.overrideExpiry = expiry
 
         // Compute sub-interests for the override too
-        let hierarchy = CypienSDK.shared.workspaceSettings.interestHierarchy
+        let hierarchy = Cypien.shared.workspaceSettings.interestHierarchy
         let subs = Self.computeSubInterests(interestId: interest, hierarchy: hierarchy)
 
         let data = InterestCacheData(
@@ -220,14 +220,14 @@ internal final class InterestManager {
         saveToCache(data)
 
         notifyCallbacks(interest)
-        CypienSDK.shared.log("[InterestManager] Override set: \(interest) expires in \(durationDays) days")
+        Cypien.shared.log("[InterestManager] Override set: \(interest) expires in \(durationDays) days")
     }
 
     /// Clear override (e.g. when A/B test ends)
     func clearOverride() {
         overrideInterest = nil
         overrideExpiry = nil
-        CypienSDK.shared.log("[InterestManager] Override cleared")
+        Cypien.shared.log("[InterestManager] Override cleared")
     }
 
     // MARK: - Public: Callbacks
@@ -277,18 +277,18 @@ internal final class InterestManager {
         let userId = storage.getOrCreateUserId()
 
         // Use workspaceBaseURL (gateway) which resolves space from workspaceId
-        let wsBaseURL = CypienSDK.shared.config?.workspaceBaseURL ?? baseURL
+        let wsBaseURL = Cypien.shared.config?.workspaceBaseURL ?? baseURL
         var comps = URLComponents(url: wsBaseURL, resolvingAgainstBaseURL: false)
         comps?.path = "/script/mobile/interest/\(userId)"
         comps?.queryItems = [URLQueryItem(name: "workspaceId", value: workspaceId)]
 
         guard let url = comps?.url else { return nil }
-        CypienSDK.shared.log("[InterestManager] → GET \(url.absoluteString)")
+        Cypien.shared.log("[InterestManager] → GET \(url.absoluteString)")
 
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.httpMethod = "GET"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let apiKey = CypienSDK.shared.config?.apiKey, !apiKey.isEmpty {
+        if let apiKey = Cypien.shared.config?.apiKey, !apiKey.isEmpty {
             req.setValue(apiKey, forHTTPHeaderField: "X-Cypien-Api-Key")
         }
 
@@ -296,7 +296,7 @@ internal final class InterestManager {
             let (data, response) = try await URLSession.shared.data(for: req)
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
             if statusCode == 401 {
-                CypienSDK.shared.log("[InterestManager] 🔑 HTTP 401 — invalid API key, skipping")
+                Cypien.shared.log("[InterestManager] 🔑 HTTP 401 — invalid API key, skipping")
                 return nil
             }
             guard statusCode == 200 else { return nil }
@@ -305,7 +305,7 @@ internal final class InterestManager {
             let audience = json?["audience"] as? String
             return audience
         } catch {
-            CypienSDK.shared.log("[InterestManager] Fetch error: \(error.localizedDescription)")
+            Cypien.shared.log("[InterestManager] Fetch error: \(error.localizedDescription)")
             return nil
         }
     }

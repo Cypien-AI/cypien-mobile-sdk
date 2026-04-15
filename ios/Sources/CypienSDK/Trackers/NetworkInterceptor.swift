@@ -42,7 +42,7 @@ internal final class NetworkInterceptor: URLProtocol {
 
         // Check URL against workspace networkPattern rules
         if let url = request.url?.absoluteString {
-            CypienSDK.shared.screenManager?.checkNetworkPattern(url: url)
+            Cypien.shared.screenManager?.checkNetworkPattern(url: url)
         }
 
         // Forward request normally

@@ -123,12 +123,12 @@ public final class WorkspaceSettingsFetcher {
     }
 
     private func sdkLog(_ msg: String) {
-        CypienSDK.shared.log("[WorkspaceSettings] \(msg)")
+        Cypien.shared.log("[WorkspaceSettings] \(msg)")
     }
 
     /// Whether the cached value is still within TTL.
     var isCacheFresh: Bool {
-        guard CypienSDK.shared.config?.debugMode != true else { return false }
+        guard Cypien.shared.config?.debugMode != true else { return false }
         guard let ts = defaults?.double(forKey: Self.cacheTTLKey), ts > 0 else { return false }
         return Date().timeIntervalSince1970 - ts < Self.cacheTTL
     }

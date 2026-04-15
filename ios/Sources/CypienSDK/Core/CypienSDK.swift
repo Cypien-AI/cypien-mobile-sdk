@@ -5,15 +5,15 @@ import Foundation
 ///
 /// Usage:
 /// ```swift
-/// CypienSDK.shared.initialize(config: config)
-/// CypienSDK.shared.trackScreen("ProductDetail", title: "Running Shoes")
-/// CypienSDK.shared.track(event: "add_to_cart", parameters: ["item_id": "SKU-123"])
+/// Cypien.shared.initialize(config: config)
+/// Cypien.shared.trackScreen("ProductDetail", title: "Running Shoes")
+/// Cypien.shared.track(event: "add_to_cart", parameters: ["item_id": "SKU-123"])
 /// ```
-public final class CypienSDK {
+public final class Cypien {
 
     // MARK: - Singleton
 
-    public static let shared = CypienSDK()
+    public static let shared = Cypien()
     private init() {}
 
     // MARK: - Internal state
@@ -342,7 +342,7 @@ public final class CypienSDK {
     // MARK: - Content Delivery
 
     /// Content delivery API — tag-based content slot system.
-    /// Access via `CypienSDK.shared.content`.
+    /// Access via `Cypien.shared.content`.
     public var content: CypienContentAPI {
         return CypienContentAPI(sdk: self)
     }
@@ -350,7 +350,7 @@ public final class CypienSDK {
     // MARK: - A/B Testing
 
     /// A/B test API.
-    /// Access via `CypienSDK.shared.abTest`.
+    /// Access via `Cypien.shared.abTest`.
     public var abTest: CypienABTestAPI {
         return CypienABTestAPI(sdk: self)
     }
@@ -358,13 +358,13 @@ public final class CypienSDK {
     // MARK: - Dynamic Content
 
     /// Dynamic content API — condition-based show/hide/replace.
-    /// Access via `CypienSDK.shared.dynamicContent`.
+    /// Access via `Cypien.shared.dynamicContent`.
     public var dynamicContent: CypienDynamicContentAPI {
         return CypienDynamicContentAPI(sdk: self)
     }
 
     /// Trigger API — condition-based popup, banner, toast, bottomSheet, ghostDiv.
-    /// Access via `CypienSDK.shared.triggers`.
+    /// Access via `Cypien.shared.triggers`.
     public var triggers: CypienTriggerAPI {
         return CypienTriggerAPI(sdk: self)
     }
@@ -398,13 +398,13 @@ public final class CypienSDK {
 
     /// Whether the user has opted out of all tracking.
     public var isOptedOut: Bool {
-        optOutDefaults?.bool(forKey: CypienSDK.optOutKey) ?? false
+        optOutDefaults?.bool(forKey: Cypien.optOutKey) ?? false
     }
 
     /// Stop all tracking and data collection immediately.
     /// Persists across app restarts — call `optIn()` to resume.
     public func optOut() {
-        optOutDefaults?.set(true, forKey: CypienSDK.optOutKey)
+        optOutDefaults?.set(true, forKey: Cypien.optOutKey)
         emitter?.stopPeriodicEmit()
         emitter?.flushBuffer()
         TouchTracker.shared.stop()
@@ -415,7 +415,7 @@ public final class CypienSDK {
 
     /// Resume tracking after a previous `optOut()` call.
     public func optIn() {
-        optOutDefaults?.set(false, forKey: CypienSDK.optOutKey)
+        optOutDefaults?.set(false, forKey: Cypien.optOutKey)
         guard isInitialized else { return }
         TouchTracker.shared.start()
         ScrollTracker.shared.start()
@@ -442,7 +442,7 @@ public final class CypienSDK {
     // MARK: - Debug API
 
     /// Debug/test API — exposes internal SDK state for test apps.
-    /// Access via `CypienSDK.shared.debug`.
+    /// Access via `Cypien.shared.debug`.
     public var debug: CypienDebugAPI {
         CypienDebugAPI(sdk: self)
     }
@@ -487,7 +487,7 @@ public final class CypienSDK {
     @discardableResult
     private func checkTracking() -> Bool {
         guard isInitialized else {
-            log("WARNING: SDK not initialized. Call CypienSDK.shared.initialize(config:) first.")
+            log("WARNING: SDK not initialized. Call Cypien.shared.initialize(config:) first.")
             return false
         }
         guard !isOptedOut else { return false }
@@ -497,7 +497,7 @@ public final class CypienSDK {
     @discardableResult
     private func checkInitialized() -> Bool {
         if !isInitialized {
-            log("WARNING: SDK not initialized. Call CypienSDK.shared.initialize(config:) first.")
+            log("WARNING: SDK not initialized. Call Cypien.shared.initialize(config:) first.")
             return false
         }
         return true
@@ -515,12 +515,12 @@ public final class CypienSDK {
 // MARK: - Content API
 
 /// Convenience wrapper for content delivery.
-/// Access via `CypienSDK.shared.content`.
+/// Access via `Cypien.shared.content`.
 public struct CypienContentAPI {
 
-    internal weak var sdk: CypienSDK?
+    internal weak var sdk: Cypien?
 
-    internal init(sdk: CypienSDK) { self.sdk = sdk }
+    internal init(sdk: Cypien) { self.sdk = sdk }
 
     /// Register a callback for when content is ready for a specific tag.
     public func onContentReady(tag: String, callback: @escaping (CypienContentResult) -> Void) {
@@ -568,7 +568,7 @@ public struct CypienContentAPI {
     /// Shorthand for `onContentReady` + `fetchDescription`.
     ///
     /// ```swift
-    /// CypienSDK.shared.content.bindDescription(sku: product.sku, tag: "product_description") { result in
+    /// Cypien.shared.content.bindDescription(sku: product.sku, tag: "product_description") { result in
     ///     if case .description(let text) = result { self.desc = text }
     /// }
     /// ```
@@ -591,7 +591,7 @@ public struct CypienContentAPI {
     /// Shorthand for `onContentReady` + `fetchProductImage`.
     ///
     /// ```swift
-    /// CypienSDK.shared.content.bindProductImage(sku: product.sku, tag: "product_image") { result in
+    /// Cypien.shared.content.bindProductImage(sku: product.sku, tag: "product_image") { result in
     ///     if case .image(let url, _) = result { self.imageUrl = url }
     /// }
     /// ```
@@ -614,7 +614,7 @@ public struct CypienContentAPI {
     /// Shorthand for `onContentReady` + `fetchImage`.
     ///
     /// ```swift
-    /// CypienSDK.shared.content.bindImage(tag: "home_banner") { result in
+    /// Cypien.shared.content.bindImage(tag: "home_banner") { result in
     ///     if case .image(let url, _) = result { self.bannerUrl = url }
     /// }
     /// ```
@@ -635,12 +635,12 @@ public struct CypienContentAPI {
 // MARK: - A/B Test API
 
 /// Convenience wrapper for A/B testing.
-/// Access via `CypienSDK.shared.abTest`.
+/// Access via `Cypien.shared.abTest`.
 public struct CypienABTestAPI {
 
-    internal weak var sdk: CypienSDK?
+    internal weak var sdk: Cypien?
 
-    internal init(sdk: CypienSDK) { self.sdk = sdk }
+    internal init(sdk: Cypien) { self.sdk = sdk }
 
     /// Check if user is in variant group for a specific test.
     /// Returns true (variant), false (control), or nil (not evaluated/expired).
@@ -667,12 +667,12 @@ public struct CypienABTestAPI {
 // MARK: - Dynamic Content API
 
 /// Convenience wrapper for dynamic content.
-/// Access via `CypienSDK.shared.dynamicContent`.
+/// Access via `Cypien.shared.dynamicContent`.
 public struct CypienDynamicContentAPI {
 
-    internal weak var sdk: CypienSDK?
+    internal weak var sdk: Cypien?
 
-    internal init(sdk: CypienSDK) { self.sdk = sdk }
+    internal init(sdk: Cypien) { self.sdk = sdk }
 
     /// Register a callback for dynamic content actions (show/hide/replace).
     public func onAction(_ callback: @escaping (CypienDynamicAction) -> Void) {
@@ -688,12 +688,12 @@ public struct CypienDynamicContentAPI {
 // MARK: - Commerce API
 
 /// Convenience wrapper for GA4 e-commerce events.
-/// Access via `CypienSDK.shared.commerce`.
+/// Access via `Cypien.shared.commerce`.
 public struct CypienCommerceAPI {
 
-    internal weak var sdk: CypienSDK?
+    internal weak var sdk: Cypien?
 
-    internal init(sdk: CypienSDK) {
+    internal init(sdk: Cypien) {
         self.sdk = sdk
     }
 
@@ -815,12 +815,12 @@ public struct CypienCommerceAPI {
 // MARK: - Trigger API
 
 /// Convenience wrapper for trigger events.
-/// Access via `CypienSDK.shared.triggers`.
+/// Access via `Cypien.shared.triggers`.
 public struct CypienTriggerAPI {
 
-    internal weak var sdk: CypienSDK?
+    internal weak var sdk: Cypien?
 
-    internal init(sdk: CypienSDK) { self.sdk = sdk }
+    internal init(sdk: Cypien) { self.sdk = sdk }
 
     /// Register a callback for trigger events (popup, banner, toast, bottomSheet, ghostDiv).
     public func onTrigger(_ callback: @escaping (CypienTriggerEvent) -> Void) {
@@ -836,7 +836,7 @@ public struct CypienTriggerAPI {
     ///
     /// Recommended one-line trigger setup — place in AppDelegate or root view:
     /// ```swift
-    /// CypienSDK.shared.triggers.bind { trigger in
+    /// Cypien.shared.triggers.bind { trigger in
     ///     switch trigger.type {
     ///     case "popup":       MyPopup.show(trigger.content)
     ///     case "banner":      MyBanner.show(trigger.content)
@@ -855,12 +855,12 @@ public struct CypienTriggerAPI {
 // MARK: - Debug API
 
 /// Debug/test API — exposes internal SDK state for test & debug apps.
-/// Access via `CypienSDK.shared.debug`.
+/// Access via `Cypien.shared.debug`.
 public struct CypienDebugAPI {
 
-    internal weak var sdk: CypienSDK?
+    internal weak var sdk: Cypien?
 
-    internal init(sdk: CypienSDK) { self.sdk = sdk }
+    internal init(sdk: Cypien) { self.sdk = sdk }
 
     /// Fetch interest from backend (async).
     public func fetchInterest() async -> String? {

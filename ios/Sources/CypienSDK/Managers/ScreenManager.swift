@@ -53,7 +53,7 @@ internal final class ScreenManager {
         let queryParams = params?.compactMapValues { "\($0)" } ?? [:]
 
         // isCypienProduct — mirror of web's cypienProductUrls check in pageManager.ts
-        let cypienUrls = CypienSDK.shared.workspaceSettings.cypienProductUrls
+        let cypienUrls = Cypien.shared.workspaceSettings.cypienProductUrls
         let isCypienProduct = cypienUrls.contains { url in
             screenName.contains(url) || url.contains(screenName)
         }
@@ -86,7 +86,7 @@ internal final class ScreenManager {
         // ── Auto-evaluate content, triggers, dynamic content ──────────────────
         // Called here so developer only needs trackScreen() — no manual evaluate() needed.
         // All managers use dedup sets (firedThisSession, firedRules) → double-call safe.
-        let sdk = CypienSDK.shared
+        let sdk = Cypien.shared
         sdk.triggerManager?.evaluate(forScreen: screenName)
         sdk.dynamicContentManager?.evaluate(forScreen: screenName)
         sdk.contentManager?.autoFetchContent(forScreenType: resolvedType.rawValue)
@@ -200,6 +200,6 @@ internal final class ScreenManager {
     // MARK: - Helpers
 
     private func log(_ msg: String) {
-        CypienSDK.shared.log("[ScreenManager] \(msg)")
+        Cypien.shared.log("[ScreenManager] \(msg)")
     }
 }

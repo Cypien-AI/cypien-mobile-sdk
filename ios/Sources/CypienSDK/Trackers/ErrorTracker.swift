@@ -72,8 +72,8 @@ internal final class ErrorTracker {
 
         // Fire app_error event through ConversionManager on next runloop tick
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            CypienSDK.shared.track(event: "app_error", parameters: entry)
-            CypienSDK.shared.log("[ErrorTracker] Replayed crash: \(entry["error_name"] ?? "")")
+            Cypien.shared.track(event: "app_error", parameters: entry)
+            Cypien.shared.log("[ErrorTracker] Replayed crash: \(entry["error_name"] ?? "")")
         }
     }
 
@@ -93,17 +93,17 @@ internal final class ErrorTracker {
             "timestamp":     Date().timeIntervalSince1970 * 1000
         ]
         extraParams?.forEach { params[$0.key] = $0.value }
-        CypienSDK.shared.track(event: "app_error", parameters: params)
+        Cypien.shared.track(event: "app_error", parameters: params)
     }
 
     private func log(_ msg: String) {
-        CypienSDK.shared.log("[ErrorTracker] \(msg)")
+        Cypien.shared.log("[ErrorTracker] \(msg)")
     }
 }
 
 // MARK: - Public API on CypienSDK
 
-extension CypienSDK {
+extension Cypien {
 
     /// Track a handled error or exception.
     public func trackError(

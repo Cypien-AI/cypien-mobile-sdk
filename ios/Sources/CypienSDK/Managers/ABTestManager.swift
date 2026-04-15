@@ -92,10 +92,10 @@ internal final class ABTestManager {
     ///
     /// Web equivalent: `handlePageLoad()` in abtestManager.ts
     func evaluate(screenName: String, sku: String? = nil) {
-        let tests = CypienSDK.shared.workspaceSettings.abTests
+        let tests = Cypien.shared.workspaceSettings.abTests
         guard !tests.isEmpty else { return }
 
-        let sdk = CypienSDK.shared
+        let sdk = Cypien.shared
         let currentInterest = sdk.interestManager?.effectiveInterest
         let currentSegment = ProcessorManager.shared.latestSegment?.dominantSegment.rawValue
 
@@ -198,9 +198,9 @@ internal final class ABTestManager {
         do {
             let (_, response) = try await URLSession.shared.data(for: req)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            CypienSDK.shared.log("[ABTestManager] Saved test \(testUid) to backend (status=\(code))")
+            Cypien.shared.log("[ABTestManager] Saved test \(testUid) to backend (status=\(code))")
         } catch {
-            CypienSDK.shared.log("[ABTestManager] Save error: \(error.localizedDescription)")
+            Cypien.shared.log("[ABTestManager] Save error: \(error.localizedDescription)")
         }
     }
 

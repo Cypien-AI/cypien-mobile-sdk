@@ -357,6 +357,6 @@ internal final class ConversionManager {
     }
 
     private func log(_ msg: String) {
-        CypienSDK.shared.log("[ConversionManager] \(msg)")
+        Cypien.shared.log("[ConversionManager] \(msg)")
     }
 }

@@ -36,7 +36,7 @@ internal final class SearchManager {
         tracks.append(entry)
         lock.unlock()
 
-        CypienSDK.shared.log("[SearchManager] Search tracked: '\(query)' type=\(screenType)")
+        Cypien.shared.log("[SearchManager] Search tracked: '\(query)' type=\(screenType)")
     }
 
     /// Auto-track search when a SEARCH screen is viewed.

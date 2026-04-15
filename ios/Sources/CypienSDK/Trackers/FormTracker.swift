@@ -127,7 +127,7 @@ internal final class FormTracker {
         let rule = findRule(for: formId)
         let formName = rule?.name
         log("form_start: formId=\(formId)")
-        CypienSDK.shared.conversionManager?.trackFormStart(formId: formId, formName: formName)
+        Cypien.shared.conversionManager?.trackFormStart(formId: formId, formName: formName)
     }
 
     // MARK: - Change → form_input_fill
@@ -175,7 +175,7 @@ internal final class FormTracker {
         }
 
         log("form_input_fill: formId=\(formId) field=\(trackFieldDetails ? fieldId : "[redacted]") total=\(filledCount)")
-        CypienSDK.shared.conversionManager?.track(event: "form_input_fill", parameters: params)
+        Cypien.shared.conversionManager?.track(event: "form_input_fill", parameters: params)
     }
 
     // MARK: - Manual submit notification
@@ -191,7 +191,7 @@ internal final class FormTracker {
         log("form_submit: formId=\(formId) fieldsFilledCount=\(filledCount)")
 
         let rule = findRule(for: formId)
-        CypienSDK.shared.conversionManager?.trackFormSubmit(
+        Cypien.shared.conversionManager?.trackFormSubmit(
             formId: formId,
             formName: rule?.name,
             fields: nil  // values never recorded
@@ -202,14 +202,14 @@ internal final class FormTracker {
     // Mirror of `conversionSettings.forms.find(r => r.formId === formId)` in formTracker.ts
 
     private func findRule(for formId: String) -> CypienFormConversionRule? {
-        CypienSDK.shared.config?.workspaceSettings?.conversionSettings.forms
+        Cypien.shared.config?.workspaceSettings?.conversionSettings.forms
             .first { $0.formId == formId }
     }
 
     /// Walk up the view hierarchy to find the first container whose
     /// accessibilityIdentifier matches a form rule.
     private func findFormId(for view: UIView) -> String? {
-        let rules = CypienSDK.shared.config?.workspaceSettings?.conversionSettings.forms ?? []
+        let rules = Cypien.shared.config?.workspaceSettings?.conversionSettings.forms ?? []
         return walkHierarchy(view: view, rules: rules)
     }
 
@@ -238,13 +238,13 @@ internal final class FormTracker {
     }
 
     private func log(_ msg: String) {
-        CypienSDK.shared.log("[FormTracker] \(msg)")
+        Cypien.shared.log("[FormTracker] \(msg)")
     }
 }
 
 // MARK: - Public API on CypienSDK
 
-extension CypienSDK {
+extension Cypien {
 
     /// Manually notify SDK that a form was submitted.
     /// Call this from your form submit action when auto-detection is insufficient.

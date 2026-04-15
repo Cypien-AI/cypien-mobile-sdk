@@ -57,7 +57,7 @@ public enum CypienEnvironment {
 ///
 /// Usage:
 /// ```swift
-/// CypienSDK.shared.initialize(config: CypienConfig(
+/// Cypien.shared.initialize(config: CypienConfig(
 ///     workspaceId: "5"
 /// ))
 /// ```

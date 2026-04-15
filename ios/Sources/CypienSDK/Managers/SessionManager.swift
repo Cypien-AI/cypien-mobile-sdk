@@ -204,7 +204,7 @@ internal final class SessionManager {
     }
 
     private func log(_ msg: String) {
-        CypienSDK.shared.log("[SessionManager] \(msg)")
+        Cypien.shared.log("[SessionManager] \(msg)")
     }
 }
 
@@ -216,7 +216,7 @@ extension Notification.Name {
 
 // MARK: - Public hint API (for push / deep link source tracking)
 
-extension CypienSDK {
+extension Cypien {
 
     /// Hint to the session manager what source the next session was opened from.
     /// Call this before the session starts — typically in push/deep link handlers.

@@ -43,7 +43,7 @@ internal final class TriggerManager {
     ///
     /// Usage:
     /// ```swift
-    /// CypienSDK.shared.triggers.onTrigger { trigger in
+    /// Cypien.shared.triggers.onTrigger { trigger in
     ///     switch trigger.type {
     ///     case "popup":
     ///         showPopup(title: trigger.content.title, body: trigger.content.body)
@@ -65,7 +65,7 @@ internal final class TriggerManager {
     /// Evaluate all trigger configs for the current screen.
     /// Called internally when `trackScreen()` is invoked.
     func evaluate(forScreen screenName: String) {
-        let sdk = CypienSDK.shared
+        let sdk = Cypien.shared
         let triggers = sdk.workspaceSettings.triggers
         guard !triggers.isEmpty else { return }
 
@@ -100,7 +100,7 @@ internal final class TriggerManager {
 
     /// Evaluate triggers for scroll/inactivity changes (called from ScrollTracker/TouchTracker hooks).
     func reevaluate(scrollDepth: Double? = nil, inactivityMs: Double? = nil) {
-        let sdk = CypienSDK.shared
+        let sdk = Cypien.shared
         let triggers = sdk.workspaceSettings.triggers
         guard !triggers.isEmpty else { return }
 
@@ -172,8 +172,8 @@ internal final class TriggerManager {
 
             case "interestMatch":
                 guard let pattern = condition.pattern, !pattern.isEmpty else { continue }
-                let currentInterest = CypienSDK.shared.interestManager?.effectiveInterest ?? ""
-                let subInterests = CypienSDK.shared.interestManager?.subInterests ?? []
+                let currentInterest = Cypien.shared.interestManager?.effectiveInterest ?? ""
+                let subInterests = Cypien.shared.interestManager?.subInterests ?? []
                 if currentInterest != pattern && !subInterests.contains(pattern) { return false }
 
             default:

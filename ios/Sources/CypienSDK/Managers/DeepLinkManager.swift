@@ -74,7 +74,7 @@ internal final class DeepLinkManager {
         } else {
             source = .deepLink
         }
-        CypienSDK.shared.setNextSessionSource(source)
+        Cypien.shared.setNextSessionSource(source)
     }
 
     // MARK: - Store UTM params for payload enrichment
@@ -90,11 +90,11 @@ internal final class DeepLinkManager {
         if let v = params.term     { dict["utm_term"]     = v }
         if let v = params.gclid    { dict["gclid"]        = v }
         if let v = params.fbclid   { dict["fbclid"]       = v }
-        CypienSDK.shared.storage?.defaults.setDict(key: utmKey, value: dict)
+        Cypien.shared.storage?.defaults.setDict(key: utmKey, value: dict)
     }
 
     func getStoredUTMParams() -> [String: String]? {
-        CypienSDK.shared.storage?.defaults.getDict(key: utmKey) as? [String: String]
+        Cypien.shared.storage?.defaults.getDict(key: utmKey) as? [String: String]
     }
 
     // MARK: - UTM Override rule matching
@@ -102,7 +102,7 @@ internal final class DeepLinkManager {
     // Rule types: QUERY (match query params) | PATH (match path segments) | STORAGE (UserDefaults)
 
     private func checkOverrideRules(url: URL, components: URLComponents?) {
-        let sdk = CypienSDK.shared
+        let sdk = Cypien.shared
 
         // ── 1. Page rule matching (existing) ──
         if let pages = sdk.config?.workspaceSettings?.pageSettings.pages {
@@ -220,7 +220,7 @@ internal final class DeepLinkManager {
     // MARK: - Server sync (fire-and-forget)
 
     private func syncOverrideToBackend(overrideUid: String) async {
-        guard let config = CypienSDK.shared.config else { return }
+        guard let config = Cypien.shared.config else { return }
         var comps = URLComponents(url: config.endpointURL, resolvingAgainstBaseURL: false)
         comps?.path = "/script/utm-overrides"
         comps?.query = nil
@@ -255,7 +255,7 @@ internal final class DeepLinkManager {
     }
 
     private func log(_ msg: String) {
-        CypienSDK.shared.log("[DeepLinkManager] \(msg)")
+        Cypien.shared.log("[DeepLinkManager] \(msg)")
     }
 
     // MARK: - Test Helpers (Internal use only)
@@ -275,7 +275,7 @@ internal final class DeepLinkManager {
 
 // MARK: - Public API on CypienSDK
 
-extension CypienSDK {
+extension Cypien {
 
     /// Returns UTM params extracted from the last deep link (for manual use if needed).
     public var deepLinkUTMParams: [String: String]? {

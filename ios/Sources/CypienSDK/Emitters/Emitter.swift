@@ -223,7 +223,7 @@ internal final class Emitter {
     private func buildRequest(events: [[String: Any]]) -> URLRequest? {
         guard !events.isEmpty else { return nil }
 
-        let sdk = CypienSDK.shared
+        let sdk = Cypien.shared
         let processor = ProcessorManager.shared
         let userId = storage.getUserId() ?? ""
         let sessionId = sdk.sessionManager?.currentSession?.sessionId ?? ""
@@ -315,6 +315,6 @@ internal final class Emitter {
     }
 
     private func log(_ msg: String) {
-        CypienSDK.shared.log("[Emitter] \(msg)")
+        Cypien.shared.log("[Emitter] \(msg)")
     }
 }

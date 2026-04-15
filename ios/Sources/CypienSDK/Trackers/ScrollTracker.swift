@@ -35,7 +35,7 @@ internal final class ScrollTracker {
         if autoTrack {
             swizzleUIScrollView()
         }
-        CypienSDK.shared.log("[ScrollTracker] started autoTrack=\(autoTrack)")
+        Cypien.shared.log("[ScrollTracker] started autoTrack=\(autoTrack)")
     }
 
     func stop() {
@@ -96,7 +96,7 @@ internal final class ScrollTracker {
         }
 
         // Update session engagement on scroll — mirror of sessionManager.updateEngagementTime() in scrollManager.ts
-        CypienSDK.shared.sessionManager?.updateEngagementTime()
+        Cypien.shared.sessionManager?.updateEngagementTime()
     }
 
     // MARK: - Scroll depth calculation
@@ -166,14 +166,14 @@ extension UIScrollView {
         guard ScrollTracker.shared.isTracking else { return }
 
         // Resolve current screen name from ScreenManager
-        let screenName = CypienSDK.shared.screenManager?.currentScreen?.screen ?? "unknown"
+        let screenName = Cypien.shared.screenManager?.currentScreen?.screen ?? "unknown"
         ScrollTracker.shared.notifyScroll(scrollView: self, screenName: screenName)
     }
 }
 
 // MARK: - Public API on CypienSDK
 
-extension CypienSDK {
+extension Cypien {
 
     /// Manually notify the SDK of a scroll event.
     /// Use this if you prefer delegate-based integration over swizzle.

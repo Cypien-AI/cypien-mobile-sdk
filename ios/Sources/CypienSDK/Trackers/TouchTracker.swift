@@ -87,7 +87,7 @@ internal final class TouchTracker {
     private func recordTap(touch: UITouch) {
         record(touch: touch, touchType: .touchTap)
         // Taps update engagement time — mirror of click handler in mouseManager.ts
-        CypienSDK.shared.sessionManager?.updateEngagementTime()
+        Cypien.shared.sessionManager?.updateEngagementTime()
     }
 
     // MARK: - Build and store track
@@ -128,7 +128,7 @@ internal final class TouchTracker {
 
         // Check element-based conversion rules on tap
         if touchType == .touchTap, let eid = elementId {
-            CypienSDK.shared.screenManager?.trackElementTap(elementId: eid)
+            Cypien.shared.screenManager?.trackElementTap(elementId: eid)
         }
     }
 
@@ -179,7 +179,7 @@ internal final class TouchTracker {
     }
 
     private func log(_ msg: String) {
-        CypienSDK.shared.log("[TouchTracker] \(msg)")
+        Cypien.shared.log("[TouchTracker] \(msg)")
     }
 }
 

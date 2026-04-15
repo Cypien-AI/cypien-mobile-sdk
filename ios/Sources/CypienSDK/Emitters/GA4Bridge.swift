@@ -125,13 +125,13 @@ internal final class GA4Bridge {
             _ = (cls as AnyObject).perform(setProp, with: "true",   with: "cypien_active")
             _ = (cls as AnyObject).perform(setProp, with: userId,   with: "cypien_user_id")
 
-            let workspace = CypienSDK.shared.workspaceSettings.workspaceSpace
-                         ?? CypienSDK.shared.config?.workspaceId ?? ""
+            let workspace = Cypien.shared.workspaceSettings.workspaceSpace
+                         ?? Cypien.shared.config?.workspaceId ?? ""
             if !workspace.isEmpty {
                 _ = (cls as AnyObject).perform(setProp, with: workspace, with: "cypien_workspace")
             }
 
-            if let interest = CypienSDK.shared.interestManager?.effectiveInterest, !interest.isEmpty {
+            if let interest = Cypien.shared.interestManager?.effectiveInterest, !interest.isEmpty {
                 _ = (cls as AnyObject).perform(setProp, with: interest, with: "cypien_interest")
             }
         }
@@ -147,8 +147,8 @@ internal final class GA4Bridge {
         p["cypien_platform"] = "ios"
 
         // Workspace identifier
-        let workspace = CypienSDK.shared.workspaceSettings.workspaceSpace
-                     ?? CypienSDK.shared.config?.workspaceId ?? ""
+        let workspace = Cypien.shared.workspaceSettings.workspaceSpace
+                     ?? Cypien.shared.config?.workspaceId ?? ""
         if !workspace.isEmpty { p["cypien_workspace"] = workspace }
 
         // User ID
@@ -179,11 +179,11 @@ internal final class GA4Bridge {
         }
 
         // Interest
-        let interest = CypienSDK.shared.interestManager?.effectiveInterest ?? ""
+        let interest = Cypien.shared.interestManager?.effectiveInterest ?? ""
         if !interest.isEmpty && interest != "-1" {
             p["cypien_interest"] = interest
 
-            let hierarchy = CypienSDK.shared.workspaceSettings.interestHierarchy?.interests ?? []
+            let hierarchy = Cypien.shared.workspaceSettings.interestHierarchy?.interests ?? []
             if let entry = hierarchy.first(where: {
                 (($0.secondId != nil) && String($0.secondId!) == interest) || $0.id == interest
             }), !entry.name.isEmpty {
@@ -219,6 +219,6 @@ internal final class GA4Bridge {
     }
 
     private func log(_ msg: String) {
-        CypienSDK.shared.log("[GA4Bridge] \(msg)")
+        Cypien.shared.log("[GA4Bridge] \(msg)")
     }
 }

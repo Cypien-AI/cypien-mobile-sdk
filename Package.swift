@@ -9,6 +9,7 @@ let package = Package(
     products: [
         .library(
             name: "CypienSDK",
+            type: .dynamic,
             targets: ["CypienSDK"]
         ),
     ],
