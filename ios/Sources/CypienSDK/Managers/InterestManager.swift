@@ -294,7 +294,12 @@ internal final class InterestManager {
 
         do {
             let (data, response) = try await URLSession.shared.data(for: req)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if statusCode == 401 {
+                CypienSDK.shared.log("[InterestManager] 🔑 HTTP 401 — invalid API key, skipping")
+                return nil
+            }
+            guard statusCode == 200 else { return nil }
 
             let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
             let audience = json?["audience"] as? String

@@ -55,9 +55,7 @@ internal class WorkspaceSettingsFetcher(
     /** Fetches fresh settings from the backend.
      * First tries the unified mobile-settings endpoint, then falls back to conversion-settings. */
     suspend fun fetch(): CypienWorkspaceSettings? = withContext(Dispatchers.IO) {
-        // Try unified mobile-settings endpoint first (returns all settings)
         fetchFromEndpoint("/workspace/mobile-settings")
-            // Fallback to conversion-settings endpoint (same data, backwards compat)
             ?: fetchFromEndpoint("/workspace/conversion-settings")
     }
 
@@ -74,7 +72,13 @@ internal class WorkspaceSettingsFetcher(
                 connectTimeout = 10_000
                 readTimeout    = 10_000
             }
-            if (conn.responseCode != 200) { conn.disconnect(); return@runCatching null }
+            val code = conn.responseCode
+            if (code == 401) {
+                conn.disconnect()
+                CypienSDK.log("[WorkspaceSettingsFetcher] 🔑 HTTP 401 — invalid API key, skipping")
+                return@runCatching null
+            }
+            if (code != 200) { conn.disconnect(); return@runCatching null }
             val body = conn.inputStream.bufferedReader().readText()
             conn.disconnect()
             val dto = JSONObject(body)

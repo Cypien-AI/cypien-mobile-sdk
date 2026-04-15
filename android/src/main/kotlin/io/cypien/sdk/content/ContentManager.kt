@@ -106,7 +106,12 @@ internal class ContentManager(config: CypienConfig) {
                 conn.useCaches = false
 
                 try {
-                    if (conn.responseCode != 200) return@withContext CypienContentResult.Empty
+                    val code = conn.responseCode
+                    if (code == 401) {
+                        CypienSDK.log("[ContentManager] 🔑 HTTP 401 — invalid API key, skipping")
+                        return@withContext CypienContentResult.Empty
+                    }
+                    if (code != 200) return@withContext CypienContentResult.Empty
 
                     val body = conn.inputStream.bufferedReader().readText()
                     val json = JSONObject(body)
@@ -184,7 +189,12 @@ internal class ContentManager(config: CypienConfig) {
                 conn.useCaches = false
 
                 try {
-                    if (conn.responseCode != 200) return@withContext CypienContentResult.Empty
+                    val code = conn.responseCode
+                    if (code == 401) {
+                        CypienSDK.log("[ContentManager] 🔑 HTTP 401 — invalid API key, skipping")
+                        return@withContext CypienContentResult.Empty
+                    }
+                    if (code != 200) return@withContext CypienContentResult.Empty
 
                     val body = conn.inputStream.bufferedReader().readText()
                     val json = JSONObject(body)

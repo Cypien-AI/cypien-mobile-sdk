@@ -17,9 +17,7 @@ enum class EmitMode {
  */
 enum class CypienEnvironment(val baseURL: String) {
     /** Production — https://client-watch.cypien.ai */
-    PRODUCTION("https://client-watch.cypien.ai"),
-    /** Staging — https://staging-client-watch.cypien.ai */
-    STAGING("https://staging-client-watch.cypien.ai");
+    PRODUCTION("https://client-watch.cypien.ai");
 
     val trackURL: URL get() = URL("$baseURL/v1/track")
 }

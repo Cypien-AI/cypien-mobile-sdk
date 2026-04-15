@@ -113,6 +113,11 @@ internal final class ContentManager {
         do {
             let (data, response) = try await URLSession.shared.data(for: req)
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if statusCode == 401 {
+                sdk.log("[ContentManager] 🔑 HTTP 401 — invalid API key, skipping")
+                deliverResult(tag: tag, result: .empty)
+                return
+            }
             guard statusCode == 200 else {
                 let body = String(data: data, encoding: .utf8) ?? ""
                 sdk.log("[ContentManager] ❌ HTTP \(statusCode) for sku=\(cleanSku) body=\(body.prefix(200))")
@@ -179,6 +184,7 @@ internal final class ContentManager {
         let cleanSku = sku.contains(" ") ? String(sku.split(separator: " ").first ?? Substring(sku)) : sku
 
         let wsBaseURL = sdk.config?.workspaceBaseURL ?? baseURL
+        sdk.log("[ContentManager][DEBUG] workspaceBaseURL=\(sdk.config?.workspaceBaseURL?.absoluteString ?? "nil") baseURL=\(baseURL.absoluteString) wsBaseURL=\(wsBaseURL.absoluteString)")
         var comps = URLComponents(url: wsBaseURL, resolvingAgainstBaseURL: false)
         comps?.path = "/script/mobile/image/\(cleanSku)/\(segment)/\(interest)/\(cat)"
 
@@ -211,6 +217,11 @@ internal final class ContentManager {
         do {
             let (data, response) = try await URLSession.shared.data(for: req)
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if statusCode == 401 {
+                sdk.log("[ContentManager] 🔑 HTTP 401 — invalid API key, skipping")
+                deliverResult(tag: tag, result: .empty)
+                return
+            }
             guard statusCode == 200 else {
                 let body = String(data: data, encoding: .utf8) ?? ""
                 sdk.log("[ContentManager] product-image HTTP \(statusCode) for sku=\(cleanSku) body=\(body.prefix(200))")

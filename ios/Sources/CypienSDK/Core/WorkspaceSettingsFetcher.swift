@@ -35,7 +35,8 @@ public final class WorkspaceSettingsFetcher {
             self.baseURL = comps?.url ?? explicit
         } else {
             // Default: Cypien public gateway
-            self.baseURL = URL(string: "https://gateway.cypien.ai")!
+            //self.baseURL = URL(string: "https://gateway.cypien.ai")!
+            self.baseURL = URL(string: "http://localhost:5001")!
         }
         self.defaults = UserDefaults(suiteName: "io.cypien.sdk")
     }
@@ -65,14 +66,16 @@ public final class WorkspaceSettingsFetcher {
     /// Returns nil on network error or non-200 response.
     public func fetch() async -> CypienWorkspaceSettings? {
         sdkLog("📡 Fetching WS-\(workspaceId) settings")
-        if let result = await fetchFromEndpoint("/script/workspace/mobile-settings") {
+        var unauthorized = false
+        if let result = await fetchFromEndpoint("/script/workspace/mobile-settings", unauthorized: &unauthorized) {
             return result
         }
+        if unauthorized { return nil }
         sdkLog("⚠️ mobile-settings failed — falling back to conversion-settings")
-        return await fetchFromEndpoint("/script/workspace/conversion-settings")
+        return await fetchFromEndpoint("/script/workspace/conversion-settings", unauthorized: &unauthorized)
     }
 
-    private func fetchFromEndpoint(_ path: String) async -> CypienWorkspaceSettings? {
+    private func fetchFromEndpoint(_ path: String, unauthorized: inout Bool) async -> CypienWorkspaceSettings? {
         var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
         comps?.path       = path
         comps?.queryItems = [URLQueryItem(name: "workspaceId", value: workspaceId)]
@@ -91,6 +94,11 @@ public final class WorkspaceSettingsFetcher {
         do {
             let (data, response) = try await URLSession.shared.data(for: req)
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if statusCode == 401 {
+                sdkLog("🔑 \(path) → HTTP 401 — invalid API key, stopping retries")
+                unauthorized = true
+                return nil
+            }
             guard statusCode == 200 else {
                 sdkLog("❌ \(path) → HTTP \(statusCode)")
                 return nil

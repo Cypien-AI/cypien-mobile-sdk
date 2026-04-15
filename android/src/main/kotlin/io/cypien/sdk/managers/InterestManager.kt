@@ -254,7 +254,12 @@ internal class InterestManager(
                 conn.readTimeout = 10_000
 
                 try {
-                    if (conn.responseCode != 200) return@withContext null
+                    val code = conn.responseCode
+                    if (code == 401) {
+                        CypienSDK.log("[InterestManager] 🔑 HTTP 401 — invalid API key, skipping")
+                        return@withContext null
+                    }
+                    if (code != 200) return@withContext null
 
                     val body = conn.inputStream.bufferedReader().readText()
                     val json = JSONObject(body)
