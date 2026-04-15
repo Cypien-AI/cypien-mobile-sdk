@@ -35,8 +35,7 @@ public final class WorkspaceSettingsFetcher {
             self.baseURL = comps?.url ?? explicit
         } else {
             // Default: Cypien public gateway
-            //self.baseURL = URL(string: "https://gateway.cypien.ai")!
-            self.baseURL = URL(string: "http://localhost:5001")!
+            self.baseURL = URL(string: "https://gateway.cypien.ai")!
         }
         self.defaults = UserDefaults(suiteName: "io.cypien.sdk")
     }
