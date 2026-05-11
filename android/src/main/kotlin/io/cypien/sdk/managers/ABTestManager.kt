@@ -120,15 +120,31 @@ internal class ABTestManager(
                 }
             }
 
-            // Record exposure
+            // Record exposure (kept for legacy /user-watch/register payload)
+            val variantId = if (isHit) "variant" else "control"
             val exposure = mutableMapOf<String, Any>(
                 "experiment_id" to test.uid,
-                "variant_id" to if (isHit) "variant" else "control",
+                "variant_id" to variantId,
                 "exposed_at" to now,
                 "page_path" to screenName
             )
             sku?.let { exposure["sku"] = it }
             exposures.add(exposure)
+
+            // Fire GA4-style events (parity with web `pushAbTestToDataLayer()`):
+            //  1) cypien_variant_assigned — fires once per new assignment
+            //  2) cypien_ab_test_exposure  — fires alongside; backend ga4_events relies on these.
+            // Both flow through ConversionManager.track → CollectEmitter fan-out.
+            val params = mutableMapOf<String, Any>(
+                "cypien_experiment_id" to test.uid,
+                "cypien_variant_id"    to variantId,
+                "cypien_exposed_at"    to now,
+                "cypien_page_path"     to screenName
+            )
+            sku?.let { params["cypien_sku"] = it }
+            CypienSDK.conversionManager?.track("cypien_variant_assigned", params)
+            CypienSDK.conversionManager?.track("cypien_ab_test_exposure", params)
+            CypienSDK.log("[ABTestManager] Fired exposure events for ${test.uid} → $variantId")
         }
 
         saveToCache()
@@ -193,17 +209,27 @@ internal class ABTestManager(
         storage.prefs.setString(CACHE_KEY, obj.toString())
     }
 
-    /** Manually record an exposure for a test. */
+    /** Manually record an exposure for a test. Fires `cypien_ab_test_exposure`. */
     fun trackExposure(testUid: String, screen: String, sku: String? = null) {
         val now = System.currentTimeMillis()
+        val variantId = getVariant(testUid) ?: "control"
         val exposure = mutableMapOf<String, Any>(
             "experiment_id" to testUid,
-            "variant_id" to (getVariant(testUid) ?: "control"),
+            "variant_id" to variantId,
             "exposed_at" to now,
             "page_path" to screen
         )
         sku?.let { exposure["sku"] = it }
         exposures.add(exposure)
+
+        val params = mutableMapOf<String, Any>(
+            "cypien_experiment_id" to testUid,
+            "cypien_variant_id"    to variantId,
+            "cypien_exposed_at"    to now,
+            "cypien_page_path"     to screen
+        )
+        sku?.let { params["cypien_sku"] = it }
+        CypienSDK.conversionManager?.track("cypien_ab_test_exposure", params)
     }
 
     fun reset() {

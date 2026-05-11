@@ -111,6 +111,15 @@ public struct CypienConfig {
     /// `https://api.cypien.ai/api/v1/workspace/mobile-settings`
     public var workspaceBaseURL: URL?
 
+    /// Enable the parallel GA4-style `/script/collect` emission path (in addition to
+    /// the legacy `/user-watch/register` emitter). Default: true.
+    public var collectEnabled: Bool
+
+    /// Base URL for the `/script/collect` ingest endpoint. Default: same host as
+    /// `environment.baseURL` (`https://client-watch.cypien.ai` for `.production`).
+    /// The SDK appends `/script/collect`.
+    public var collectBaseURL: URL
+
     // MARK: - Init (minimal — just workspaceId)
 
     /// Initialize with minimal config. Endpoint is determined by environment.
@@ -123,7 +132,9 @@ public struct CypienConfig {
         emitInterval: TimeInterval = 15.0,
         autoInterceptNetwork: Bool = false,
         emitMode: EmitMode = .dual,
-        workspaceBaseURL: URL? = nil
+        workspaceBaseURL: URL? = nil,
+        collectEnabled: Bool = true,
+        collectBaseURL: URL? = nil
     ) {
         self.workspaceId = workspaceId
         self.apiKey = apiKey
@@ -135,6 +146,8 @@ public struct CypienConfig {
         self.autoInterceptNetwork = autoInterceptNetwork
         self.emitMode = emitMode
         self.workspaceBaseURL = workspaceBaseURL
+        self.collectEnabled = collectEnabled
+        self.collectBaseURL = collectBaseURL ?? environment.baseURL
     }
 
     /// Initialize with explicit endpoint URL (backwards compatible).
@@ -147,7 +160,9 @@ public struct CypienConfig {
         emitInterval: TimeInterval = 15.0,
         autoInterceptNetwork: Bool = false,
         emitMode: EmitMode = .dual,
-        workspaceBaseURL: URL? = nil
+        workspaceBaseURL: URL? = nil,
+        collectEnabled: Bool = true,
+        collectBaseURL: URL? = nil
     ) {
         self.workspaceId = workspaceId
         self.apiKey = apiKey
@@ -159,6 +174,14 @@ public struct CypienConfig {
         self.autoInterceptNetwork = autoInterceptNetwork
         self.emitMode = emitMode
         self.workspaceBaseURL = workspaceBaseURL
+        self.collectEnabled = collectEnabled
+        // Derive from endpoint host when custom — drop the path component
+        let derived = collectBaseURL ?? {
+            var comps = URLComponents(url: endpointURL, resolvingAgainstBaseURL: false)
+            comps?.path = ""
+            return comps?.url ?? endpointURL
+        }()
+        self.collectBaseURL = derived
     }
 
     /// Returns a copy with the given settings applied (used internally after remote fetch).
@@ -172,7 +195,9 @@ public struct CypienConfig {
             emitInterval: emitInterval,
             autoInterceptNetwork: autoInterceptNetwork,
             emitMode: emitMode,
-            workspaceBaseURL: workspaceBaseURL
+            workspaceBaseURL: workspaceBaseURL,
+            collectEnabled: collectEnabled,
+            collectBaseURL: collectBaseURL
         )
         return config
     }

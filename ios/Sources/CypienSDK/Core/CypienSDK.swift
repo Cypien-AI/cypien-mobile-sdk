@@ -116,6 +116,12 @@ public final class Cypien {
         self.triggerManager = triggerMgr
         self.emitter = emitter
 
+        // Start /script/collect emitter BEFORE session starts so session_start / first_visit
+        // events fired during startSession() get enqueued.
+        if resolvedConfig.collectEnabled {
+            CollectEmitter.shared.start(config: resolvedConfig, clientId: storage.getOrCreateUserId())
+        }
+
         sessionMgr.startSession()
         configureFirebaseIfNeeded()
         emitter.startPeriodicEmit()
@@ -258,6 +264,7 @@ public final class Cypien {
     public func setUserId(_ userId: String) {
         guard checkInitialized() else { return }
         storage?.setUserId(userId)
+        CollectEmitter.shared.setUserId(userId)
         log("userId set: \(userId)")
     }
 
@@ -265,6 +272,7 @@ public final class Cypien {
     public func setUserProperties(_ properties: [String: Any]) {
         guard checkInitialized() else { return }
         storage?.setUserProperties(properties)
+        CollectEmitter.shared.setUserProperties(properties)
     }
 
     /// Clear user identity (e.g. on logout). New anonymous ID is generated.
@@ -383,12 +391,14 @@ public final class Cypien {
         guard isInitialized else { return }
         sessionManager?.applicationDidEnterBackground()
         emitter?.flushBackground()
+        CollectEmitter.shared.flush(reason: "background")
     }
 
     /// Call on app termination — final flush.
     public func applicationWillTerminate() {
         guard isInitialized else { return }
         emitter?.flushImmediate()
+        CollectEmitter.shared.flushSync()
     }
 
     // MARK: - GDPR / Privacy

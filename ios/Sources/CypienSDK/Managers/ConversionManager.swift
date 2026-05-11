@@ -93,6 +93,12 @@ internal final class ConversionManager {
         ProcessorManager.shared.registerEvent(event)
 
         routeToTier(event: event, payload: payload)
+
+        // Fan out to GA4-style `/script/collect` ingest (parallel to legacy /user-watch/register).
+        // Keeps web client parity so backend `ga4_events` table receives mobile rows.
+        if config.collectEnabled {
+            CollectEmitter.shared.enqueue(eventName: event, rawParams: payload)
+        }
     }
 
     private func routeToTier(event: String, payload: [String: Any]) {

@@ -52,6 +52,12 @@ internal class ScreenManager(private val config: CypienConfig) {
         conversionManager?.autoTrackScreenView(track, params)
         conversionManager?.autoTrackGA4ScreenEvents(track)
         checkScreenConversionRules(screenName)
+
+        // Auto-evaluate A/B tests on every screen view (parity with web pageManager).
+        // May fire cypien_variant_assigned / cypien_ab_test_exposure events, which flow
+        // through ConversionManager.track → CollectEmitter.
+        val productSku = (params?.get("sku") as? String) ?: (params?.get("item_id") as? String)
+        CypienSDK.abTestManager?.evaluate(screenName, productSku)
     }
 
     private fun finalizeCurrentScreen() {

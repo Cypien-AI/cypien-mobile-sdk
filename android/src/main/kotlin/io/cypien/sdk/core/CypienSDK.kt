@@ -127,6 +127,16 @@ object CypienSDK {
         // Wire back-reference
         screenMgr.setConversionManager(conversionMgr)
 
+        // Start /script/collect emitter BEFORE session starts so session_start / first_visit
+        // events fired during startSession() are enqueued.
+        if (resolvedConfig.collectEnabled) {
+            io.cypien.sdk.emitters.CollectEmitter.start(
+                context = ctx,
+                config = resolvedConfig,
+                clientId = storage.getOrCreateUserId()
+            )
+        }
+
         sessionMgr.startSession()
         emitter.startPeriodicEmit()
 
@@ -196,12 +206,14 @@ object CypienSDK {
     fun setUserId(userId: String) {
         if (!checkInit()) return
         storage?.setUserId(userId)
+        io.cypien.sdk.emitters.CollectEmitter.setUserId(userId)
         log("userId set: $userId")
     }
 
     fun setUserProperties(properties: Map<String, Any>) {
         if (!checkInit()) return
         storage?.setUserProperties(properties)
+        io.cypien.sdk.emitters.CollectEmitter.setUserProperties(properties)
     }
 
     fun resetUser() {
@@ -301,7 +313,14 @@ object CypienSDK {
         if (!isInitialized) return
         sessionManager?.onBackground()
         emitter?.flushBackground()
+        io.cypien.sdk.emitters.CollectEmitter.flush("background")
         log("App background")
+    }
+
+    /** Final synchronous flush — call from a custom AppLifecycle / Application onTerminate. */
+    fun applicationWillTerminate() {
+        if (!isInitialized) return
+        io.cypien.sdk.emitters.CollectEmitter.flushSync()
     }
 
     // MARK: - GDPR / Privacy

@@ -314,8 +314,27 @@ internal class InterestManager(
         storage.prefs.setString(CACHE_KEY, json.toString())
     }
 
+    /** Last interest value broadcast — used to avoid duplicate `cypien_interest_update` events. */
+    private var lastNotifiedInterest: String? = null
+    private var hasNotified: Boolean = false
+
     private fun notifyCallbacks(interest: String?) {
         callbacks.forEach { it(interest) }
+
+        // Fan out a GA4-style `cypien_interest_update` event on every actual change.
+        // Flows through ConversionManager.track → CollectEmitter.
+        val changed = if (!hasNotified) (interest != null) else (lastNotifiedInterest != interest)
+        lastNotifiedInterest = interest
+        hasNotified = true
+
+        if (!changed || interest.isNullOrEmpty() || interest == "-1") return
+
+        val params = mutableMapOf<String, Any>(
+            "cypien_interest" to interest,
+            "cypien_sub_interests" to subInterests,
+            "cypien_override_active" to (overrideInterest != null)
+        )
+        CypienSDK.conversionManager?.track("cypien_interest_update", params)
     }
 
     // MARK: - Reset (GDPR deleteUserData)

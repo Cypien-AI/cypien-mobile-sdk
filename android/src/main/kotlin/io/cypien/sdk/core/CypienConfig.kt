@@ -75,7 +75,20 @@ data class CypienConfig(
     val autoInterceptNetwork: Boolean = false,
 
     /** Event emission mode. Default: DUAL (both GA4 + backend). */
-    val emitMode: EmitMode = EmitMode.DUAL
+    val emitMode: EmitMode = EmitMode.DUAL,
+
+    /**
+     * Enable the parallel GA4-style `/script/collect` emission path (in addition to
+     * the legacy `/user-watch/register` emitter). Default: true.
+     */
+    val collectEnabled: Boolean = true,
+
+    /**
+     * Base URL for the `/script/collect` ingest endpoint. Default: same host as
+     * [environment.baseURL] (`https://client-watch.cypien.ai` for PRODUCTION).
+     * SDK appends `/script/collect`.
+     */
+    val collectBaseURL: URL = URL(environment.baseURL)
 ) {
     /** Backwards-compatible constructor with explicit endpointURL (String). */
     constructor(
@@ -86,7 +99,9 @@ data class CypienConfig(
         debugMode: Boolean = false,
         emitInterval: Long = 15L,
         autoInterceptNetwork: Boolean = false,
-        emitMode: EmitMode = EmitMode.DUAL
+        emitMode: EmitMode = EmitMode.DUAL,
+        collectEnabled: Boolean = true,
+        collectBaseURL: String? = null
     ) : this(
         workspaceId = workspaceId,
         apiKey = apiKey,
@@ -96,7 +111,14 @@ data class CypienConfig(
         debugMode = debugMode,
         emitInterval = emitInterval,
         autoInterceptNetwork = autoInterceptNetwork,
-        emitMode = emitMode
+        emitMode = emitMode,
+        collectEnabled = collectEnabled,
+        collectBaseURL = collectBaseURL?.let { URL(it) } ?: run {
+            // Derive host from endpoint when no explicit collect base provided
+            val ep = URL(endpointURL)
+            val port = if (ep.port != -1 && ep.port != ep.defaultPort) ":${ep.port}" else ""
+            URL("${ep.protocol}://${ep.host}$port")
+        }
     )
 
     /** Returns a copy with the given settings applied (used internally after remote fetch). */

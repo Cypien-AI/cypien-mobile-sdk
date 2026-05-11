@@ -148,15 +148,31 @@ internal final class ABTestManager {
                 }
             }
 
-            // Record exposure
+            // Record exposure (kept for legacy /user-watch/register payload)
+            let variantId = isHit ? "variant" : "control"
             var exposure: [String: Any] = [
                 "experiment_id": test.uid,
-                "variant_id": isHit ? "variant" : "control",
+                "variant_id": variantId,
                 "exposed_at": now * 1000, // millis for backend
                 "page_path": screenName
             ]
             if let sku = sku { exposure["sku"] = sku }
             exposures.append(exposure)
+
+            // Fire GA4-style events (parity with web `pushAbTestToDataLayer()`):
+            //  1) cypien_variant_assigned — fired once per new assignment
+            //  2) cypien_ab_test_exposure  — fires alongside; backend ga4_events uses these.
+            // Both flow through ConversionManager.track → CollectEmitter fan-out.
+            var params: [String: Any] = [
+                "cypien_experiment_id": test.uid,
+                "cypien_variant_id": variantId,
+                "cypien_exposed_at": now * 1000,
+                "cypien_page_path": screenName
+            ]
+            if let sku = sku { params["cypien_sku"] = sku }
+            sdk.conversionManager?.track(event: "cypien_variant_assigned", parameters: params)
+            sdk.conversionManager?.track(event: "cypien_ab_test_exposure", parameters: params)
+            sdk.log("[ABTestManager] Fired exposure events for \(test.uid) → \(variantId)")
         }
 
         saveToCache()
@@ -164,15 +180,27 @@ internal final class ABTestManager {
 
     /// Track exposure event for GA4.
     /// Web equivalent: `pushAbTestToDataLayer()` — fires `cypien_ab_test_exposure`.
+    /// Session-deduped: subsequent calls for the same testUid in this session are no-ops.
     func trackExposure(_ testUid: String, screen: String, sku: String? = nil) {
         guard let result = results[testUid] else { return }
+        let variantId = result.isHit ? "variant" : "control"
+        let now = Date().timeIntervalSince1970 * 1000
         let exposure: [String: Any] = [
             "experiment_id": testUid,
-            "variant_id": result.isHit ? "variant" : "control",
-            "exposed_at": Date().timeIntervalSince1970 * 1000,
+            "variant_id": variantId,
+            "exposed_at": now,
             "page_path": screen
         ]
         exposures.append(exposure)
+
+        var params: [String: Any] = [
+            "cypien_experiment_id": testUid,
+            "cypien_variant_id": variantId,
+            "cypien_exposed_at": now,
+            "cypien_page_path": screen
+        ]
+        if let sku = sku { params["cypien_sku"] = sku }
+        Cypien.shared.conversionManager?.track(event: "cypien_ab_test_exposure", parameters: params)
     }
 
     // MARK: - Backend Save

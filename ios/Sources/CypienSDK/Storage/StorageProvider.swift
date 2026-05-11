@@ -23,6 +23,19 @@ internal final class StorageProvider {
         static let sessionNumber = "cypien_session_number"
         static let userProps     = "cypien_user_properties"
         static let currentSession = "cypien_current_session"
+        static let firstLaunchSeen = "cypien_first_launch_seen"
+    }
+
+    // MARK: - First-launch flag (used to emit first_visit event once)
+
+    /// Returns true the first time this is called for a given install; persists `false` after.
+    func consumeFirstLaunch() -> Bool {
+        let seen: Bool = defaults.get(key: Keys.firstLaunchSeen) ?? false
+        if !seen {
+            defaults.set(key: Keys.firstLaunchSeen, value: true)
+            return true
+        }
+        return false
     }
 
     // MARK: - User ID (Keychain — persists across reinstalls)

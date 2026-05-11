@@ -336,8 +336,31 @@ internal final class InterestManager {
 
     // MARK: - Private: Notify
 
+    /// Last interest value broadcast — used to avoid duplicate `cypien_interest_update`
+    /// events when the value didn't actually change (e.g. cache refresh with same id).
+    private var lastNotifiedInterest: String??
+
     private func notifyCallbacks(_ interest: String?) {
         callbacks.forEach { $0(interest) }
+
+        // Fan out a GA4-style `cypien_interest_update` event on every actual change.
+        // Flows through ConversionManager.track → CollectEmitter.
+        let changed: Bool
+        if let last = lastNotifiedInterest {
+            changed = last != interest
+        } else {
+            changed = interest != nil
+        }
+        lastNotifiedInterest = interest
+
+        guard changed, let value = interest, !value.isEmpty, value != "-1" else { return }
+
+        let params: [String: Any] = [
+            "cypien_interest": value,
+            "cypien_sub_interests": subInterests,
+            "cypien_override_active": overrideInterest != nil
+        ]
+        Cypien.shared.conversionManager?.track(event: "cypien_interest_update", parameters: params)
     }
 
     // MARK: - Reset (for GDPR deleteUserData)
