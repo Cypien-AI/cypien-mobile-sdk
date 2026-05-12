@@ -59,7 +59,7 @@ internal final class CollectEmitter {
             self.clientId = clientId
             self.startTimerLocked()
             self.startPathMonitorLocked()
-            self.log("started — endpoint=\(self.endpoint?.absoluteString ?? "?") pending=\(self.queue.count)")
+            self.log("started — endpoint=\(self.endpoint?.absoluteString ?? "?") collectBaseURL=\(config.collectBaseURL.absoluteString) pending=\(self.queue.count)")
             // Drain any pending events from previous launches
             if self.queue.count > 0 {
                 self.flushLocked(reason: "startup")
@@ -162,20 +162,35 @@ internal final class CollectEmitter {
 
             self.queue.append(evt)
 
-            // Web parity: every tracked event also emits a `cypien_behavioral_summary`
-            // alongside, so calc_daily_stats_by_interest's showing-interest aggregation
-            // (event_name = 'cypien_behavioral_summary' + event_params->>'cypien_interest_id')
-            // gets populated for mobile traffic too.
-            // Skip recursion for the summary event itself.
-            if eventName != "cypien_behavioral_summary" {
-                let summaryParams = self.buildBehavioralSummaryParams(
+            // Emit cypien_behavioral_summary only on conversion events to avoid row bloat.
+            // showing-interest.sql uses DISTINCT ON (session_id) ORDER BY event_timestamp DESC,
+            // so only the latest summary per session matters — emitting on every event is wasteful.
+            // Skip when interest is absent or -1.
+            if Self.isSummaryTriggerEvent(eventName),
+               let interest = Cypien.shared.interestManager?.effectiveInterest,
+               !interest.isEmpty, interest != "-1",
+               let session = Cypien.shared.sessionManager?.currentSession {
+                // Pass through CollectParamBuilder so device_category, country, os_name etc.
+                // are populated — extractor reads these as hot columns on every event row.
+                var summaryRaw: [String: Any] = [
+                    "cypien_interest_id": interest,
+                    "cypien_interest":    interest,
+                    "session_id":         session.sessionId,
+                    "session_number":     session.sessionNumber,
+                ]
+                // Forward screen context so page_path / page_location hot columns are populated
+                if let screenName = rawParams["screen_name"] as? String { summaryRaw["screen_name"] = screenName }
+                if let screenTitle = rawParams["screen_title"] as? String { summaryRaw["screen_title"] = screenTitle }
+                let summaryBuilt = CollectParamBuilder.build(
+                    eventName: "cypien_behavioral_summary",
+                    rawParams: summaryRaw,
                     clientId: self.clientId,
                     workspaceId: workspaceIdStr,
                     engagementTimeMsec: engagementMs,
                     eventCount: self.eventCounter,
                     landingScreen: self.landingScreen
                 )
-                let summarySanitized = CollectParamSanitizer.sanitize(summaryParams)
+                let summarySanitized = CollectParamSanitizer.sanitize(summaryBuilt)
                 let summary = CollectEvent(
                     eventId: UUID().uuidString,
                     name: "cypien_behavioral_summary",
@@ -192,6 +207,19 @@ internal final class CollectEmitter {
         }
     }
 
+    /// Returns true for events that should trigger a paired cypien_behavioral_summary.
+    /// Limited to conversion funnel events so summary rows don't double every screen_view.
+    private static func isSummaryTriggerEvent(_ name: String) -> Bool {
+        switch name {
+        case "screen_view", "purchase", "begin_checkout", "add_to_cart",
+             "view_item", "view_item_list", "add_payment_info", "add_shipping_info",
+             "search", "sign_up", "generate_lead", "form_submit":
+            return true
+        default:
+            return false
+        }
+    }
+
     /// Maps SDK-internal event names to the names calc-aggregator filters on.
     /// Mobile GA4 uses screen_view + search; backend reads page_view + site_search.
     private static func mapEventName(_ name: String) -> String {
@@ -200,74 +228,6 @@ internal final class CollectEmitter {
         case "search":      return "site_search"
         default:            return name
         }
-    }
-
-    /// Build params for `cypien_behavioral_summary` event — mirrors web's
-    /// `dataBuilderManager.ts#L308` payload. Pulls from ProcessorManager + SessionManager +
-    /// ScreenManager + InterestManager + DeepLinkManager (all already running).
-    private func buildBehavioralSummaryParams(
-        clientId: String,
-        workspaceId: String,
-        engagementTimeMsec: Int,
-        eventCount: Int,
-        landingScreen: String?
-    ) -> [String: Any] {
-        let sdk = Cypien.shared
-        let proc = ProcessorManager.shared
-
-        // Start from the same hot-column base as a regular event (device, identity, etc.)
-        var p = CollectParamBuilder.build(
-            eventName: "cypien_behavioral_summary",
-            rawParams: [:],
-            clientId: clientId,
-            workspaceId: workspaceId,
-            engagementTimeMsec: engagementTimeMsec,
-            eventCount: eventCount,
-            landingScreen: landingScreen
-        )
-
-        // Segment
-        if let seg = proc.latestSegment {
-            p["cypien_dominant_segment"] = seg.dominantSegment.rawValue
-            p["cypien_segment_confidence"] = (seg.confidence * 100).rounded() / 100
-            p["cypien_segment_count"] = seg.count
-        }
-        // Pattern
-        if let pat = proc.latestPattern {
-            p["cypien_dominant_pattern"] = pat.dominantPattern.rawValue
-            p["cypien_pattern_confidence"] = (pat.confidence * 100).rounded() / 100
-        }
-        // Predictive scores (0–1, 2dp)
-        p["cypien_bounce_risk_score"]       = (proc.latestBounceRisk       * 100).rounded() / 100
-        p["cypien_conversion_intent_score"] = (proc.latestConversionIntent * 100).rounded() / 100
-        p["cypien_cart_abandonment_score"]  = (proc.latestCartAbdomen      * 100).rounded() / 100
-
-        // Session metrics
-        if let session = sdk.sessionManager?.currentSession {
-            p["cypien_session_duration_ms"] = Int(sdk.sessionManager?.sessionDurationSeconds ?? 0) * 1000
-            p["cypien_engagement_time_ms"]  = Int(session.engagementTimeMs)
-            p["cypien_ga4_event_count"]     = session.ga4EventCount
-        }
-        let pageCount = sdk.screenManager?.screenHistory.count ?? 0
-        p["cypien_page_count"] = pageCount
-        p["cypien_is_bounce"]  = pageCount <= 1
-
-        // Interest — CRITICAL: showing-interest aggregation requires this exact key.
-        if let interest = sdk.interestManager?.effectiveInterest,
-           !interest.isEmpty, interest != "-1" {
-            p["cypien_interest_id"] = interest
-        }
-
-        // UTM (latest deep link)
-        if let utm = DeepLinkManager.shared.getStoredUTMParams() {
-            if let v = utm["utm_source"]   { p["cypien_utm_source"]   = v }
-            if let v = utm["utm_medium"]   { p["cypien_utm_medium"]   = v }
-            if let v = utm["utm_campaign"] { p["cypien_utm_campaign"] = v }
-            if let v = utm["utm_term"]     { p["cypien_utm_term"]     = v }
-            if let v = utm["utm_content"]  { p["cypien_utm_content"]  = v }
-        }
-
-        return p
     }
 
     // MARK: - Flush

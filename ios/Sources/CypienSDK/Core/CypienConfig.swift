@@ -30,13 +30,17 @@ public enum CypienEnvironment {
         }
     }
 
-    /// Collect base URL — GA4-style event ingest (calculation-engine)
+    /// Collect base URL — GA4-style event ingest (calculation-engine).
+    /// For .custom environments the gateway URL is NOT the collect endpoint —
+    /// caller must pass collectBaseURL explicitly to CypienConfig.
+    /// Defaults to production calc-engine so local test configs don't accidentally
+    /// route collect traffic to the gateway.
     internal var collectBaseURL: URL {
         switch self {
         case .production:
             return URL(string: "https://calculation-engine.cypien.ai/api/v1")!
-        case .custom(let url):
-            return url
+        case .custom:
+            return URL(string: "https://calculation-engine.cypien.ai/api/v1")!
         }
     }
 

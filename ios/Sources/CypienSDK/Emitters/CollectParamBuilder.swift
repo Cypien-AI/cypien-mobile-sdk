@@ -218,11 +218,16 @@ internal final class CollectParamBuilder {
     }
 
     /// Keys consumed above and not forwarded as-is (avoid duplicates / clobbering).
+    /// Also strips legacy Emitter keys that belong to /user-watch/register payload only.
     private static let reservedKeys: Set<String> = [
         "screen_name", "screen_title", "previous_screen",
         "session_id", "session_number", "engagement_time_msec",
         "items", "currency", "value", "search_term",
-        "workspace_id", "user_id", "event", "timestamp"
+        "workspace_id", "user_id", "event", "timestamp",
+        // Legacy ProcessorManager keys — replaced by cypien_* prefixed versions in CollectParamBuilder
+        "bounce_risk", "conversion_intent", "cart_abdomen",
+        "segment", "pattern", "segmentScores",
+        "screen_type"
     ]
 
     private static func conversionTypeFor(eventName: String) -> String? {
