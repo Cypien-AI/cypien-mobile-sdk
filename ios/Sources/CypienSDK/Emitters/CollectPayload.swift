@@ -6,8 +6,8 @@ internal struct CollectEvent: Codable {
     let eventId: String
     let name: String
     let timestampMicros: String
-    let params: [String: AnyCodable]
-    let userProperties: [String: AnyCodable]?
+    let params: [String: CollectValue]
+    let userProperties: [String: CollectValue]?
 }
 
 /// Batch envelope POSTed to `/script/collect`. Backend DTO: `CollectBatchDto`.
@@ -19,16 +19,16 @@ internal struct CollectBatch: Codable {
 }
 
 /// Type-erased Codable for heterogeneous JSON values inside `params` / `userProperties`.
-/// Supports: null, Bool, Int, Double, String, [AnyCodable], [String: AnyCodable].
+/// Supports: null, Bool, Int, Double, String, [CollectValue], [String: CollectValue].
 /// Non-serializable values become `null`.
-internal enum AnyCodable: Codable {
+internal enum CollectValue: Codable {
     case null
     case bool(Bool)
     case int(Int64)
     case double(Double)
     case string(String)
-    case array([AnyCodable])
-    case object([String: AnyCodable])
+    case array([CollectValue])
+    case object([String: CollectValue])
 
     init(_ value: Any?) {
         guard let value = value else { self = .null; return }
@@ -55,9 +55,9 @@ internal enum AnyCodable: Codable {
         case let v as Double:  self = .double(v)
         case let v as Float:   self = .double(Double(v))
         case let v as String:  self = .string(v)
-        case let v as [Any]:   self = .array(v.map { AnyCodable($0) })
-        case let v as [String: Any]: self = .object(v.mapValues { AnyCodable($0) })
-        case let v as AnyCodable: self = v
+        case let v as [Any]:   self = .array(v.map { CollectValue($0) })
+        case let v as [String: Any]: self = .object(v.mapValues { CollectValue($0) })
+        case let v as CollectValue: self = v
         default:
             if let cs = value as? CustomStringConvertible {
                 self = .string(cs.description)
@@ -91,14 +91,14 @@ internal enum AnyCodable: Codable {
         if let v = try? c.decode(Int64.self)  { self = .int(v); return }
         if let v = try? c.decode(Double.self) { self = .double(v); return }
         if let v = try? c.decode(String.self) { self = .string(v); return }
-        if let v = try? c.decode([AnyCodable].self) { self = .array(v); return }
-        if let v = try? c.decode([String: AnyCodable].self) { self = .object(v); return }
+        if let v = try? c.decode([CollectValue].self) { self = .array(v); return }
+        if let v = try? c.decode([String: CollectValue].self) { self = .object(v); return }
         self = .null
     }
 }
 
 internal extension Dictionary where Key == String, Value == Any {
-    func toAnyCodable() -> [String: AnyCodable] {
-        mapValues { AnyCodable($0) }
+    func toCollectValue() -> [String: CollectValue] {
+        mapValues { CollectValue($0) }
     }
 }

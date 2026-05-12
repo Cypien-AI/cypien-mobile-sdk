@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// Main entry point for the Cypien Mobile SDK.
 /// All SDK functionality is accessed through the `shared` singleton.
@@ -141,6 +142,7 @@ public final class Cypien {
         ProcessorManager.shared.start()
 
         isInitialized = true
+        wireLifecycleNotifications()
         log("✅ SDK initialized — workspaceId=\(config.workspaceId) env=\(Environment.description) emitMode=\(config.emitMode) emitInterval=\(config.emitInterval)s endpoint=\(config.endpointURL.absoluteString)")
 
         // ── Background settings refresh ────────────────────────────────────────
@@ -377,16 +379,38 @@ public final class Cypien {
         return CypienTriggerAPI(sdk: self)
     }
 
-    // MARK: - Lifecycle hooks (call from AppDelegate / SceneDelegate)
+    // MARK: - Lifecycle hooks
 
-    /// Call when app enters foreground.
+    private func wireLifecycleNotifications() {
+        let nc = NotificationCenter.default
+        nc.addObserver(self,
+                       selector: #selector(handleDidBecomeActive),
+                       name: UIApplication.didBecomeActiveNotification,
+                       object: nil)
+        nc.addObserver(self,
+                       selector: #selector(handleDidEnterBackground),
+                       name: UIApplication.didEnterBackgroundNotification,
+                       object: nil)
+        nc.addObserver(self,
+                       selector: #selector(handleWillTerminate),
+                       name: UIApplication.willTerminateNotification,
+                       object: nil)
+    }
+
+    @objc private func handleDidBecomeActive() { applicationDidBecomeActive() }
+    @objc private func handleDidEnterBackground() { applicationDidEnterBackground() }
+    @objc private func handleWillTerminate() { applicationWillTerminate() }
+
+    /// Called automatically via `UIApplication` notifications after `initialize()`.
+    /// You do not need to call this manually unless you have a custom lifecycle setup.
     public func applicationDidBecomeActive() {
         guard isInitialized else { return }
         sessionManager?.applicationDidBecomeActive()
         emitter?.startPeriodicEmit()
     }
 
-    /// Call when app enters background — flushes the emit buffer.
+    /// Called automatically via `UIApplication` notifications after `initialize()`.
+    /// You do not need to call this manually unless you have a custom lifecycle setup.
     public func applicationDidEnterBackground() {
         guard isInitialized else { return }
         sessionManager?.applicationDidEnterBackground()
@@ -394,7 +418,8 @@ public final class Cypien {
         CollectEmitter.shared.flush(reason: "background")
     }
 
-    /// Call on app termination — final flush.
+    /// Called automatically via `UIApplication` notifications after `initialize()`.
+    /// You do not need to call this manually unless you have a custom lifecycle setup.
     public func applicationWillTerminate() {
         guard isInitialized else { return }
         emitter?.flushImmediate()

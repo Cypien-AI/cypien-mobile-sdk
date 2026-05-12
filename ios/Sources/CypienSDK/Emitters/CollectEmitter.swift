@@ -28,7 +28,7 @@ internal final class CollectEmitter {
     private var config: CypienConfig?
     private var clientId: String = ""
     private var userIdOverride: String?
-    private var userProperties: [String: AnyCodable] = [:]
+    private var userProperties: [String: CollectValue] = [:]
 
     private let queue = CollectQueue()
     private let serial = DispatchQueue(label: "io.cypien.sdk.collect.emitter")
@@ -74,7 +74,7 @@ internal final class CollectEmitter {
     func setUserProperties(_ props: [String: Any]) {
         serial.async { [weak self] in
             guard let self = self else { return }
-            for (k, v) in props { self.userProperties[k] = AnyCodable(v) }
+            for (k, v) in props { self.userProperties[k] = CollectValue(v) }
         }
     }
 
@@ -141,17 +141,17 @@ internal final class CollectEmitter {
             let sanitized = CollectParamSanitizer.sanitize(params)
 
             // Merge user properties (stored + per-call)
-            var mergedUserProps: [String: AnyCodable] = self.userProperties
+            var mergedUserProps: [String: CollectValue] = self.userProperties
             if let extra = extraUserProps {
-                for (k, v) in extra { mergedUserProps[k] = AnyCodable(v) }
+                for (k, v) in extra { mergedUserProps[k] = CollectValue(v) }
             }
-            let userPropsOut: [String: AnyCodable]? = mergedUserProps.isEmpty ? nil : mergedUserProps
+            let userPropsOut: [String: CollectValue]? = mergedUserProps.isEmpty ? nil : mergedUserProps
 
             let evt = CollectEvent(
                 eventId: UUID().uuidString,
                 name: eventName,
                 timestampMicros: String(Int64(now.timeIntervalSince1970 * 1_000_000)),
-                params: sanitized.toAnyCodable(),
+                params: sanitized.toCollectValue(),
                 userProperties: userPropsOut
             )
 
@@ -240,9 +240,12 @@ internal final class CollectEmitter {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = body
 
+        if let bodyStr = String(data: body, encoding: .utf8) {
+            log("📦 payload: \(bodyStr)")
+        }
         log("📤 POST \(url.absoluteString) batch=\(batch.count) attempt=\(attempt + 1)")
 
-        let task = session.dataTask(with: req) { [weak self] _, response, error in
+        let task = session.dataTask(with: req) { [weak self] data, response, error in
             guard let self = self else { completion(false); return }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if let error = error {
@@ -251,6 +254,8 @@ internal final class CollectEmitter {
                 return
             }
             if (200..<300).contains(status) {
+                let bodyStr = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                self.log("✅ HTTP \(status) — batch=\(batch.count) accepted response=\(bodyStr)")
                 completion(true)
                 return
             }
@@ -279,7 +284,7 @@ internal final class CollectEmitter {
 
     private var endpoint: URL? {
         guard let base = config?.collectBaseURL else { return nil }
-        return base.appendingPathComponent("/script/collect")
+        return base.appendingPathComponent("/collect")
     }
 
     // MARK: - Timer

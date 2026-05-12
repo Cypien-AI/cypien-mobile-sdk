@@ -30,6 +30,16 @@ public enum CypienEnvironment {
         }
     }
 
+    /// Collect base URL — GA4-style event ingest (calculation-engine)
+    internal var collectBaseURL: URL {
+        switch self {
+        case .production:
+            return URL(string: "https://calculation-engine.cypien.ai/api/v1")!
+        case .custom(let url):
+            return url
+        }
+    }
+
     /// Track/emit endpoint URL — mirrors web's defaultAddress.emit = "/user-watch/register"
     internal var trackURL: URL {
         baseURL.appendingPathComponent("/user-watch/register")
@@ -147,7 +157,7 @@ public struct CypienConfig {
         self.emitMode = emitMode
         self.workspaceBaseURL = workspaceBaseURL
         self.collectEnabled = collectEnabled
-        self.collectBaseURL = collectBaseURL ?? environment.baseURL
+        self.collectBaseURL = collectBaseURL ?? environment.collectBaseURL
     }
 
     /// Initialize with explicit endpoint URL (backwards compatible).
