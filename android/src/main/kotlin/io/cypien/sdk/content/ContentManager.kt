@@ -117,16 +117,10 @@ internal class ContentManager(config: CypienConfig) {
                     val json = JSONObject(body)
                     val description = json.optString("description", "")
                     if (description.isNotEmpty()) {
-                        // Track content delivery GA4 dimensions
-                        val interestName = CypienSDK.workspaceSettings.interestHierarchy?.interests?.firstOrNull { node ->
-                            (node.secondId != null && node.secondId == interest) || node.id == interest
-                        }?.name
-                        CypienSDK.track("cypien_content_served", mapOf<String, Any>(
-                            "content_module" to "product_description",
-                            "product_description_interest_id" to interest,
-                            "product_description_interest" to (interestName ?: "")
-                        ))
-
+                        // Fire cypien_content_viewed → calc-aggregator key:
+                        // event_params.cypien_product_description_interest_id
+                        val serverInterest = json.optString("interestId", "").ifEmpty { interest }
+                        fireContentViewedEvent(serverInterest, "product_description")
                         CypienSDK.log("[ContentManager] Description fetched for sku=$cleanSku tag=$tag")
                         CypienContentResult.Description(description)
                     } else {
@@ -200,6 +194,9 @@ internal class ContentManager(config: CypienConfig) {
                     val json = JSONObject(body)
                     val imgUrl = json.optString("imageUrl", "")
                     if (imgUrl.isNotEmpty()) {
+                        // Fire cypien_content_viewed → key: cypien_product_image_interest_id
+                        val serverInterest = json.optString("interestId", "").ifEmpty { interest }
+                        fireContentViewedEvent(serverInterest, "product_image")
                         CypienSDK.log("[ContentManager] Product image fetched for sku=$cleanSku tag=$tag")
                         CypienContentResult.Image(URL(imgUrl), null)
                     } else {
@@ -300,6 +297,67 @@ internal class ContentManager(config: CypienConfig) {
                 "dynamic_image" -> fetchImage(tag)
             }
         }
+    }
+
+    // MARK: - Module Interest Signal (calc-aggregator showing-interest fallback chain)
+
+    /**
+     * Resolves the effective interest ID for a module by walking UP the interest hierarchy
+     * from the raw interest until finding a node with `tracking[id] == true`. Falls back to
+     * `interestHierarchy.defaults[module]` when no tracked ancestor is found.
+     *
+     * Mirror of web `workspaceSettingsManager.resolveModuleInterest`.
+     */
+    internal fun resolveModuleInterest(interestId: String, module: String): String? {
+        val hierarchy = CypienSDK.workspaceSettings.interestHierarchy ?: return null
+        val interests = hierarchy.interests
+        val tracking = hierarchy.tracking
+        val defaults = hierarchy.defaults
+
+        var currentNode = interests.firstOrNull { node ->
+            (node.secondId != null && node.secondId == interestId) || node.id == interestId
+        }
+        while (currentNode != null) {
+            val sid = currentNode.secondId
+            val iid = currentNode.id
+            if ((sid != null && tracking[sid] == true) || tracking[iid] == true) {
+                return sid ?: iid
+            }
+            val parentId = currentNode.parentId
+            currentNode = if (parentId != null) interests.firstOrNull { it.id == parentId } else null
+        }
+        val defaultId = defaults[module]
+        return if (!defaultId.isNullOrEmpty()) defaultId else null
+    }
+
+    /**
+     * Fires `cypien_content_viewed` with module-specific interest params that calc-aggregator
+     * reads in its showing-interest fallback chain:
+     *  - cypien_product_description_interest_id
+     *  - cypien_category_description_interest_id
+     *  - cypien_product_title_interest_id
+     *  - cypien_product_subtitle_interest_id
+     *  - cypien_product_image_interest_id
+     */
+    internal fun fireContentViewedEvent(interestId: String, module: String) {
+        if (interestId.isEmpty() || interestId == "-1") return
+        val resolvedId = resolveModuleInterest(interestId, module) ?: return
+        val interestName = CypienSDK.workspaceSettings.interestHierarchy?.interests?.firstOrNull { node ->
+            (node.secondId != null && node.secondId == resolvedId) || node.id == resolvedId
+        }?.name ?: resolvedId
+
+        val params = mutableMapOf<String, Any>(
+            "cypien_content_module" to module,
+            "cypien_${module}_interest_id" to resolvedId,
+            "cypien_${module}_interest" to interestName
+        )
+        val ws = CypienSDK.workspaceSettings.workspaceSpace ?: CypienSDK.config?.workspaceId
+        if (!ws.isNullOrEmpty()) params["cypien_workspace"] = ws
+        ProcessorManager.latestSegmentName()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { params["cypien_segment"] = it }
+
+        CypienSDK.track("cypien_content_viewed", params)
     }
 
     // MARK: - Private

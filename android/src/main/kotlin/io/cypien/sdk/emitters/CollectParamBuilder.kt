@@ -65,6 +65,10 @@ internal object CollectParamBuilder {
             out["timezone"] = tz.id
             out["timezone_offset"] = tz.rawOffset / 1000
 
+            // Country — ISO 3166-1 alpha-2 from device locale.
+            // Backend `country` hot column reads this; calc_daily_stats_by_device + geo breakdowns.
+            Locale.getDefault().country?.takeIf { it.isNotEmpty() }?.let { out["country"] = it }
+
             cachedContext = out
             return out
         }
@@ -108,6 +112,10 @@ internal object CollectParamBuilder {
         p["client_id"]    = clientId
         p["ga_client_id"] = clientId
 
+        // cypien_user_id in event_params — calc-aggregator joins purchase users on this
+        // ([calc-aggregator.service.ts#L836-L848]) and AB test attribution depends on it.
+        CypienSDK.storage?.getUserId()?.takeIf { it.isNotEmpty() }?.let { p["cypien_user_id"] = it }
+
         // Session metrics
         p["engagement_time_msec"] = engagementTimeMsec
         p["event_count"] = eventCount
@@ -150,17 +158,25 @@ internal object CollectParamBuilder {
             }
         }
 
-        // Commerce passthrough
+        // Commerce passthrough — wire-out rename items → cypien_items (calc-aggregator expects
+        // event_params->'cypien_items' for calc_daily_stats_by_product LATERAL expand).
         rawParams["items"]?.let { items ->
-            p["items"] = items
+            p["cypien_items"] = items
             (items as? List<*>)?.firstOrNull()?.let { first ->
-                (first as? Map<*, *>)?.get("item_id")?.let { id ->
-                    p["cypien_product_id"] = id
+                val m = first as? Map<*, *>
+                m?.get("item_id")?.let { id -> p["cypien_product_id"] = id }
+                (m?.get("item_category") as? String)?.takeIf { it.isNotEmpty() }?.let { cat ->
+                    p["cypien_product_category"] = cat
                 }
             }
         }
         (rawParams["currency"] as? String)?.takeIf { it.isNotEmpty() }?.let { p["currency"] = it }
         rawParams["value"]?.let { p["cypien_value"] = it }
+
+        // search_term → cypien_search_term (calc_daily_stats_by_search reads cypien_search_term)
+        (rawParams["search_term"] as? String)?.takeIf { it.isNotEmpty() }?.let {
+            p["cypien_search_term"] = it
+        }
 
         // Conversion type
         conversionTypeFor(eventName)?.let { p["cypien_conversion_type"] = it }
@@ -184,7 +200,7 @@ internal object CollectParamBuilder {
     private val RESERVED_KEYS = setOf(
         "screen_name", "screen_title", "previous_screen",
         "session_id", "session_number", "engagement_time_msec",
-        "items", "currency", "value",
+        "items", "currency", "value", "search_term",
         "workspace_id", "user_id", "event", "timestamp"
     )
 

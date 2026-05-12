@@ -20,6 +20,12 @@ enum class CypienEnvironment(val baseURL: String) {
     PRODUCTION("https://client-watch.cypien.ai");
 
     val trackURL: URL get() = URL("$baseURL/v1/track")
+
+    /** Collect base URL — GA4-style event ingest (calculation-engine direct). */
+    val collectBaseURL: URL
+        get() = when (this) {
+            PRODUCTION -> URL("https://calculation-engine.cypien.ai/api/v1")
+        }
 }
 
 /**
@@ -78,17 +84,17 @@ data class CypienConfig(
     val emitMode: EmitMode = EmitMode.DUAL,
 
     /**
-     * Enable the parallel GA4-style `/script/collect` emission path (in addition to
+     * Enable the parallel GA4-style `/collect` emission path (in addition to
      * the legacy `/user-watch/register` emitter). Default: true.
      */
     val collectEnabled: Boolean = true,
 
     /**
-     * Base URL for the `/script/collect` ingest endpoint. Default: same host as
-     * [environment.baseURL] (`https://client-watch.cypien.ai` for PRODUCTION).
-     * SDK appends `/script/collect`.
+     * Base URL for the `/collect` ingest endpoint. Default: [environment.collectBaseURL]
+     * (`https://calculation-engine.cypien.ai/api/v1` for PRODUCTION).
+     * SDK appends `/collect`.
      */
-    val collectBaseURL: URL = URL(environment.baseURL)
+    val collectBaseURL: URL = environment.collectBaseURL
 ) {
     /** Backwards-compatible constructor with explicit endpointURL (String). */
     constructor(
@@ -113,12 +119,8 @@ data class CypienConfig(
         autoInterceptNetwork = autoInterceptNetwork,
         emitMode = emitMode,
         collectEnabled = collectEnabled,
-        collectBaseURL = collectBaseURL?.let { URL(it) } ?: run {
-            // Derive host from endpoint when no explicit collect base provided
-            val ep = URL(endpointURL)
-            val port = if (ep.port != -1 && ep.port != ep.defaultPort) ":${ep.port}" else ""
-            URL("${ep.protocol}://${ep.host}$port")
-        }
+        // Default collect endpoint points to calculation-engine (separate host from /user-watch).
+        collectBaseURL = collectBaseURL?.let { URL(it) } ?: CypienEnvironment.PRODUCTION.collectBaseURL
     )
 
     /** Returns a copy with the given settings applied (used internally after remote fetch). */

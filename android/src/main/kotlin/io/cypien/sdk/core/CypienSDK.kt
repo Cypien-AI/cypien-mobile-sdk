@@ -127,7 +127,7 @@ object CypienSDK {
         // Wire back-reference
         screenMgr.setConversionManager(conversionMgr)
 
-        // Start /script/collect emitter BEFORE session starts so session_start / first_visit
+        // Start /collect emitter BEFORE session starts so session_start / first_visit
         // events fired during startSession() are enqueued.
         if (resolvedConfig.collectEnabled) {
             io.cypien.sdk.emitters.CollectEmitter.start(
@@ -155,6 +155,10 @@ object CypienSDK {
 
         isInitialized = true
         log("SDK initialized. workspaceId=${config.workspaceId}")
+
+        // Emit initial consent_status (calc-aggregator: event_name='consent_status' → consent table).
+        val initialStatus = if (isOptedOut) "denied" else "granted"
+        conversionMgr.track("consent_status", mapOf("status" to initialStatus))
 
         // ── Background settings refresh ────────────────────────────────────────
         if (config.workspaceSettings == null && !fetcher.isCacheFresh) {
@@ -333,6 +337,8 @@ object CypienSDK {
 
     /** Stop all tracking immediately. Persists across app restarts. */
     fun optOut() {
+        // Fire `consent_status` BEFORE flipping the flag so the event still reaches the wire.
+        conversionManager?.track("consent_status", mapOf("status" to "denied"))
         storage?.prefs?.setString(OPT_OUT_KEY, "true")
         emitter?.stopPeriodicEmit()
         TouchTracker.stop()
@@ -349,6 +355,7 @@ object CypienSDK {
         ScrollTracker.start()
         application?.let { FormTracker.start(it) }
         emitter?.startPeriodicEmit()
+        conversionManager?.track("consent_status", mapOf("status" to "granted"))
         log("User opted in — tracking resumed.")
     }
 
@@ -411,6 +418,27 @@ object CypienContentAPI {
     /** Register a callback for when content is ready for a specific tag. */
     fun onContentReady(tag: String, callback: (CypienContentResult) -> Unit) {
         CypienSDK.contentManager?.onContentReady(tag, callback)
+    }
+
+    /**
+     * Manually fire a `cypien_content_viewed` event for a personalized content module
+     * the SDK doesn't fetch directly (e.g. when your app renders category description,
+     * product title, or product subtitle from your own backend).
+     *
+     * Resolves `interestId` through `interestHierarchy.tracking` + `defaults[module]`
+     * (same logic as web), then sends a GA4 event with module-specific param keys:
+     *   - `cypien_<module>_interest_id`
+     *   - `cypien_<module>_interest`
+     *
+     * Supported module values (calc-aggregator showing-interest fallback chain):
+     *   - `"product_description"`
+     *   - `"category_description"`
+     *   - `"product_title"`
+     *   - `"product_subtitle"`
+     *   - `"product_image"`
+     */
+    fun notifyContentViewed(module: String, interestId: String) {
+        CypienSDK.contentManager?.fireContentViewedEvent(interestId, module)
     }
 
     /**

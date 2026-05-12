@@ -143,6 +143,10 @@ public final class Cypien {
 
         isInitialized = true
         wireLifecycleNotifications()
+
+        // Emit initial consent_status (calc-aggregator: event_name='consent_status' → consent table).
+        let initialStatus = isOptedOut ? "denied" : "granted"
+        conversionMgr.track(event: "consent_status", parameters: ["status": initialStatus])
         log("✅ SDK initialized — workspaceId=\(config.workspaceId) env=\(Environment.description) emitMode=\(config.emitMode) emitInterval=\(config.emitInterval)s endpoint=\(config.endpointURL.absoluteString)")
 
         // ── Background settings refresh ────────────────────────────────────────
@@ -439,6 +443,8 @@ public final class Cypien {
     /// Stop all tracking and data collection immediately.
     /// Persists across app restarts — call `optIn()` to resume.
     public func optOut() {
+        // Fire `consent_status` BEFORE flipping the flag so the event still reaches the wire.
+        conversionManager?.track(event: "consent_status", parameters: ["status": "denied"])
         optOutDefaults?.set(true, forKey: Cypien.optOutKey)
         emitter?.stopPeriodicEmit()
         emitter?.flushBuffer()
@@ -456,6 +462,7 @@ public final class Cypien {
         ScrollTracker.shared.start()
         FormTracker.shared.start()
         emitter?.startPeriodicEmit()
+        conversionManager?.track(event: "consent_status", parameters: ["status": "granted"])
         log("User opted in — tracking resumed.")
     }
 
@@ -560,6 +567,25 @@ public struct CypienContentAPI {
     /// Register a callback for when content is ready for a specific tag.
     public func onContentReady(tag: String, callback: @escaping (CypienContentResult) -> Void) {
         sdk?.contentManager?.onContentReady(tag: tag, callback: callback)
+    }
+
+    /// Manually fire a `cypien_content_viewed` event for a personalized content module
+    /// the SDK doesn't fetch directly (e.g. when your app renders category description,
+    /// product title, or product subtitle from your own backend).
+    ///
+    /// Resolves `interestId` through `interestHierarchy.tracking` + `defaults[module]`
+    /// (same logic as web), then sends a GA4 event with module-specific param keys:
+    ///   - `cypien_<module>_interest_id`
+    ///   - `cypien_<module>_interest`
+    ///
+    /// Supported module values (calc-aggregator showing-interest fallback chain):
+    ///   - `"product_description"`
+    ///   - `"category_description"`
+    ///   - `"product_title"`
+    ///   - `"product_subtitle"`
+    ///   - `"product_image"`
+    public func notifyContentViewed(module: String, interestId: String) {
+        sdk?.contentManager?.fireContentViewedEvent(interestId: interestId, module: module)
     }
 
     /// Fetch a personalized description for a product.

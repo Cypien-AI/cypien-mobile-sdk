@@ -5,7 +5,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * GA4-style event payload sent to `POST /script/collect`.
+ * GA4-style event payload sent to `POST /collect`.
  * Wire format mirrors `CollectEvent` in `cypien-cro-client-script/src/trackers/collectTracker.ts`.
  *
  * Android counterpart of iOS `CollectPayload.swift`.
@@ -41,7 +41,7 @@ internal data class CollectEvent(
 }
 
 /**
- * Batch envelope POSTed to `/script/collect`. Backend DTO: `CollectBatchDto`.
+ * Batch envelope POSTed to `/collect`. Backend DTO: `CollectBatchDto`.
  */
 internal data class CollectBatch(
     val workspaceId: Int,

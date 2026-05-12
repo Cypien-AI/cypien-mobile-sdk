@@ -129,20 +129,12 @@ internal final class ContentManager {
             if let description = json?["description"] as? String, !description.isEmpty {
                 deliverResult(tag: tag, result: .description(text: description))
 
-                let interestName = sdk.workspaceSettings.interestHierarchy?.interests.first {
-                    ($0.secondId != nil && String($0.secondId!) == interest) || $0.id == interest
-                }?.name
-                let segmentFinal = ProcessorManager.shared.latestSegment?.dominantSegment.rawValue ?? ""
-                let workspace = sdk.workspaceSettings.workspaceSpace ?? sdk.config?.workspaceId ?? ""
-                sdk.track(event: "cypien_content_served", parameters: [
-                    "content_module": "product_description",
-                    "product_description_interest_id": interest,
-                    "product_description_interest": interestName ?? "",
-                    "cypien_workspace": workspace,
-                    "cypien_segment": segmentFinal
-                ])
+                // Fire cypien_content_viewed → calc-aggregator showing-interest fallback chain.
+                // Resolved key: event_params.cypien_product_description_interest_id
+                let serverInterest = (json?["interestId"] as? String) ?? interest
+                fireContentViewedEvent(interestId: serverInterest, module: "product_description")
 
-                sdk.log("[ContentManager] ✅ Description served: sku=\(cleanSku) interest=\(interest)(\(interestName ?? "?")) segment=\(segmentFinal) length=\(description.count)")
+                sdk.log("[ContentManager] ✅ Description served: sku=\(cleanSku) interest=\(serverInterest) length=\(description.count)")
             } else {
                 let body = String(data: data, encoding: .utf8) ?? ""
                 sdk.log("[ContentManager] ⚠️ Empty description for sku=\(cleanSku) response=\(body.prefix(200))")
@@ -233,20 +225,11 @@ internal final class ContentManager {
             if let imgUrlStr = json?["imageUrl"] as? String, !imgUrlStr.isEmpty, let imgUrl = URL(string: imgUrlStr) {
                 deliverResult(tag: tag, result: .image(url: imgUrl, link: nil))
 
-                let interestName = sdk.workspaceSettings.interestHierarchy?.interests.first {
-                    ($0.secondId != nil && String($0.secondId!) == interest) || $0.id == interest
-                }?.name
-                let segmentFinal = ProcessorManager.shared.latestSegment?.dominantSegment.rawValue ?? ""
-                let workspace = sdk.workspaceSettings.workspaceSpace ?? sdk.config?.workspaceId ?? ""
-                sdk.track(event: "cypien_content_served", parameters: [
-                    "content_module": "product_image",
-                    "product_description_interest_id": interest,
-                    "product_description_interest": interestName ?? "",
-                    "cypien_workspace": workspace,
-                    "cypien_segment": segmentFinal
-                ])
+                // Fire cypien_content_viewed → calc-aggregator key: cypien_product_image_interest_id
+                let serverInterest = (json?["interestId"] as? String) ?? interest
+                fireContentViewedEvent(interestId: serverInterest, module: "product_image")
 
-                sdk.log("[ContentManager] Product image served: sku=\(cleanSku) interest=\(interest)(\(interestName ?? "?")) url=\(imgUrlStr.prefix(80))")
+                sdk.log("[ContentManager] Product image served: sku=\(cleanSku) interest=\(serverInterest) url=\(imgUrlStr.prefix(80))")
             } else {
                 sdk.log("[ContentManager] Empty product image for sku=\(cleanSku)")
                 deliverResult(tag: tag, result: .empty)
@@ -320,15 +303,7 @@ internal final class ContentManager {
             if let imgUrlStr = json?["imgUrl"] as? String, let imgUrl = URL(string: imgUrlStr) {
                 let hrefLink = (json?["hrefLink"] as? String).flatMap { URL(string: $0) }
                 deliverResult(tag: tag, result: .image(url: imgUrl, link: hrefLink))
-                let imgSegment = ProcessorManager.shared.latestSegment?.dominantSegment.rawValue ?? ""
-                let imgWorkspace = sdk.workspaceSettings.workspaceSpace ?? sdk.config?.workspaceId ?? ""
-                sdk.track(event: "cypien_content_served", parameters: [
-                    "content_module": "dynamic_image",
-                    "product_description_interest_id": interest,
-                    "product_description_interest": "",
-                    "cypien_workspace": imgWorkspace,
-                    "cypien_segment": imgSegment
-                ])
+                // dynamic_image is not part of calc-aggregator showing-interest fallback chain.
                 sdk.log("[ContentManager] Image served: tag=\(tag) url=\(imgUrlStr) interest=\(interest)")
             } else {
                 deliverResult(tag: tag, result: .empty)
@@ -368,6 +343,75 @@ internal final class ContentManager {
                 }
             }
         }
+    }
+
+    // MARK: - Module Interest Signal (calc-aggregator showing-interest fallback chain)
+
+    /// Resolves the effective interest ID for a module by walking UP the interest hierarchy
+    /// from the raw interest until finding a node with `tracking[id] == true`. Falls back to
+    /// `interestHierarchy.defaults[module]` when no tracked ancestor is found.
+    ///
+    /// Mirror of web `workspaceSettingsManager.resolveModuleInterest`.
+    internal func resolveModuleInterest(interestId: String, module: String) -> String? {
+        guard let hierarchy = Cypien.shared.workspaceSettings.interestHierarchy else { return nil }
+        let interests = hierarchy.interests
+        let tracking = hierarchy.tracking
+        let defaults = hierarchy.defaults
+
+        // Find starting node by id or secondId
+        var currentNode: CypienInterestNode? = interests.first { node in
+            (node.secondId != nil && node.secondId! == interestId) || node.id == interestId
+        }
+        while let node = currentNode {
+            let sid = node.secondId
+            let iid = node.id
+            if (sid != nil && tracking[sid!] == true) || tracking[iid] == true {
+                return sid ?? iid
+            }
+            if let parentId = node.parentId {
+                currentNode = interests.first { $0.id == parentId }
+            } else {
+                currentNode = nil
+            }
+        }
+        // Fallback: module's default interest id
+        if let defaultId = defaults[module], let id = defaultId, !id.isEmpty { return id }
+        return nil
+    }
+
+    /// Fires the `cypien_content_viewed` event with module-specific interest params that
+    /// `calc-aggregator` reads in its showing-interest fallback chain:
+    ///  - `cypien_product_description_interest_id`
+    ///  - `cypien_category_description_interest_id`
+    ///  - `cypien_product_title_interest_id`
+    ///  - `cypien_product_subtitle_interest_id`
+    ///  - `cypien_product_image_interest_id`
+    ///
+    /// Mirror of web `helpers.ts#fireContentViewedEvent`.
+    internal func fireContentViewedEvent(interestId: String, module: String) {
+        guard !interestId.isEmpty, interestId != "-1" else { return }
+        guard let resolvedId = resolveModuleInterest(interestId: interestId, module: module) else {
+            return
+        }
+        let interestName = Cypien.shared.workspaceSettings.interestHierarchy?.interests.first { node in
+            (node.secondId != nil && node.secondId! == resolvedId) || node.id == resolvedId
+        }?.name ?? resolvedId
+
+        var params: [String: Any] = [
+            "cypien_content_module": module,
+            "cypien_\(module)_interest_id": resolvedId,
+            "cypien_\(module)_interest": interestName
+        ]
+        // Workspace + segment for non-aggregation analytics joins
+        if let ws = Cypien.shared.workspaceSettings.workspaceSpace
+            ?? Cypien.shared.config?.workspaceId,
+           !ws.isEmpty {
+            params["cypien_workspace"] = ws
+        }
+        if let seg = ProcessorManager.shared.latestSegment?.dominantSegment.rawValue, !seg.isEmpty {
+            params["cypien_segment"] = seg
+        }
+        Cypien.shared.track(event: "cypien_content_viewed", parameters: params)
     }
 
     // MARK: - Private

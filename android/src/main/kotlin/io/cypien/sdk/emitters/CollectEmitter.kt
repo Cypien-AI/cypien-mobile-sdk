@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Sends GA4-style events to `POST {collectBaseURL}/script/collect`.
+ * Sends GA4-style events to `POST {collectBaseURL}/collect`.
  *
  * Parity goal: mirror `cypien-cro-client-script/src/trackers/collectTracker.ts` so the
  * backend's `ga4_events` ingest treats web and Android rows identically.
@@ -154,9 +154,14 @@ internal object CollectEmitter {
                 merged
             }
 
+            // Wire-out event_name transform — calc-aggregator filters by these names.
+            // SDK internal code keeps mobile GA4 standard (screen_view, search); only the
+            // /collect wire is renamed so backend aggregations work.
+            val wireEventName = mapEventName(eventName)
+
             val event = CollectEvent(
                 eventId = newEventId(),
-                name = eventName,
+                name = wireEventName,
                 timestampMicros = (now * 1000L).toString(),
                 params = sanitized,
                 userProperties = mergedUp
@@ -164,9 +169,118 @@ internal object CollectEmitter {
 
             q.append(event)
 
+            // Web parity: every tracked event also emits a `cypien_behavioral_summary`
+            // alongside, so calc_daily_stats_by_interest's showing-interest aggregation
+            // (event_name = 'cypien_behavioral_summary' + event_params->>'cypien_interest_id')
+            // gets populated for mobile traffic. Skip recursion for the summary event itself.
+            if (eventName != "cypien_behavioral_summary") {
+                val summaryParams = buildBehavioralSummaryParams(
+                    ctx = ctx,
+                    clientId = clientId,
+                    workspaceId = workspaceIdStr,
+                    engagementTimeMsec = engagementMs,
+                    eventCount = counter,
+                    landingScreen = landingScreen
+                )
+                @Suppress("UNCHECKED_CAST")
+                val summarySanitized = CollectParamSanitizer.sanitize(summaryParams as Map<String, Any?>)
+                val summary = CollectEvent(
+                    eventId = newEventId(),
+                    name = "cypien_behavioral_summary",
+                    timestampMicros = (now * 1000L).toString(),
+                    params = summarySanitized,
+                    userProperties = mergedUp
+                )
+                q.append(summary)
+            }
+
             if (q.count >= BATCH_MAX) flushInternal("batchFull")
         }
     }
+
+    /** Maps SDK-internal event names to the names calc-aggregator filters on. */
+    private fun mapEventName(name: String): String = when (name) {
+        "screen_view" -> "page_view"
+        "search"      -> "site_search"
+        else          -> name
+    }
+
+    /**
+     * Build params for `cypien_behavioral_summary` event — mirrors web's
+     * `dataBuilderManager.ts#L308` payload. Pulls from ProcessorManager + SessionManager +
+     * ScreenManager + InterestManager + DeepLinkManager (all already running).
+     */
+    private fun buildBehavioralSummaryParams(
+        ctx: android.content.Context,
+        clientId: String,
+        workspaceId: String,
+        engagementTimeMsec: Int,
+        eventCount: Int,
+        landingScreen: String?
+    ): Map<String, Any> {
+        // Start from the same hot-column base as a regular event.
+        val p = HashMap<String, Any>()
+        p.putAll(CollectParamBuilder.build(
+            ctx = ctx,
+            eventName = "cypien_behavioral_summary",
+            rawParams = emptyMap(),
+            clientId = clientId,
+            workspaceId = workspaceId,
+            engagementTimeMsec = engagementTimeMsec,
+            eventCount = eventCount,
+            landingScreen = landingScreen
+        ))
+
+        val proc = io.cypien.sdk.processors.ProcessorManager
+        val analytics = proc.analyticsPayload()
+        val segPay = proc.segmentPayload()
+        val patPay = proc.patternPayload()
+
+        // Segment
+        (segPay?.get("dominant_segment") as? String)?.takeIf { it.isNotEmpty() }
+            ?.let { p["cypien_dominant_segment"] = it }
+        (segPay?.get("confidence") as? Double)?.let { p["cypien_segment_confidence"] = round2(it) }
+        (segPay?.get("count") as? Int)?.let { p["cypien_segment_count"] = it }
+
+        // Pattern
+        (patPay?.get("dominant_pattern") as? String)?.takeIf { it.isNotEmpty() }
+            ?.let { p["cypien_dominant_pattern"] = it }
+        (patPay?.get("confidence") as? Double)?.let { p["cypien_pattern_confidence"] = round2(it) }
+
+        // Predictive scores (0–1, 2dp)
+        (analytics["bounce_risk"] as? Double)?.let       { p["cypien_bounce_risk_score"]       = round2(it) }
+        (analytics["conversion_intent"] as? Double)?.let { p["cypien_conversion_intent_score"] = round2(it) }
+        (analytics["cart_abdomen"] as? Double)?.let      { p["cypien_cart_abandonment_score"]  = round2(it) }
+
+        // Session metrics
+        io.cypien.sdk.core.CypienSDK.sessionManager?.currentSession?.let { session ->
+            val durationSec = io.cypien.sdk.core.CypienSDK.sessionManager?.sessionDurationSeconds ?: 0.0
+            p["cypien_session_duration_ms"] = (durationSec * 1000).toLong()
+            p["cypien_engagement_time_ms"]  = session.engagementTimeMs.toLong()
+            p["cypien_ga4_event_count"]     = session.ga4EventCount
+        }
+        val pageCount = io.cypien.sdk.core.CypienSDK.screenManager?.screenHistory?.size ?: 0
+        p["cypien_page_count"] = pageCount
+        p["cypien_is_bounce"]  = pageCount <= 1
+
+        // Interest — CRITICAL: showing-interest aggregation requires this exact key.
+        io.cypien.sdk.core.CypienSDK.interestManager?.effectiveInterest
+            ?.takeIf { it.isNotEmpty() && it != "-1" }
+            ?.let { p["cypien_interest_id"] = it }
+
+        // UTM (latest deep link)
+        io.cypien.sdk.managers.DeepLinkManager.getStoredUTMParams()?.let { utm ->
+            utm["utm_source"]?.let   { p["cypien_utm_source"]   = it }
+            utm["utm_medium"]?.let   { p["cypien_utm_medium"]   = it }
+            utm["utm_campaign"]?.let { p["cypien_utm_campaign"] = it }
+            utm["utm_term"]?.let     { p["cypien_utm_term"]     = it }
+            utm["utm_content"]?.let  { p["cypien_utm_content"]  = it }
+        }
+
+        return p
+    }
+
+    private fun round2(d: Double): Double = Math.round(d * 100.0) / 100.0
 
     // MARK: - Flush
 
@@ -231,6 +345,7 @@ internal object CollectEmitter {
         )
         val bodyStr = payload.toJson().toString()
 
+        log("📦 payload: $bodyStr")
         log("📤 POST ${url} batch=${batch.size} attempt=${attempt + 1}")
 
         executor.submit {
@@ -244,14 +359,22 @@ internal object CollectEmitter {
                 }
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(bodyStr) }
                 val code = conn.responseCode
-                conn.disconnect()
                 when {
-                    code in 200..299 -> onResult(true)
+                    code in 200..299 -> {
+                        val respBody = runCatching {
+                            conn.inputStream.bufferedReader().use { it.readText() }
+                        }.getOrDefault("")
+                        log("✅ HTTP $code — batch=${batch.size} accepted response=$respBody")
+                        conn.disconnect()
+                        onResult(true)
+                    }
                     code in 400..499 -> {
+                        conn.disconnect()
                         log("⚠️ HTTP $code — terminal (ack'd to avoid loop)")
                         onResult(true)
                     }
                     else -> {
+                        conn.disconnect()
                         log("❌ HTTP $code attempt=${attempt + 1}")
                         scheduleRetry(batch, attempt, onResult)
                     }
@@ -276,7 +399,8 @@ internal object CollectEmitter {
     private fun endpointUrl(): URL? {
         val cfg = config ?: return null
         val base = cfg.collectBaseURL.toString().trimEnd('/')
-        return try { URL("$base/script/collect") } catch (_: Exception) { null }
+        // collectBaseURL already includes `/api/v1` — append only `/collect`.
+        return try { URL("$base/collect") } catch (_: Exception) { null }
     }
 
     // MARK: - Timer

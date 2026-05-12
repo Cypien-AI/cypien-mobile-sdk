@@ -52,6 +52,12 @@ internal final class CollectParamBuilder {
         ctx["timezone"] = tz.identifier
         ctx["timezone_offset"] = tz.secondsFromGMT()
 
+        // Country — ISO 3166-1 alpha-2 from device locale (e.g. "TR", "US").
+        // Backend `country` hot column reads this; calc_daily_stats_by_device + geo breakdowns rely on it.
+        if let region = Locale.current.regionCode, !region.isEmpty {
+            ctx["country"] = region
+        }
+
         return ctx
     }()
 
@@ -99,6 +105,12 @@ internal final class CollectParamBuilder {
         // Identity
         p["client_id"]    = clientId
         p["ga_client_id"] = clientId
+
+        // cypien_user_id in event_params — calc-aggregator joins purchase users via this
+        // ([calc-aggregator.service.ts#L836-L848]) and AB test attribution depends on it.
+        if let uid = Cypien.shared.storage?.getUserId(), !uid.isEmpty {
+            p["cypien_user_id"] = uid
+        }
 
         // Session metrics (web: engagement_time_msec, event_count)
         p["engagement_time_msec"] = engagementTimeMsec
@@ -148,13 +160,18 @@ internal final class CollectParamBuilder {
             }
         }
 
-        // Commerce passthrough
+        // Commerce passthrough — wire-out rename items → cypien_items (calc-aggregator expects
+        // event_params->'cypien_items' for calc_daily_stats_by_product LATERAL expand).
         if let items = rawParams["items"] {
-            p["items"] = items
-            if let arr = items as? [[String: Any]],
-               let first = arr.first,
-               let itemId = first["item_id"] as? String {
-                p["cypien_product_id"] = itemId
+            p["cypien_items"] = items
+            if let arr = items as? [[String: Any]], let first = arr.first {
+                if let itemId = first["item_id"] as? String {
+                    p["cypien_product_id"] = itemId
+                }
+                // cypien_product_category for calc_daily_stats_by_category
+                if let cat = first["item_category"] as? String, !cat.isEmpty {
+                    p["cypien_product_category"] = cat
+                }
             }
         }
         if let currency = rawParams["currency"] as? String, !currency.isEmpty {
@@ -162,6 +179,11 @@ internal final class CollectParamBuilder {
         }
         if let value = rawParams["value"] {
             p["cypien_value"] = value
+        }
+
+        // search_term → cypien_search_term (calc_daily_stats_by_search reads event_params->'cypien_search_term')
+        if let term = rawParams["search_term"] as? String, !term.isEmpty {
+            p["cypien_search_term"] = term
         }
 
         // Conversion type marker for known events
@@ -199,7 +221,7 @@ internal final class CollectParamBuilder {
     private static let reservedKeys: Set<String> = [
         "screen_name", "screen_title", "previous_screen",
         "session_id", "session_number", "engagement_time_msec",
-        "items", "currency", "value",
+        "items", "currency", "value", "search_term",
         "workspace_id", "user_id", "event", "timestamp"
     ]
 
