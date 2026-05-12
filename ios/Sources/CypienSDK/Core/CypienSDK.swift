@@ -120,6 +120,7 @@ public final class Cypien {
         // Start /script/collect emitter BEFORE session starts so session_start / first_visit
         // events fired during startSession() get enqueued.
         if resolvedConfig.collectEnabled {
+            log("🔧 CollectEmitter config — collectBaseURL=\(resolvedConfig.collectBaseURL.absoluteString)")
             CollectEmitter.shared.start(config: resolvedConfig, clientId: storage.getOrCreateUserId())
         }
 
