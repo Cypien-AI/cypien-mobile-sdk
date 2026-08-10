@@ -12,7 +12,11 @@ import Foundation
 internal final class DeepLinkManager {
 
     static let shared = DeepLinkManager()
-    private init() {}
+    private let syncOverrides: Bool
+
+    init(syncOverrides: Bool = true) {
+        self.syncOverrides = syncOverrides
+    }
 
     // MARK: - UTM parameters
     // Mirror of `UtmReferrerTrack` in interfaces.ts
@@ -90,7 +94,11 @@ internal final class DeepLinkManager {
         if let v = params.term     { dict["utm_term"]     = v }
         if let v = params.gclid    { dict["gclid"]        = v }
         if let v = params.fbclid   { dict["fbclid"]       = v }
-        Cypien.shared.storage?.defaults.setDict(key: utmKey, value: dict)
+        if dict.isEmpty {
+            Cypien.shared.storage?.defaults.remove(key: utmKey)
+        } else {
+            Cypien.shared.storage?.defaults.setDict(key: utmKey, value: dict)
+        }
     }
 
     func getStoredUTMParams() -> [String: String]? {
@@ -105,16 +113,15 @@ internal final class DeepLinkManager {
         let sdk = Cypien.shared
 
         // ── 1. Page rule matching (existing) ──
-        if let pages = sdk.config?.workspaceSettings?.pageSettings.pages {
-            let path = url.path
-            let matchedRule = pages.first { rule in
-                DeepLinkManager.matchPath(path, pattern: rule.path, matchType: rule.matchType)
-            }
-            if let rule = matchedRule {
-                log("Matched page rule: \(rule.path) → type=\(rule.type.rawValue)")
-                sdk.trackScreen(path, title: nil, params: components?.queryItems?
-                    .reduce(into: [String: Any]()) { $0[$1.name] = $1.value ?? "" })
-            }
+        let pages = sdk.workspaceSettings.pageSettings.pages
+        let path = url.path
+        let matchedRule = pages.first { rule in
+            DeepLinkManager.matchPath(path, pattern: rule.path, matchType: rule.matchType)
+        }
+        if let rule = matchedRule {
+            log("Matched page rule: \(rule.path) → type=\(rule.type.rawValue)")
+            sdk.trackScreen(path, title: nil, params: components?.queryItems?
+                .reduce(into: [String: Any]()) { $0[$1.name] = $1.value ?? "" })
         }
 
         // ── 2. UTM Override rules (Phase 4) ──
@@ -168,15 +175,18 @@ internal final class DeepLinkManager {
             }
 
             // Also call server for server-side state sync (fire-and-forget)
-            Task.detached(priority: .utility) { [weak self] in
-                await self?.syncOverrideToBackend(overrideUid: override.uid)
+            if syncOverrides {
+                Task.detached(priority: .utility) { [weak self] in
+                    await self?.syncOverrideToBackend(overrideUid: override.uid)
+                }
             }
+            break
         }
     }
 
     // MARK: - Override matching helpers
 
-    private func matchQueryOverride(_ keys: [String: String], components: URLComponents?) -> Bool {
+    func matchQueryOverride(_ keys: [String: String], components: URLComponents?) -> Bool {
         guard let queryItems = components?.queryItems, !keys.isEmpty else { return false }
         return keys.allSatisfy { key, pattern in
             let value = queryItems.first { $0.name == key }?.value
@@ -184,7 +194,7 @@ internal final class DeepLinkManager {
         }
     }
 
-    private func matchPathOverride(_ keys: [String: String], path: String) -> Bool {
+    func matchPathOverride(_ keys: [String: String], path: String) -> Bool {
         guard !keys.isEmpty else { return false }
         let segments = path.split(separator: "/").map(String.init)
         return keys.allSatisfy { key, pattern in
@@ -258,19 +268,6 @@ internal final class DeepLinkManager {
         Cypien.shared.log("[DeepLinkManager] \(msg)")
     }
 
-    // MARK: - Test Helpers (Internal use only)
-
-    #if DEBUG
-    /// Exposed for unit testing
-    func matchQueryOverrideForTest(_ keys: [String: String], components: URLComponents?) -> Bool {
-        matchQueryOverride(keys, components: components)
-    }
-
-    /// Exposed for unit testing
-    func matchPathOverrideForTest(_ keys: [String: String], path: String) -> Bool {
-        matchPathOverride(keys, path: path)
-    }
-    #endif
 }
 
 // MARK: - Public API on CypienSDK

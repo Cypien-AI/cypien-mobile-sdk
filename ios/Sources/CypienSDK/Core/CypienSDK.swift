@@ -86,18 +86,26 @@ public final class Cypien {
         self.config = resolvedConfig
 
         let storage = StorageProvider()
-        let sessionMgr = SessionManager(storage: storage, config: resolvedConfig)
-        let screenMgr = ScreenManager(config: resolvedConfig)
+        let sessionMgr = SessionManager(storage: storage)
+        let screenMgr = ScreenManager(settingsProvider: { [weak self] in
+            self?.workspaceSettings ?? .empty
+        })
         let emitter = Emitter(config: resolvedConfig, storage: storage)
         let conversionMgr = ConversionManager(
             config: resolvedConfig,
             storage: storage,
             sessionManager: sessionMgr,
             screenManager: screenMgr,
-            emitter: emitter
+            emitter: emitter,
+            settingsProvider: { [weak self] in self?.workspaceSettings ?? .empty },
+            onEventRegistered: { [weak self] in self?.triggerManager?.reevaluate() }
         )
 
-        let interestMgr = InterestManager(storage: storage, config: resolvedConfig)
+        let interestMgr = InterestManager(
+            storage: storage,
+            config: resolvedConfig,
+            settingsProvider: { [weak self] in self?.workspaceSettings ?? .empty }
+        )
         let searchMgr   = SearchManager()
         let contentMgr  = ContentManager(config: resolvedConfig)
         let abTestMgr   = ABTestManager(storage: storage, config: resolvedConfig)
@@ -115,6 +123,13 @@ public final class Cypien {
         self.dynamicContentManager = dynContentMgr
         self.triggerManager = triggerMgr
         self.emitter = emitter
+
+        sessionMgr.onNewSession = { [weak self] in self?.resetForNewSession() }
+        screenMgr.onScreenTracked = { [weak self] screenName, screenType in
+            self?.triggerManager?.evaluate(forScreen: screenName)
+            self?.dynamicContentManager?.evaluate(forScreen: screenName)
+            self?.contentManager?.autoFetchContent(forScreenType: screenType.rawValue)
+        }
 
         sessionMgr.startSession()
         configureFirebaseIfNeeded()
@@ -135,6 +150,7 @@ public final class Cypien {
         ProcessorManager.shared.start()
 
         isInitialized = true
+        NotificationCenter.default.post(name: .cypienDidInitialize, object: self)
         log("✅ SDK initialized — workspaceId=\(config.workspaceId) env=\(Environment.description) emitMode=\(config.emitMode) emitInterval=\(config.emitInterval)s endpoint=\(config.endpointURL.absoluteString)")
 
         // ── Background settings refresh ────────────────────────────────────────
@@ -296,6 +312,17 @@ public final class Cypien {
         sessionManager?.forceNewSession()
     }
 
+    internal func resetForNewSession() {
+        ProcessorManager.shared.resetForNewSession()
+        TouchTracker.shared.clearAll()
+        ScrollTracker.shared.clearAll()
+        FormTracker.shared.resetForNewSession()
+        searchManager?.reset()
+        screenManager?.resetForNewSession()
+        dynamicContentManager?.resetForNewSession()
+        triggerManager?.resetForNewSession()
+    }
+
     /// Returns the current session ID or nil if not initialized.
     public var currentSessionId: String? {
         sessionManager?.currentSession?.sessionId
@@ -410,6 +437,7 @@ public final class Cypien {
         TouchTracker.shared.stop()
         ScrollTracker.shared.stop()
         FormTracker.shared.stop()
+        triggerManager?.stop()
         log("User opted out — tracking stopped.")
     }
 
@@ -420,6 +448,7 @@ public final class Cypien {
         TouchTracker.shared.start()
         ScrollTracker.shared.start()
         FormTracker.shared.start()
+        triggerManager?.start()
         emitter?.startPeriodicEmit()
         log("User opted in — tracking resumed.")
     }
@@ -436,6 +465,11 @@ public final class Cypien {
         dynamicContentManager?.reset()
         triggerManager?.reset()
         ProcessorManager.shared.resetForNewSession()
+        TouchTracker.shared.clearAll()
+        ScrollTracker.shared.clearAll()
+        FormTracker.shared.resetForNewSession()
+        searchManager?.reset()
+        screenManager?.reset()
         log("User data deleted (GDPR Art. 17).")
     }
 
@@ -481,6 +515,7 @@ public final class Cypien {
             config = updated
         }
         emitter?.updateEmitMode(newMode)
+        triggerManager?.start()
         log("✅ [ModuleSettings] Effective emit mode: \(newMode) — calculation_engine=\(settings.moduleSettings["calculation_engine"] ?? false) ga4=\(settings.moduleSettings["ga4"] ?? false)")
     }
 
@@ -845,11 +880,18 @@ public struct CypienTriggerAPI {
     ///     }
     /// }
     /// ```
-    public func bind(callback: @escaping (CypienTriggerEvent) -> Void) {
-        sdk?.triggerManager?.onTrigger { event in
+    @discardableResult
+    public func bind(callback: @escaping (CypienTriggerEvent) -> Void) -> Bool {
+        guard let triggerManager = sdk?.triggerManager else { return false }
+        triggerManager.onTrigger { event in
             DispatchQueue.main.async { callback(event) }
         }
+        return true
     }
+}
+
+extension Notification.Name {
+    static let cypienDidInitialize = Notification.Name("io.cypien.sdk.didInitialize")
 }
 
 // MARK: - Debug API

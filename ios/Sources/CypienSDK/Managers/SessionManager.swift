@@ -14,10 +14,16 @@ internal final class SessionManager {
 
     // MARK: - State
 
-    private(set) var currentSession: CypienUserSession?
+    private var storedSession: CypienUserSession?
+    private let lock = NSLock()
+    var onNewSession: (() -> Void)?
+
+    var currentSession: CypienUserSession? {
+        lock.lock(); defer { lock.unlock() }
+        return storedSession
+    }
 
     private let storage: StorageProvider
-    private let config: CypienConfig
 
     private var backgroundedAt: Date?
 
@@ -29,34 +35,38 @@ internal final class SessionManager {
 
     // MARK: - Init
 
-    init(storage: StorageProvider, config: CypienConfig) {
+    init(storage: StorageProvider) {
         self.storage = storage
-        self.config = config
     }
 
     // MARK: - Start / Restore
 
     func startSession() {
+        var created: CypienUserSession?
+        var resumedId: String?
+        lock.lock()
         if let saved = storage.loadSession(), !isSessionExpired(saved) {
-            // Resume existing valid session
             var session = saved
             session.isNewSession = false
-            currentSession = session
-            log("Session resumed: \(session.sessionId)")
+            storedSession = session
+            storage.saveSession(session)
+            resumedId = session.sessionId
         } else {
-            createNewSession(source: detectSessionSource())
+            created = createNewSessionLocked(source: detectSessionSource())
         }
+        lock.unlock()
+
+        if let created { finishNewSession(created) }
+        if let resumedId { log("Session resumed: \(resumedId)") }
     }
 
     // MARK: - Session Creation
 
-    private func createNewSession(source: CypienSessionSource) {
-        // Reset GA4Bridge session state for new session
+    private func createNewSessionLocked(source: CypienSessionSource) -> CypienUserSession {
         GA4Bridge.shared.onNewSession()
 
         let now = Date().timeIntervalSince1970 * 1000
         let sessionNumber = storage.incrementAndGetSessionNumber()
-        let userId = storage.getOrCreateUserId()
 
         let session = CypienUserSession(
             sessionId: UUID().uuidString,
@@ -75,22 +85,29 @@ internal final class SessionManager {
             sessionStartDate: todayDateString()
         )
 
-        currentSession = session
+        storedSession = session
         storage.saveSession(session)
-        log("New session started: \(session.sessionId) source=\(source.rawValue) #\(sessionNumber)")
+        onNewSession?()
+        return session
+    }
 
-        // Fire session_start event (GA4 standard)
-        fireSessionEvents(isNewUser: sessionNumber == 1)
+    private func finishNewSession(_ session: CypienUserSession) {
+        guard currentSession?.sessionId == session.sessionId else { return }
+        log("New session started: \(session.sessionId) source=\(session.sessionSource.rawValue) #\(session.sessionNumber)")
+        fireSessionEvents(session: session, isNewUser: session.sessionNumber == 1)
     }
 
     // MARK: - Force new session (e.g. after login)
 
     func forceNewSession() {
-        currentSession?.sessionEnd = Date().timeIntervalSince1970 * 1000
-        if let session = currentSession {
+        lock.lock()
+        if var session = storedSession {
+            session.sessionEnd = Date().timeIntervalSince1970 * 1000
             storage.saveSession(session)
         }
-        createNewSession(source: detectSessionSource())
+        let created = createNewSessionLocked(source: detectSessionSource())
+        lock.unlock()
+        finishNewSession(created)
     }
 
     // MARK: - Activity / Engagement Updates
@@ -98,72 +115,59 @@ internal final class SessionManager {
     /// Call on every user interaction to keep session alive and track engagement.
     /// Mirror of `updateEngagementTime()` in sessionManager.ts
     func updateEngagementTime() {
-        guard var session = currentSession else { return }
-
-        let now = Date().timeIntervalSince1970 * 1000
-
-        // Midnight rollover check
-        if session.sessionStartDate != todayDateString() {
-            log("Midnight rollover — starting new session")
-            createNewSession(source: .direct)
-            return
-        }
-
-        // Session timeout check
-        if isSessionExpired(session) {
-            log("Session timeout — starting new session")
-            createNewSession(source: detectSessionSource())
-            return
-        }
-
-        // Update engagement time
-        let elapsed = now - session.lastEngagementEventTime
-        if elapsed > 0 && elapsed < sessionTimeoutMs {
-            session.engagementTimeMs += elapsed
-        }
-        session.lastEngagementEventTime = now
-        session.engagementEventCount += 1
-        session.lastActivityTime = now
-
-        currentSession = session
-        storage.saveSession(session)
+        lock.lock()
+        let result = updateEngagementLocked()
+        lock.unlock()
+        if let reason = result.reason { log(reason) }
+        if let created = result.created { finishNewSession(created) }
     }
 
     /// Call when an event is sent to the server (GA4 event tracking).
     func updateGA4EventTracking() {
-        guard var session = currentSession else { return }
+        lock.lock(); defer { lock.unlock() }
+        guard var session = storedSession else { return }
         let now = Date().timeIntervalSince1970 * 1000
         session.lastGA4EventTime = now
         session.ga4EventCount += 1
-        currentSession = session
+        storedSession = session
         storage.saveSession(session)
     }
 
     // MARK: - App Lifecycle (mirror visibility tracking in sessionManager.ts)
 
     func applicationDidBecomeActive() {
+        lock.lock()
         guard let bg = backgroundedAt else {
-            // Cold start already handled in startSession()
+            lock.unlock()
             return
         }
         backgroundedAt = nil
 
         let elapsed = Date().timeIntervalSince(bg) * 1000
+        let result: (created: CypienUserSession?, reason: String?)
         if elapsed >= sessionTimeoutMs {
-            log("Returned from background after \(Int(elapsed / 1000))s — new session")
-            createNewSession(source: detectSessionSource())
+            result = (
+                createNewSessionLocked(source: detectSessionSource()),
+                "Returned from background after \(Int(elapsed / 1000))s — new session"
+            )
         } else {
-            log("Returned from background after \(Int(elapsed / 1000))s — session resumed")
-            updateEngagementTime()
+            let update = updateEngagementLocked()
+            result = (
+                update.created,
+                update.reason ?? "Returned from background after \(Int(elapsed / 1000))s — session resumed"
+            )
         }
+        lock.unlock()
+        if let reason = result.reason { log(reason) }
+        if let created = result.created { finishNewSession(created) }
     }
 
     func applicationDidEnterBackground() {
+        lock.lock(); defer { lock.unlock() }
         backgroundedAt = Date()
-        // Save current timestamp as the end marker for engagement time calculation
-        if var session = currentSession {
+        if var session = storedSession {
             session.lastActivityTime = Date().timeIntervalSince1970 * 1000
-            currentSession = session
+            storedSession = session
             storage.saveSession(session)
         }
     }
@@ -173,6 +177,29 @@ internal final class SessionManager {
     private func isSessionExpired(_ session: CypienUserSession) -> Bool {
         let now = Date().timeIntervalSince1970 * 1000
         return (now - session.lastActivityTime) >= sessionTimeoutMs
+    }
+
+    private func updateEngagementLocked() -> (created: CypienUserSession?, reason: String?) {
+        guard var session = storedSession else { return (nil, nil) }
+        let now = Date().timeIntervalSince1970 * 1000
+
+        if session.sessionStartDate != todayDateString() {
+            return (createNewSessionLocked(source: .direct), "Midnight rollover — starting new session")
+        }
+        if isSessionExpired(session) {
+            return (createNewSessionLocked(source: detectSessionSource()), "Session timeout — starting new session")
+        }
+
+        let elapsed = now - session.lastEngagementEventTime
+        if elapsed > 0 && elapsed < sessionTimeoutMs {
+            session.engagementTimeMs += elapsed
+        }
+        session.lastEngagementEventTime = now
+        session.engagementEventCount += 1
+        session.lastActivityTime = now
+        storedSession = session
+        storage.saveSession(session)
+        return (nil, nil)
     }
 
     private func todayDateString() -> String {
@@ -195,11 +222,11 @@ internal final class SessionManager {
 
     /// Fire session_start and optionally first_visit events via NotificationCenter
     /// (ConversionManager listens for these to emit them through the 3-tier system)
-    private func fireSessionEvents(isNewUser: Bool) {
+    private func fireSessionEvents(session: CypienUserSession, isNewUser: Bool) {
         NotificationCenter.default.post(
             name: .cypienSessionStarted,
             object: nil,
-            userInfo: ["isNewUser": isNewUser, "session": currentSession as Any]
+            userInfo: ["isNewUser": isNewUser, "session": session]
         )
     }
 

@@ -22,8 +22,10 @@ internal final class InterestManager {
     // MARK: - Dependencies
 
     private let storage: StorageProvider
-    private let baseURL: URL
+    private let workspaceBaseURL: URL
     private let workspaceId: String
+    private let apiKey: String
+    private let settingsProvider: () -> CypienWorkspaceSettings
 
     // MARK: - State
 
@@ -86,15 +88,16 @@ internal final class InterestManager {
 
     // MARK: - Init
 
-    init(storage: StorageProvider, config: CypienConfig) {
+    init(
+        storage: StorageProvider,
+        config: CypienConfig,
+        settingsProvider: @escaping () -> CypienWorkspaceSettings
+    ) {
         self.storage = storage
         self.workspaceId = config.workspaceId
-
-        // Derive base URL from endpointURL (strip path/query)
-        var comps = URLComponents(url: config.endpointURL, resolvingAgainstBaseURL: false)
-        comps?.path  = ""
-        comps?.query = nil
-        self.baseURL = comps?.url ?? config.endpointURL
+        self.workspaceBaseURL = config.workspaceBaseURL ?? config.endpointURL
+        self.apiKey = config.apiKey
+        self.settingsProvider = settingsProvider
 
         // Load cached data immediately (synchronous)
         loadFromCache()
@@ -141,7 +144,7 @@ internal final class InterestManager {
         }
 
         // Update state
-        let hierarchy = Cypien.shared.workspaceSettings.interestHierarchy
+        let hierarchy = settingsProvider().interestHierarchy
         let subs = Self.computeSubInterests(interestId: serverInterest, hierarchy: hierarchy)
 
         let data = InterestCacheData(
@@ -174,7 +177,7 @@ internal final class InterestManager {
     ///
     /// Web equivalent: No direct equivalent — this is a mobile-only API.
     func detectInterest(source: String, userType: String, trigger: String) -> String? {
-        let rules = Cypien.shared.workspaceSettings.interestDetectRules
+        let rules = settingsProvider().interestDetectRules
 
         guard let match = rules.first(where: {
             $0.source == source && $0.userType == userType && $0.trigger == trigger
@@ -206,7 +209,7 @@ internal final class InterestManager {
         self.overrideExpiry = expiry
 
         // Compute sub-interests for the override too
-        let hierarchy = Cypien.shared.workspaceSettings.interestHierarchy
+        let hierarchy = settingsProvider().interestHierarchy
         let subs = Self.computeSubInterests(interestId: interest, hierarchy: hierarchy)
 
         let data = InterestCacheData(
@@ -277,8 +280,7 @@ internal final class InterestManager {
         let userId = storage.getOrCreateUserId()
 
         // Use workspaceBaseURL (gateway) which resolves space from workspaceId
-        let wsBaseURL = Cypien.shared.config?.workspaceBaseURL ?? baseURL
-        var comps = URLComponents(url: wsBaseURL, resolvingAgainstBaseURL: false)
+        var comps = URLComponents(url: workspaceBaseURL, resolvingAgainstBaseURL: false)
         comps?.path = "/script/mobile/interest/\(userId)"
         comps?.queryItems = [URLQueryItem(name: "workspaceId", value: workspaceId)]
 
@@ -288,7 +290,7 @@ internal final class InterestManager {
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.httpMethod = "GET"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let apiKey = Cypien.shared.config?.apiKey, !apiKey.isEmpty {
+        if !apiKey.isEmpty {
             req.setValue(apiKey, forHTTPHeaderField: "X-Cypien-Api-Key")
         }
 
@@ -352,17 +354,4 @@ internal final class InterestManager {
         storage.defaults.remove(key: Self.cacheKey)
     }
 
-    // MARK: - Test Helpers (Internal use only)
-
-    #if DEBUG
-    /// Save cache data directly for testing
-    func saveToCacheForTest(_ data: InterestCacheData) {
-        saveToCache(data)
-    }
-
-    /// Compute sub-interests for testing
-    func computeSubInterestsForTest(interestId: String, hierarchy: CypienInterestHierarchy?) {
-        subInterests = Self.computeSubInterests(interestId: interestId, hierarchy: hierarchy)
-    }
-    #endif
 }

@@ -95,7 +95,6 @@ internal enum SegmentProcessor {
 
         // Dominant selection — if scores within 0.1, prefer SIMPLE_VISITOR (mirror of web tie-break)
         var dominant = CypienSegment.simpleVisitor
-        var dominantScore = svScore
 
         let scores: [(CypienSegment, Double)] = [
             (.quickScanner, qsScore),
@@ -109,7 +108,6 @@ internal enum SegmentProcessor {
 
         if (topScore - runnerUp) >= 0.1 {
             dominant = sorted[0].0
-            dominantScore = topScore
         }
         // else: keep SIMPLE_VISITOR as tie-break default
 
@@ -164,7 +162,7 @@ internal enum SegmentProcessor {
             simpleVisitor:  svNew,
             count:          current.count + screens.count,
             confidence:     (confidence * 100).rounded() / 100,
-            dominantSegment: sorted[0].0,
+            dominantSegment: current.overrideSegment ?? sorted[0].0,
             overrideSegment: current.overrideSegment,
             overrideEnd:     current.overrideEnd
         )
@@ -212,7 +210,9 @@ internal enum SegmentProcessor {
         let bounceRateThreshold = screens.count == 1 ? 1.0 : 0.0
 
         // Std deviation factor — time consistency across screens (mirror: stdDeviationFactor)
-        let pageTimes = screens.map { _ in sessionDuration / max(1, Double(screens.count)) }
+        let pageTimes = screens.map { screen in
+            (screen.sessionTimeMS ?? max(0, currentTime - screen.startTime)) / 1000
+        }
         let avgTime = pageTimes.isEmpty ? 0 : pageTimes.reduce(0, +) / Double(pageTimes.count)
         let variance = pageTimes.isEmpty ? 0
             : pageTimes.reduce(0) { $0 + pow($1 - avgTime, 2) } / Double(pageTimes.count)

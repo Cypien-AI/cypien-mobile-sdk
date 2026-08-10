@@ -12,9 +12,15 @@ internal final class StorageProvider {
 
     // MARK: - Sub-storages
 
-    let memory = MemoryStorage()
-    let keychain = KeychainStorage()
-    let defaults = UserDefaultsStorage()
+    let memory: MemoryStorage
+    let keychain: KeychainStorage
+    let defaults: UserDefaultsStorage
+
+    init(namespace: String = "io.cypien.sdk") {
+        memory = MemoryStorage()
+        keychain = KeychainStorage(service: namespace)
+        defaults = UserDefaultsStorage(suiteName: namespace)
+    }
 
     // MARK: - Storage keys
 
@@ -169,7 +175,11 @@ internal final class UserDefaultsStorage {
 /// Survives app reinstalls (unlike UserDefaults).
 internal final class KeychainStorage {
 
-    private let service = "io.cypien.sdk"
+    private let service: String
+
+    init(service: String = "io.cypien.sdk") {
+        self.service = service
+    }
 
     func set(key: String, value: String) {
         guard let data = value.data(using: .utf8) else { return }

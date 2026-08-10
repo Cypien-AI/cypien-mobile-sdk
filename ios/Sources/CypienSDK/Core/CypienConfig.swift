@@ -163,7 +163,7 @@ public struct CypienConfig {
 
     /// Returns a copy with the given settings applied (used internally after remote fetch).
     internal func resolved(with settings: CypienWorkspaceSettings) -> CypienConfig {
-        var config = CypienConfig(
+        let config = CypienConfig(
             workspaceId: workspaceId,
             apiKey: apiKey,
             environment: environment,

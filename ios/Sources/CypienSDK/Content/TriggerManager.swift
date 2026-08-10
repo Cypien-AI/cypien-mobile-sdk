@@ -33,6 +33,8 @@ internal final class TriggerManager {
     // MARK: - State
 
     private var triggerCallbacks: [(CypienTriggerEvent) -> Void] = []
+    private var reevaluationTimer: Timer?
+    private var isRunning = true
 
     /// Triggers that already fired this session (prevent duplicate fires)
     private var firedThisSession: Set<String> = []
@@ -57,7 +59,18 @@ internal final class TriggerManager {
     /// }
     /// ```
     func onTrigger(_ callback: @escaping (CypienTriggerEvent) -> Void) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.onTrigger(callback) }
+            return
+        }
         triggerCallbacks.append(callback)
+        guard !Cypien.shared.isOptedOut else { return }
+        start()
+
+        // A screen may have been tracked before the UI installed its handler.
+        if let screenName = Cypien.shared.screenManager?.currentScreen?.screen {
+            evaluate(forScreen: screenName)
+        }
     }
 
     // MARK: - Evaluation
@@ -65,7 +78,25 @@ internal final class TriggerManager {
     /// Evaluate all trigger configs for the current screen.
     /// Called internally when `trackScreen()` is invoked.
     func evaluate(forScreen screenName: String) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.evaluate(forScreen: screenName) }
+            return
+        }
+        evaluateCurrentState(screenName: screenName)
+    }
+
+    /// Re-evaluate after state changes that do not produce a screen view.
+    func reevaluate() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.reevaluate() }
+            return
+        }
+        evaluateCurrentState(screenName: Cypien.shared.screenManager?.currentScreen?.screen ?? "")
+    }
+
+    private func evaluateCurrentState(screenName: String) {
         let sdk = Cypien.shared
+        guard !sdk.isOptedOut else { return }
         let triggers = sdk.workspaceSettings.triggers
         guard !triggers.isEmpty else { return }
 
@@ -83,51 +114,17 @@ internal final class TriggerManager {
                 continue
             }
 
-            // Fire trigger
-            firedThisSession.insert(trigger.uid)
-            recordShow(trigger)
-
             let event = CypienTriggerEvent(
                 uid: trigger.uid,
                 type: trigger.type,
                 content: trigger.content
             )
-            deliverTrigger(event)
-
-            sdk.log("[TriggerManager] Trigger fired: uid=\(trigger.uid) type=\(trigger.type)")
-        }
-    }
-
-    /// Evaluate triggers for scroll/inactivity changes (called from ScrollTracker/TouchTracker hooks).
-    func reevaluate(scrollDepth: Double? = nil, inactivityMs: Double? = nil) {
-        let sdk = Cypien.shared
-        let triggers = sdk.workspaceSettings.triggers
-        guard !triggers.isEmpty else { return }
-
-        let sessionDuration = sdk.sessionManager?.sessionDurationSeconds ?? 0
-        let currentScreen = sdk.screenManager?.currentScreen?.screen ?? ""
-
-        for trigger in triggers {
-            guard !firedThisSession.contains(trigger.uid) else { continue }
-            guard canShow(trigger) else { continue }
-
-            // Only reevaluate triggers that have scroll/inactivity conditions
-            let hasRelevantCondition = trigger.conditions.contains {
-                $0.type == "scrollDepth" || $0.type == "inactivity"
-            }
-            guard hasRelevantCondition else { continue }
-
-            guard evaluateConditions(trigger.conditions, screenName: currentScreen, sessionDuration: sessionDuration) else {
-                continue
-            }
+            guard deliverTrigger(event) else { continue }
 
             firedThisSession.insert(trigger.uid)
             recordShow(trigger)
 
-            let event = CypienTriggerEvent(uid: trigger.uid, type: trigger.type, content: trigger.content)
-            deliverTrigger(event)
-
-            sdk.log("[TriggerManager] Trigger fired (reevaluate): uid=\(trigger.uid) type=\(trigger.type)")
+            sdk.log("[TriggerManager] Trigger fired: uid=\(trigger.uid) type=\(trigger.type)")
         }
     }
 
@@ -164,6 +161,10 @@ internal final class TriggerManager {
             case "rageTap":
                 let rageTaps = TouchTracker.shared.rageTapCount
                 if let gte = condition.gte, Double(rageTaps) < gte { return false }
+
+            case "eventFired":
+                guard let pattern = condition.pattern, !pattern.isEmpty else { continue }
+                if !ProcessorManager.shared.hasFiredEvent(pattern) { return false }
 
             case "segmentMatch":
                 guard let pattern = condition.pattern, !pattern.isEmpty else { continue }
@@ -218,20 +219,60 @@ internal final class TriggerManager {
 
     // MARK: - Delivery
 
-    private func deliverTrigger(_ event: CypienTriggerEvent) {
+    @discardableResult
+    private func deliverTrigger(_ event: CypienTriggerEvent) -> Bool {
+        guard !triggerCallbacks.isEmpty else { return false }
         for cb in triggerCallbacks {
             cb(event)
+        }
+        return true
+    }
+
+    private func startReevaluationTimer() {
+        guard isRunning, requiresClockReevaluation, reevaluationTimer == nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isRunning, self.reevaluationTimer == nil else { return }
+            self.reevaluationTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                self?.reevaluate()
+            }
+        }
+    }
+
+    private var requiresClockReevaluation: Bool {
+        Cypien.shared.workspaceSettings.triggers.contains { trigger in
+            trigger.conditions.contains { $0.type == "sessionTime" || $0.type == "inactivity" }
         }
     }
 
     // MARK: - Reset
 
     func resetForNewSession() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.resetForNewSession() }
+            return
+        }
         firedThisSession.removeAll()
     }
 
     func reset() {
-        triggerCallbacks.removeAll()
+        stop()
         firedThisSession.removeAll()
+    }
+
+    func start() {
+        guard !triggerCallbacks.isEmpty, !Cypien.shared.isOptedOut else { return }
+        isRunning = true
+        if requiresClockReevaluation {
+            startReevaluationTimer()
+        } else {
+            reevaluationTimer?.invalidate()
+            reevaluationTimer = nil
+        }
+    }
+
+    func stop() {
+        isRunning = false
+        reevaluationTimer?.invalidate()
+        reevaluationTimer = nil
     }
 }

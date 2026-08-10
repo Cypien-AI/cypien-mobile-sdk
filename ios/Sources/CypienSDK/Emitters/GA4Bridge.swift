@@ -170,11 +170,11 @@ internal final class GA4Bridge {
         if let scores = event["segmentScores"] as? [String: Any],
            let intent = scores["conversion_intent"] as? Double {
             p["cypien_intent"] = mapIntent(intent)
-        } else if let intent = event["conversionIntent"] as? Double {
+        } else if let intent = event["conversion_intent"] as? Double {
             p["cypien_intent"] = mapIntent(intent)
         }
 
-        if let bounceRisk = event["bounceRisk"] as? Double {
+        if let bounceRisk = event["bounce_risk"] as? Double {
             p["cypien_bounce_risk"] = mapBounceRisk(bounceRisk)
         }
 

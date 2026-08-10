@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 // MARK: - Remote Image (iOS 13 compatible AsyncImage replacement)
 
@@ -33,10 +34,23 @@ final class CypienTriggerState: ObservableObject {
     @Published var activeTrigger: CypienTriggerEvent?
 
     static let shared = CypienTriggerState()
+    private var pendingTriggers: [CypienTriggerEvent] = []
+    private var isBound = false
     private init() {}
 
-    func handle(_ event: CypienTriggerEvent) { activeTrigger = event }
-    func dismiss() { activeTrigger = nil }
+    func bind() {
+        guard !isBound else { return }
+        isBound = Cypien.shared.triggers.bind { [weak self] event in self?.handle(event) }
+    }
+
+    func handle(_ event: CypienTriggerEvent) {
+        guard ["popup", "banner", "toast", "bottomSheet"].contains(event.type) else { return }
+        if activeTrigger == nil { activeTrigger = event } else { pendingTriggers.append(event) }
+    }
+
+    func dismiss() {
+        activeTrigger = pendingTriggers.isEmpty ? nil : pendingTriggers.removeFirst()
+    }
 }
 
 // MARK: - ViewModifier
@@ -79,10 +93,9 @@ struct CypienTriggersModifier: ViewModifier {
                 CypienBottomSheetView(trigger: trigger) { state.dismiss() }
             }
         }
-        .onAppear {
-            Cypien.shared.triggers.bind { event in
-                CypienTriggerState.shared.handle(event)
-            }
+        .onAppear { state.bind() }
+        .onReceive(NotificationCenter.default.publisher(for: .cypienDidInitialize)) { _ in
+            state.bind()
         }
     }
 }

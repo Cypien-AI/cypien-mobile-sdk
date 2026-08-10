@@ -12,10 +12,13 @@ import Foundation
 internal enum BounceRiskCalculator {
 
     /// Returns bounce risk score: 0.0 (no risk) → 1.0 (certain bounce)
-    static func calculate(screens: [CypienScreenTrack]) -> Double {
+    static func calculate(
+        screens: [CypienScreenTrack],
+        nowMs: TimeInterval = Date().timeIntervalSince1970 * 1000
+    ) -> Double {
         if screens.count == 1 {
-            let timeOnFirst = screens[0].sessionTimeMS
-            guard let time = timeOnFirst else { return 0.2 }   // no time data → low risk
+            let screen = screens[0]
+            let time = screen.sessionTimeMS ?? max(0, nowMs - screen.startTime)
             if time < 15_000 { return 0.9 }                    // < 15s → very high
             if time < 30_000 { return 0.6 }                    // < 30s → high
         }

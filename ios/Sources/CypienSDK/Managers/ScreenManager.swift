@@ -7,16 +7,28 @@ internal final class ScreenManager {
 
     // MARK: - State
 
-    private(set) var currentScreen: CypienScreenTrack?
-    private(set) var screenHistory: [CypienScreenTrack] = []
+    private var storedCurrentScreen: CypienScreenTrack?
+    private var storedScreenHistory: [CypienScreenTrack] = []
+    private let lock = NSLock()
 
-    private let config: CypienConfig
+    var currentScreen: CypienScreenTrack? {
+        lock.lock(); defer { lock.unlock() }
+        return storedCurrentScreen
+    }
+
+    var screenHistory: [CypienScreenTrack] {
+        lock.lock(); defer { lock.unlock() }
+        return storedScreenHistory
+    }
+
+    private let settingsProvider: () -> CypienWorkspaceSettings
     private weak var conversionManager: ConversionManager?
+    var onScreenTracked: ((String, CypienScreenType) -> Void)?
 
     // MARK: - Init
 
-    init(config: CypienConfig) {
-        self.config = config
+    init(settingsProvider: @escaping () -> CypienWorkspaceSettings) {
+        self.settingsProvider = settingsProvider
     }
 
     func setConversionManager(_ mgr: ConversionManager) {
@@ -26,7 +38,8 @@ internal final class ScreenManager {
     // MARK: - Track Screen
 
     func trackScreen(_ screenName: String, title: String?, params: [String: Any]?) {
-        guard let settings = config.workspaceSettings?.pageSettings else { return }
+        let workspace = settingsProvider()
+        let settings = workspace.pageSettings
 
         // Excluded screen check — mirror of excludePaths in pageManager.ts
         let isExcluded = settings.excludePaths.contains { pattern in
@@ -37,11 +50,8 @@ internal final class ScreenManager {
             return
         }
 
-        // Finalize previous screen
-        finalizeCurrentScreen()
-
         // Resolve screen type using workspace rules (mirror: pageType in pageManager.ts)
-        let resolvedType = resolveScreenType(screenName)
+        let resolvedType = resolveScreenType(screenName, rules: settings.pages)
 
         // Build path segments (mirror: path_1…path_10 split by "/")
         let segments = screenName
@@ -53,11 +63,13 @@ internal final class ScreenManager {
         let queryParams = params?.compactMapValues { "\($0)" } ?? [:]
 
         // isCypienProduct — mirror of web's cypienProductUrls check in pageManager.ts
-        let cypienUrls = Cypien.shared.workspaceSettings.cypienProductUrls
+        let cypienUrls = workspace.cypienProductUrls
         let isCypienProduct = cypienUrls.contains { url in
             screenName.contains(url) || url.contains(screenName)
         }
 
+        lock.lock()
+        finalizeCurrentScreenLocked()
         let track = CypienScreenTrack(
             screen: screenName,
             screenType: resolvedType,
@@ -65,12 +77,12 @@ internal final class ScreenManager {
             pathSegments: segments,
             queryParams: queryParams,
             startTime: Date().timeIntervalSince1970 * 1000,
-            previousScreen: currentScreen?.screen,
+            previousScreen: storedCurrentScreen?.screen,
             isCypienProduct: isCypienProduct
         )
-
-        currentScreen = track
-        screenHistory.append(track)
+        storedCurrentScreen = track
+        storedScreenHistory.append(track)
+        lock.unlock()
 
         log("trackScreen: \(screenName) type=\(resolvedType.rawValue)")
 
@@ -86,32 +98,32 @@ internal final class ScreenManager {
         // ── Auto-evaluate content, triggers, dynamic content ──────────────────
         // Called here so developer only needs trackScreen() — no manual evaluate() needed.
         // All managers use dedup sets (firedThisSession, firedRules) → double-call safe.
-        let sdk = Cypien.shared
-        sdk.triggerManager?.evaluate(forScreen: screenName)
-        sdk.dynamicContentManager?.evaluate(forScreen: screenName)
-        sdk.contentManager?.autoFetchContent(forScreenType: resolvedType.rawValue)
+        onScreenTracked?(screenName, resolvedType)
     }
 
     // MARK: - Screen Finalization
 
-    private func finalizeCurrentScreen() {
-        guard var screen = currentScreen else { return }
+    private func finalizeCurrentScreenLocked() {
+        guard var screen = storedCurrentScreen else { return }
         let now = Date().timeIntervalSince1970 * 1000
         screen.endTime = now
         screen.sessionTimeMS = now - screen.startTime
 
         // Replace last entry in history with finalized version
-        if !screenHistory.isEmpty {
-            screenHistory[screenHistory.count - 1] = screen
+        if !storedScreenHistory.isEmpty {
+            storedScreenHistory[storedScreenHistory.count - 1] = screen
         }
-        currentScreen = screen
+        storedCurrentScreen = screen
     }
 
     // MARK: - Screen Type Resolution
     // Mirror of `workspacePages.pages.find(x => matchPath(...))`  in pageManager.ts
 
     func resolveScreenType(_ screenName: String) -> CypienScreenType {
-        let rules = config.workspaceSettings?.pageSettings.pages ?? []
+        resolveScreenType(screenName, rules: settingsProvider().pageSettings.pages)
+    }
+
+    private func resolveScreenType(_ screenName: String, rules: [CypienPageRule]) -> CypienScreenType {
         let matched = rules.first { rule in
             matchPath(screenName, pattern: rule.path, matchType: rule.matchType)
         }
@@ -155,7 +167,7 @@ internal final class ScreenManager {
     // Mirror of page-based auto-conversion in workspaceConversionSettings.pages
 
     private func checkScreenConversionRules(screenName: String) {
-        let rules = config.workspaceSettings?.conversionSettings.screens ?? []
+        let rules = settingsProvider().conversionSettings.screens
         for rule in rules {
             if matchPath(screenName, pattern: rule.path, matchType: rule.matchType) {
                 log("Auto-conversion triggered for screen '\(screenName)': \(rule.type.rawValue)")
@@ -171,7 +183,7 @@ internal final class ScreenManager {
     // Mirror of button xPath matching — uses accessibilityIdentifier instead
 
     func trackElementTap(elementId: String, params: [String: Any]? = nil) {
-        let rules = config.workspaceSettings?.conversionSettings.elements ?? []
+        let rules = settingsProvider().conversionSettings.elements
         for rule in rules where rule.elementId == elementId {
             log("Element conversion triggered: elementId=\(elementId) event=\(rule.type.rawValue)")
             var merged: [String: Any] = ["element_id": elementId]
@@ -184,7 +196,7 @@ internal final class ScreenManager {
     // Mirror of workspaceConversionSettings.fetchs
 
     func checkNetworkPattern(url: String) {
-        let rules = config.workspaceSettings?.conversionSettings.networkPatterns ?? []
+        let rules = settingsProvider().conversionSettings.networkPatterns
         for rule in rules {
             let matched = matchPath(url, pattern: rule.urlPattern, matchType: .contains)
             if matched, let type = rule.type {
@@ -198,6 +210,32 @@ internal final class ScreenManager {
     }
 
     // MARK: - Helpers
+
+    func resetForNewSession() {
+        lock.lock(); defer { lock.unlock() }
+        guard let current = storedCurrentScreen else {
+            storedScreenHistory.removeAll()
+            return
+        }
+        let reset = CypienScreenTrack(
+            screen: current.screen,
+            screenType: current.screenType,
+            title: current.title,
+            pathSegments: current.pathSegments,
+            queryParams: current.queryParams,
+            startTime: Date().timeIntervalSince1970 * 1000,
+            previousScreen: nil,
+            isCypienProduct: current.isCypienProduct
+        )
+        storedCurrentScreen = reset
+        storedScreenHistory = [reset]
+    }
+
+    func reset() {
+        lock.lock(); defer { lock.unlock() }
+        storedCurrentScreen = nil
+        storedScreenHistory.removeAll()
+    }
 
     private func log(_ msg: String) {
         Cypien.shared.log("[ScreenManager] \(msg)")

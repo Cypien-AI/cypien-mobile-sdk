@@ -16,14 +16,20 @@ internal final class ProcessorManager {
 
     // MARK: - State
 
-    private(set) var latestSegment: CypienSegmentData?
-    private(set) var latestPattern: CypienPatternData?
-    private(set) var latestBounceRisk: Double = 0.0
-    private(set) var latestConversionIntent: Double = 0.0
-    private(set) var latestCartAbdomen: Double = 0.1
+    private var storedSegment: CypienSegmentData?
+    private var storedPattern: CypienPatternData?
+    private var storedBounceRisk: Double = 0.0
+    private var storedConversionIntent: Double = 0.0
+    private var storedCartAbdomen: Double = 0.1
+
+    var latestSegment: CypienSegmentData? { queue.sync { storedSegment } }
+    var latestPattern: CypienPatternData? { queue.sync { storedPattern } }
+    var latestBounceRisk: Double { queue.sync { storedBounceRisk } }
+    var latestConversionIntent: Double { queue.sync { storedConversionIntent } }
+    var latestCartAbdomen: Double { queue.sync { storedCartAbdomen } }
 
     private var firedEvents: [String] = []   // GA4 event names accumulated for intent calc
-    private var cartSkus: [String] = []      // SKUs in cart (from add_to_cart events)
+    private var cartSkus: Set<String> = []   // SKU membership in the current cart
 
     private var timer: Timer?
     private let queue = DispatchQueue(label: "io.cypien.sdk.processors", qos: .utility)
@@ -51,92 +57,121 @@ internal final class ProcessorManager {
 
     // MARK: - Event registration (called by ConversionManager)
 
-    func registerEvent(_ eventName: String, sku: String? = nil) {
-        queue.async { [weak self] in
-            self?.firedEvents.append(eventName)
-            // Track cart SKUs for abandonment risk
-            if eventName == "add_to_cart", let sku = sku {
-                self?.cartSkus.append(sku)
+    func registerEvent(_ eventName: String, skus: [String] = []) {
+        queue.sync {
+            firedEvents.append(eventName)
+            switch eventName {
+            case "add_to_cart":
+                cartSkus.formUnion(skus)
+            case "remove_from_cart":
+                cartSkus.subtract(skus)
+            case "view_cart":
+                cartSkus = Set(skus)
+            case "purchase":
+                cartSkus.removeAll()
+            default:
+                break
             }
         }
     }
 
+    func hasFiredEvent(_ eventName: String) -> Bool {
+        queue.sync { firedEvents.contains(eventName) }
+    }
+
+    var currentCartSkus: Set<String> { queue.sync { cartSkus } }
+
     // MARK: - Full processing run
 
     func runAll() {
+        let sdk = Cypien.shared
+        guard sdk.isInitialized, let session = sdk.sessionManager?.currentSession else { return }
+        let touches = TouchTracker.shared.getTracks()
+        let scrolls = ScrollTracker.shared.getTracks()
+        let screens = sdk.screenManager?.screenHistory ?? []
+
         queue.async { [weak self] in
-            self?.process()
+            guard let message = self?.process(
+                session: session,
+                touches: touches,
+                scrolls: scrolls,
+                screens: screens
+            ) else { return }
+            DispatchQueue.global(qos: .utility).async {
+                Cypien.shared.log("[ProcessorManager] \(message)")
+            }
         }
     }
 
-    private func process() {
-        guard let sdk = Optional(Cypien.shared), sdk.isInitialized else { return }
-        guard let session = sdk.sessionManager?.currentSession else { return }
-
-        // Gather raw data
-        let allTouches = TouchTracker.shared.getTracks()
-        let allScrolls = ScrollTracker.shared.getTracks()
-        let allScreens = sdk.screenManager?.screenHistory ?? []
-
+    private func process(
+        session: CypienUserSession,
+        touches: [CypienTouchTrack],
+        scrolls: [CypienScrollTrack],
+        screens: [CypienScreenTrack]
+    ) -> String {
         // ── Touch move aggregation ──────────────────────────────────────────
-        let aggregatedTouches = TouchMoveProcessor.process(allTouches, method: .adaptive)
+        let aggregatedTouches = TouchMoveProcessor.process(touches, method: .adaptive)
 
         // ── Segment scoring ─────────────────────────────────────────────────
-        if let existing = latestSegment {
+        if let existing = storedSegment {
             // Incremental update (EMA) — mirror of updateSegmentScore
-            latestSegment = SegmentProcessor.update(
+            storedSegment = SegmentProcessor.update(
                 current: existing,
-                screens: allScreens,
+                screens: screens,
                 touches: aggregatedTouches,
-                scrolls: allScrolls,
+                scrolls: scrolls,
                 sessionStartTime: session.sessionStart
             )
         } else {
-            latestSegment = SegmentProcessor.process(
-                screens: allScreens,
+            storedSegment = SegmentProcessor.process(
+                screens: screens,
                 touches: aggregatedTouches,
-                scrolls: allScrolls,
+                scrolls: scrolls,
                 sessionStartTime: session.sessionStart
             )
         }
 
         // ── Pattern scoring ─────────────────────────────────────────────────
-        latestPattern = PatternProcessor.process(aggregatedTouches)
+        storedPattern = PatternProcessor.process(aggregatedTouches)
 
         // ── Bounce risk ─────────────────────────────────────────────────────
-        latestBounceRisk = BounceRiskCalculator.calculate(screens: allScreens)
+        storedBounceRisk = BounceRiskCalculator.calculate(screens: screens)
 
         // ── Conversion intent ────────────────────────────────────────────────
-        latestConversionIntent = ConversionIntentCalculator.calculate(
-            screens: allScreens,
+        storedConversionIntent = ConversionIntentCalculator.calculate(
+            screens: screens,
             events: firedEvents
         )
 
         // ── Cart abandonment risk ────────────────────────────────────────────
         let hasPurchase = firedEvents.contains("purchase")
-        let cartScreenTimeMs = allScreens
+        let cartScreenTimeMs = screens
             .filter { $0.screenType == .cart }
             .compactMap { $0.sessionTimeMS }
             .reduce(0, +)
-        latestCartAbdomen = CartAbandonmentCalculator.calculate(
-            cartSkus: cartSkus,
+        storedCartAbdomen = CartAbandonmentCalculator.calculate(
+            cartSkus: Array(cartSkus),
             hasPurchase: hasPurchase,
             cartScreenTimeMs: cartScreenTimeMs
         )
 
-        log("Processed: segment=\(latestSegment?.dominantSegment.rawValue ?? "—") pattern=\(latestPattern?.dominantPattern.rawValue ?? "—") bounce=\(String(format: "%.2f", latestBounceRisk)) intent=\(String(format: "%.2f", latestConversionIntent)) cart=\(String(format: "%.2f", latestCartAbdomen))")
+        return "Processed: segment=\(storedSegment?.dominantSegment.rawValue ?? "—") pattern=\(storedPattern?.dominantPattern.rawValue ?? "—") bounce=\(String(format: "%.2f", storedBounceRisk)) intent=\(String(format: "%.2f", storedConversionIntent)) cart=\(String(format: "%.2f", storedCartAbdomen))"
     }
 
     // MARK: - Payload dict (merged into every emit payload)
 
     func analyticsPayload() -> [String: Any] {
+        queue.sync { analyticsPayloadLocked() }
+    }
+
+    private func analyticsPayloadLocked() -> [String: Any] {
         var dict: [String: Any] = [
-            "bounce_risk": latestBounceRisk,
-            "conversion_intent": latestConversionIntent,
-            "cart_abdomen": latestCartAbdomen,
+            "bounce_risk": storedBounceRisk,
+            "conversion_intent": storedConversionIntent,
+            "cart_abdomen": storedCartAbdomen,
         ]
 
-        if let seg = latestSegment {
+        if let seg = storedSegment {
             dict["segment"] = [
                 "dominant": seg.dominantSegment.rawValue,
                 "detail_oriented": seg.detailOriented,
@@ -146,7 +181,7 @@ internal final class ProcessorManager {
             ]
         }
 
-        if let pat = latestPattern {
+        if let pat = storedPattern {
             dict["pattern"] = [
                 "dominant":      pat.dominantPattern.rawValue,
                 "f_pattern":     pat.fPattern,
@@ -166,30 +201,34 @@ internal final class ProcessorManager {
 
     /// Segment scores in calculation engine `TrackEventDto.segmentScores` format.
     func segmentPayload() -> [String: Any]? {
-        guard let seg = latestSegment else { return nil }
-        return [
-            "QUICK_SCANNER": seg.quickScanner,
-            "SIMPLE_VISITOR": seg.simpleVisitor,
-            "DETAIL_ORIENTED": seg.detailOriented,
-            "dominant_segment": seg.dominantSegment.rawValue,
-            "confidence": seg.confidence,
-            "count": seg.count
-        ]
+        queue.sync {
+            guard let seg = storedSegment else { return nil }
+            return [
+                "QUICK_SCANNER": seg.quickScanner,
+                "SIMPLE_VISITOR": seg.simpleVisitor,
+                "DETAIL_ORIENTED": seg.detailOriented,
+                "dominant_segment": seg.dominantSegment.rawValue,
+                "confidence": seg.confidence,
+                "count": seg.count
+            ]
+        }
     }
 
     /// Pattern scores in calculation engine `TrackEventDto.patternScores` format.
     func patternPayload() -> [String: Any]? {
-        guard let pat = latestPattern else { return nil }
-        return [
-            "F_PATTERN": pat.fPattern,
-            "Z_PATTERN": pat.zPattern,
-            "LAYER_CAKE_PATTERN": pat.layerCakePattern,
-            "SPOTTED_PATTERN": pat.spottedPattern,
-            "MARKING_PATTERN": pat.markingPattern,
-            "BYPASSING_PATTERN": pat.bypassingPattern,
-            "dominant_pattern": pat.dominantPattern.rawValue,
-            "confidence": pat.confidence
-        ]
+        queue.sync {
+            guard let pat = storedPattern else { return nil }
+            return [
+                "F_PATTERN": pat.fPattern,
+                "Z_PATTERN": pat.zPattern,
+                "LAYER_CAKE_PATTERN": pat.layerCakePattern,
+                "SPOTTED_PATTERN": pat.spottedPattern,
+                "MARKING_PATTERN": pat.markingPattern,
+                "BYPASSING_PATTERN": pat.bypassingPattern,
+                "dominant_pattern": pat.dominantPattern.rawValue,
+                "confidence": pat.confidence
+            ]
+        }
     }
 
     // MARK: - Segment Override (Phase 4 — UTM override)
@@ -201,27 +240,33 @@ internal final class ProcessorManager {
             Cypien.shared.log("[ProcessorManager] Unknown segment override: \(segment)")
             return
         }
-        let current = latestSegment
-        latestSegment = CypienSegmentData(
-            detailOriented: current?.detailOriented ?? 0,
-            quickScanner: current?.quickScanner ?? 0,
-            simpleVisitor: current?.simpleVisitor ?? 0,
-            count: max(current?.count ?? 1, 1),
-            confidence: 1.0,
-            dominantSegment: segType
-        )
+        queue.sync {
+            let current = storedSegment
+            storedSegment = CypienSegmentData(
+                detailOriented: current?.detailOriented ?? 0,
+                quickScanner: current?.quickScanner ?? 0,
+                simpleVisitor: current?.simpleVisitor ?? 0,
+                count: max(current?.count ?? 1, 1),
+                confidence: 1.0,
+                dominantSegment: segType,
+                overrideSegment: segType,
+                overrideEnd: nil
+            )
+        }
         Cypien.shared.log("[ProcessorManager] Segment overridden to: \(segment)")
     }
 
     // MARK: - Session reset
 
     func resetForNewSession() {
-        queue.async { [weak self] in
-            self?.latestSegment = nil
-            self?.latestPattern = nil
-            self?.latestBounceRisk = 0.0
-            self?.latestConversionIntent = 0.0
-            self?.firedEvents.removeAll()
+        queue.sync {
+            storedSegment = nil
+            storedPattern = nil
+            storedBounceRisk = 0.0
+            storedConversionIntent = 0.0
+            storedCartAbdomen = 0.1
+            firedEvents.removeAll()
+            cartSkus.removeAll()
         }
     }
 

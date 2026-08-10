@@ -88,6 +88,7 @@ internal final class TouchTracker {
         record(touch: touch, touchType: .touchTap)
         // Taps update engagement time — mirror of click handler in mouseManager.ts
         Cypien.shared.sessionManager?.updateEngagementTime()
+        Cypien.shared.triggerManager?.reevaluate()
     }
 
     // MARK: - Build and store track
@@ -150,13 +151,16 @@ internal final class TouchTracker {
     /// Number of rage taps detected in this session.
     /// Rage tap = 3+ taps in the same area within 1 second.
     var rageTapCount: Int {
-        lock.lock(); defer { lock.unlock() }
+        Self.rageTapCount(in: getTracks())
+    }
+
+    static func rageTapCount(in tracks: [CypienTouchTrack]) -> Int {
         let taps = tracks.filter { $0.type == .touchTap }
         guard taps.count >= 3 else { return 0 }
 
         var count = 0
         for i in 2..<taps.count {
-            let t0 = taps[i - 2], t1 = taps[i - 1], t2 = taps[i]
+            let t0 = taps[i - 2], t2 = taps[i]
             let timeWindow = t2.timestamp - t0.timestamp
             let dx = abs(t2.x - t0.x), dy = abs(t2.y - t0.y)
             if timeWindow <= 1000 && dx < 60 && dy < 60 {

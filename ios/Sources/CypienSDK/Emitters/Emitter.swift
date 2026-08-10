@@ -20,6 +20,7 @@ internal final class Emitter {
     private var timer: Timer?
     private let config: CypienConfig
     private let storage: StorageProvider
+    private let enqueueObserver: (([String: Any]) -> Void)?
 
     private lazy var session: URLSession = {
         let cfg = URLSessionConfiguration.default
@@ -68,9 +69,14 @@ internal final class Emitter {
 
     // MARK: - Init
 
-    init(config: CypienConfig, storage: StorageProvider) {
+    init(
+        config: CypienConfig,
+        storage: StorageProvider,
+        enqueueObserver: (([String: Any]) -> Void)? = nil
+    ) {
         self.config = config
         self.storage = storage
+        self.enqueueObserver = enqueueObserver
     }
 
     // MARK: - Timer
@@ -99,6 +105,7 @@ internal final class Emitter {
         bufferLock.lock()
         buffer.append(event)
         bufferLock.unlock()
+        enqueueObserver?(event)
     }
 
     // MARK: - Tier 1: Immediate

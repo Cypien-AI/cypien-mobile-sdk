@@ -35,6 +35,8 @@ internal final class ConversionManager {
     private let sessionManager: SessionManager
     private let screenManager: ScreenManager
     private let emitter: Emitter
+    private let settingsProvider: () -> CypienWorkspaceSettings
+    private let onEventRegistered: () -> Void
 
     // MARK: - Init
 
@@ -43,13 +45,17 @@ internal final class ConversionManager {
         storage: StorageProvider,
         sessionManager: SessionManager,
         screenManager: ScreenManager,
-        emitter: Emitter
+        emitter: Emitter,
+        settingsProvider: @escaping () -> CypienWorkspaceSettings,
+        onEventRegistered: @escaping () -> Void
     ) {
         self.config = config
         self.storage = storage
         self.sessionManager = sessionManager
         self.screenManager = screenManager
         self.emitter = emitter
+        self.settingsProvider = settingsProvider
+        self.onEventRegistered = onEventRegistered
 
         // Wire back-reference into ScreenManager
         screenManager.setConversionManager(self)
@@ -71,8 +77,6 @@ internal final class ConversionManager {
 
     /// Route an arbitrary event through the 3-tier emit system.
     func track(event: String, parameters: [String: Any]? = nil) {
-        let payload = buildPayload(event: event, parameters: parameters)
-
         // Dedup check (thread-safe via serial queue)
         let dedupeKey = "\(event):\(stableHash(parameters))"
         let isDuplicate = dedupeQueue.sync { () -> Bool in
@@ -89,9 +93,12 @@ internal final class ConversionManager {
 
         sessionManager.updateEngagementTime()
 
-        // Register event for conversion intent calculation
-        ProcessorManager.shared.registerEvent(event)
+        // Register before trigger evaluation so `eventFired` popups react immediately.
+        ProcessorManager.shared.registerEvent(event, skus: itemIds(from: parameters))
+        onEventRegistered()
 
+        // Build after engagement update so a timeout rollover uses the new session ID.
+        let payload = buildPayload(event: event, parameters: parameters)
         routeToTier(event: event, payload: payload)
     }
 
@@ -197,7 +204,7 @@ internal final class ConversionManager {
     }
 
     func trackFormSubmit(formId: String, formName: String?, fields: [String: String]?) {
-        let rule = config.workspaceSettings?.conversionSettings.forms
+        let rule = settingsProvider().conversionSettings.forms
             .first { $0.formId == formId }
 
         var params: [String: Any] = ["form_id": formId]
@@ -211,8 +218,8 @@ internal final class ConversionManager {
     }
 
     private func checkFormConversionRule(formId: String, event: String) {
-        guard config.workspaceSettings?.conversionSettings.forms
-            .contains(where: { $0.formId == formId }) == true else { return }
+        guard settingsProvider().conversionSettings.forms
+            .contains(where: { $0.formId == formId }) else { return }
         log("Form rule matched: formId=\(formId) event=\(event)")
     }
 
@@ -348,6 +355,13 @@ internal final class ConversionManager {
         if let v = item.index        { d["index"] = v }
         if let v = item.itemListName { d["item_list_name"] = v }
         return d
+    }
+
+    func itemIds(from parameters: [String: Any]?) -> [String] {
+        var ids = (parameters?["items"] as? [[String: Any]])?
+            .compactMap { $0["item_id"] as? String } ?? []
+        if let itemId = parameters?["item_id"] as? String { ids.append(itemId) }
+        return ids
     }
 
     private func stableHash(_ params: [String: Any]?) -> String {

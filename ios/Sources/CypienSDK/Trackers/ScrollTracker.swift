@@ -53,8 +53,6 @@ internal final class ScrollTracker {
         let now = Date().timeIntervalSince1970 * 1000
 
         lock.lock()
-        defer { lock.unlock() }
-
         if var existing = tracks[screenName] {
             // Update max depth — only ever increases (mirror: currentTrack.scroll_depth_percent logic)
             if depthPercent > existing.scrollDepthPercent {
@@ -94,9 +92,11 @@ internal final class ScrollTracker {
             )
             tracks[screenName] = track
         }
+        lock.unlock()
 
         // Update session engagement on scroll — mirror of sessionManager.updateEngagementTime() in scrollManager.ts
         Cypien.shared.sessionManager?.updateEngagementTime()
+        Cypien.shared.triggerManager?.reevaluate()
     }
 
     // MARK: - Scroll depth calculation
