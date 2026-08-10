@@ -3,15 +3,6 @@ package io.cypien.sdk.core
 import java.net.URL
 
 /**
- * Event emission mode — controls where Cypien SDK sends events.
- */
-enum class EmitMode {
-    DUAL,
-    GA4_ONLY,
-    BACKEND_ONLY
-}
-
-/**
  * SDK environment — determines which backend endpoints are used.
  * Mobile always fetches config at runtime (unlike web's build-time prebuild).
  */
@@ -72,10 +63,7 @@ data class CypienConfig(
     val emitInterval: Long = 15L,
 
     /** Enable network request interception. Default: false */
-    val autoInterceptNetwork: Boolean = false,
-
-    /** Event emission mode. Default: DUAL (both GA4 + backend). */
-    val emitMode: EmitMode = EmitMode.DUAL
+    val autoInterceptNetwork: Boolean = false
 ) {
     /** Backwards-compatible constructor with explicit endpointURL (String). */
     constructor(
@@ -85,8 +73,7 @@ data class CypienConfig(
         workspaceSettings: CypienWorkspaceSettings? = null,
         debugMode: Boolean = false,
         emitInterval: Long = 15L,
-        autoInterceptNetwork: Boolean = false,
-        emitMode: EmitMode = EmitMode.DUAL
+        autoInterceptNetwork: Boolean = false
     ) : this(
         workspaceId = workspaceId,
         apiKey = apiKey,
@@ -95,8 +82,7 @@ data class CypienConfig(
         workspaceSettings = workspaceSettings,
         debugMode = debugMode,
         emitInterval = emitInterval,
-        autoInterceptNetwork = autoInterceptNetwork,
-        emitMode = emitMode
+        autoInterceptNetwork = autoInterceptNetwork
     )
 
     /** Returns a copy with the given settings applied (used internally after remote fetch). */

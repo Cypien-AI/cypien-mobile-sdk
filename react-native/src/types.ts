@@ -17,7 +17,7 @@ export type CypienScreenType =
   | 'form'
   | 'other';
 
-export type CypienGA4EventType =
+export type CypienEventType =
   | 'purchase'
   | 'begin_checkout'
   | 'add_to_cart'
@@ -46,18 +46,18 @@ export interface CypienPageRule {
   path: string;
   matchType: CypienPathMatchType;
   type: CypienScreenType;
-  /** GA4 event to fire automatically on matching screen */
-  autoEvent?: CypienGA4EventType;
+  /** Event to fire automatically on matching screen */
+  autoEvent?: CypienEventType;
 }
 
 export interface CypienFormRule {
   formId: string;
-  type: CypienGA4EventType;
+  type: CypienEventType;
   trackFieldDetails?: boolean;
 }
 
 export interface CypienConversionRule {
-  event: CypienGA4EventType;
+  event: CypienEventType;
   path?: string;
   matchType?: CypienPathMatchType;
 }

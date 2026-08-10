@@ -1,17 +1,5 @@
 import Foundation
 
-/// Event emission mode — controls where Cypien SDK sends events.
-///
-/// - `dual`: Send to both Firebase GA4 and Cypien backend (default, safest)
-/// - `ga4Only`: Send only to Firebase GA4, skip backend HTTP calls.
-///   Falls back to `backendOnly` if Firebase is not available at runtime.
-/// - `backendOnly`: Send only to Cypien backend, skip Firebase GA4.
-public enum EmitMode {
-    case dual
-    case ga4Only
-    case backendOnly
-}
-
 /// SDK environment — determines which backend endpoints are used.
 /// Similar to web's build-time vs runtime: mobile always fetches config at runtime.
 public enum CypienEnvironment {
@@ -99,9 +87,6 @@ public struct CypienConfig {
     /// Enable automatic network request interception. Default: false
     public var autoInterceptNetwork: Bool
 
-    /// Event emission mode. Default: .dual (both GA4 + backend).
-    public var emitMode: EmitMode
-
     /// Optional separate base URL for workspace settings (mobile-settings endpoint).
     /// When set, the SDK fetches WorkspaceSettings from this URL instead of deriving
     /// it from endpointURL. Useful when the settings API is on a different host
@@ -122,7 +107,6 @@ public struct CypienConfig {
         debugMode: Bool = false,
         emitInterval: TimeInterval = 15.0,
         autoInterceptNetwork: Bool = false,
-        emitMode: EmitMode = .dual,
         workspaceBaseURL: URL? = nil
     ) {
         self.workspaceId = workspaceId
@@ -133,7 +117,6 @@ public struct CypienConfig {
         self.debugMode = debugMode
         self.emitInterval = emitInterval
         self.autoInterceptNetwork = autoInterceptNetwork
-        self.emitMode = emitMode
         self.workspaceBaseURL = workspaceBaseURL
     }
 
@@ -146,7 +129,6 @@ public struct CypienConfig {
         debugMode: Bool = false,
         emitInterval: TimeInterval = 15.0,
         autoInterceptNetwork: Bool = false,
-        emitMode: EmitMode = .dual,
         workspaceBaseURL: URL? = nil
     ) {
         self.workspaceId = workspaceId
@@ -157,7 +139,6 @@ public struct CypienConfig {
         self.debugMode = debugMode
         self.emitInterval = emitInterval
         self.autoInterceptNetwork = autoInterceptNetwork
-        self.emitMode = emitMode
         self.workspaceBaseURL = workspaceBaseURL
     }
 
@@ -171,7 +152,6 @@ public struct CypienConfig {
             debugMode: debugMode,
             emitInterval: emitInterval,
             autoInterceptNetwork: autoInterceptNetwork,
-            emitMode: emitMode,
             workspaceBaseURL: workspaceBaseURL
         )
         return config

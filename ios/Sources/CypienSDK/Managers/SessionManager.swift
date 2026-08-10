@@ -63,8 +63,6 @@ internal final class SessionManager {
     // MARK: - Session Creation
 
     private func createNewSessionLocked(source: CypienSessionSource) -> CypienUserSession {
-        GA4Bridge.shared.onNewSession()
-
         let now = Date().timeIntervalSince1970 * 1000
         let sessionNumber = storage.incrementAndGetSessionNumber()
 
@@ -79,8 +77,6 @@ internal final class SessionManager {
             engagementTimeMs: 0,
             lastEngagementEventTime: now,
             engagementEventCount: 0,
-            lastGA4EventTime: now,
-            ga4EventCount: 0,
             sessionNumber: sessionNumber,
             sessionStartDate: todayDateString()
         )
@@ -120,17 +116,6 @@ internal final class SessionManager {
         lock.unlock()
         if let reason = result.reason { log(reason) }
         if let created = result.created { finishNewSession(created) }
-    }
-
-    /// Call when an event is sent to the server (GA4 event tracking).
-    func updateGA4EventTracking() {
-        lock.lock(); defer { lock.unlock() }
-        guard var session = storedSession else { return }
-        let now = Date().timeIntervalSince1970 * 1000
-        session.lastGA4EventTime = now
-        session.ga4EventCount += 1
-        storedSession = session
-        storage.saveSession(session)
     }
 
     // MARK: - App Lifecycle (mirror visibility tracking in sessionManager.ts)

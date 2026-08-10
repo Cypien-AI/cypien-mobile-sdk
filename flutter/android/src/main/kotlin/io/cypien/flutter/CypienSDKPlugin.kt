@@ -273,7 +273,7 @@ class CypienSDKPlugin : FlutterPlugin, MethodCallHandler {
         val formsRaw = convMap["forms"] as? List<Map<String, Any?>> ?: emptyList()
         val forms = formsRaw.mapNotNull { f ->
             val formId = f["formId"] as? String ?: return@mapNotNull null
-            val type   = parseGA4EventType(f["type"] as? String ?: "") ?: return@mapNotNull null
+            val type   = parseEventType(f["type"] as? String ?: "") ?: return@mapNotNull null
             CypienFormConversionRule(type = type, formId = formId,
                 name = f["name"] as? String,
                 trackFieldDetails = f["trackFieldDetails"] as? Boolean ?: false)
@@ -281,7 +281,7 @@ class CypienSDKPlugin : FlutterPlugin, MethodCallHandler {
 
         val convEventsRaw = convMap["conversionEvents"] as? List<Map<String, Any?>> ?: emptyList()
         val screens = convEventsRaw.mapNotNull { c ->
-            val type = parseGA4EventType(c["event"] as? String ?: "") ?: return@mapNotNull null
+            val type = parseEventType(c["event"] as? String ?: "") ?: return@mapNotNull null
             val path = c["path"] as? String ?: return@mapNotNull null
             CypienScreenConversionRule(type = type, path = path,
                 matchType = parseMatchType(c["matchType"] as? String))
@@ -312,6 +312,6 @@ class CypienSDKPlugin : FlutterPlugin, MethodCallHandler {
         else       -> CypienScreenType.OTHER
     }
 
-    private fun parseGA4EventType(raw: String): CypienGA4EventType? =
-        CypienGA4EventType.values().firstOrNull { it.value == raw }
+    private fun parseEventType(raw: String): CypienEventType? =
+        CypienEventType.values().firstOrNull { it.value == raw }
 }

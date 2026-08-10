@@ -5,8 +5,7 @@ Pod::Spec.new do |s|
   s.description      = <<-DESC
     Cypien mobile SDK for iOS. Enables personalized product descriptions,
     product images, A/B testing, dynamic content, interest-based targeting,
-    and GA4 analytics integration. Firebase Analytics is optional — the SDK
-    detects it at runtime via reflection.
+    and backend analytics.
   DESC
 
   s.homepage         = 'https://github.com/Cypien-AI/cypien-mobile-sdk'
@@ -26,5 +25,5 @@ Pod::Spec.new do |s|
   }
 
   s.frameworks      = 'Foundation', 'UIKit', 'Network'
-  s.weak_frameworks = 'SwiftUI', 'FirebaseCore', 'FirebaseAnalytics'
+  s.weak_frameworks = 'SwiftUI'
 end

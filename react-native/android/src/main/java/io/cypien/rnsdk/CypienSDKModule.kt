@@ -366,7 +366,7 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
             for (i in 0 until formsArr.size()) {
                 val f = formsArr.getMap(i) ?: continue
                 val formId = f.getString("formId") ?: continue
-                val type   = parseGA4EventType(f.getString("type") ?: "") ?: continue
+                val type   = parseEventType(f.getString("type") ?: "") ?: continue
                 val trackFields = if (f.hasKey("trackFieldDetails")) f.getBoolean("trackFieldDetails") else false
                 forms += CypienFormConversionRule(type = type, formId = formId,
                     name = f.getString("name"), trackFieldDetails = trackFields)
@@ -378,7 +378,7 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
         if (convEventsArr != null) {
             for (i in 0 until convEventsArr.size()) {
                 val c = convEventsArr.getMap(i) ?: continue
-                val event = parseGA4EventType(c.getString("event") ?: "") ?: continue
+                val event = parseEventType(c.getString("event") ?: "") ?: continue
                 val path  = c.getString("path") ?: continue
                 screens += CypienScreenConversionRule(type = event, path = path,
                     matchType = parseMatchType(c.getString("matchType")))
@@ -410,6 +410,6 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
         else       -> CypienScreenType.OTHER
     }
 
-    private fun parseGA4EventType(raw: String): CypienGA4EventType? =
-        CypienGA4EventType.values().firstOrNull { it.value == raw }
+    private fun parseEventType(raw: String): CypienEventType? =
+        CypienEventType.values().firstOrNull { it.value == raw }
 }

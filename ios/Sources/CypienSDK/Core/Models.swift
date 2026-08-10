@@ -64,14 +64,10 @@ public struct CypienUserSession: Codable {
     public let timeZone: String?
     public var lastActivityTime: TimeInterval
 
-    // GA4-style engagement tracking
+    // Engagement tracking
     public var engagementTimeMs: Double
     public var lastEngagementEventTime: TimeInterval
     public var engagementEventCount: Int
-
-    // GA4 event tracking
-    public var lastGA4EventTime: TimeInterval
-    public var ga4EventCount: Int
 
     // Session metadata
     public var sessionNumber: Int
@@ -221,7 +217,7 @@ public enum CypienPattern: String, Codable {
 // Mirror of `ConversionTrack` in interfaces.ts
 
 public struct CypienConversionTrack: Codable {
-    public let conversionType: CypienGA4EventType
+    public let conversionType: CypienEventType
     public let conversionName: String
     public let productId: String?
     public let quantity: Int?
@@ -230,7 +226,7 @@ public struct CypienConversionTrack: Codable {
 }
 
 // MARK: - E-Commerce Items
-// Mirror of GA4 item structure used in conversionManager.ts
+// Standard commerce item structure used in conversionManager.ts
 
 public struct CypienItem: Codable {
     public let itemId: String

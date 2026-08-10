@@ -1,5 +1,6 @@
 package io.cypien.sdk.trackers
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import io.cypien.sdk.core.CypienSDK
@@ -31,6 +32,7 @@ object ErrorTracker {
         }
     }
 
+    @SuppressLint("ApplySharedPref")
     private fun saveCrash(ctx: Context, throwable: Throwable) {
         val prefs = crashPrefs(ctx)
         val stack = throwable.stackTrace.take(10).joinToString("\n") { it.toString() }

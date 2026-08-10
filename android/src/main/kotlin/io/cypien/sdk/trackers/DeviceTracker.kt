@@ -58,8 +58,10 @@ internal object DeviceTracker {
             appVersion    = pi?.versionName ?: "unknown",
             buildNumber   = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
                 pi?.longVersionCode?.toString() ?: "0"
-            else
-                @Suppress("DEPRECATION") pi?.versionCode?.toString() ?: "0",
+            else {
+                @Suppress("DEPRECATION")
+                pi?.versionCode?.toString() ?: "0"
+            },
             screenWidth   = dm.widthPixels,
             screenHeight  = dm.heightPixels,
             screenDensity = dm.density,
@@ -77,12 +79,22 @@ internal object DeviceTracker {
 
     private fun getNetworkType(ctx: Context): CypienNetworkType {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val network = cm.activeNetwork ?: return CypienNetworkType.NONE
-        val caps    = cm.getNetworkCapabilities(network) ?: return CypienNetworkType.NONE
-        return when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)     -> CypienNetworkType.WIFI
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> CypienNetworkType.CELLULAR
-            else -> CypienNetworkType.UNKNOWN
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val network = cm.activeNetwork ?: return CypienNetworkType.NONE
+            val caps = cm.getNetworkCapabilities(network) ?: return CypienNetworkType.NONE
+            when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> CypienNetworkType.WIFI
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> CypienNetworkType.CELLULAR
+                else -> CypienNetworkType.UNKNOWN
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            when (cm.activeNetworkInfo?.type) {
+                ConnectivityManager.TYPE_WIFI -> CypienNetworkType.WIFI
+                ConnectivityManager.TYPE_MOBILE -> CypienNetworkType.CELLULAR
+                null -> CypienNetworkType.NONE
+                else -> CypienNetworkType.UNKNOWN
+            }
         }
     }
 }

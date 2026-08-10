@@ -106,7 +106,7 @@ internal final class InterestManager {
     // MARK: - Effective Interest (override > normal)
 
     /// Returns the active interest — override if valid, otherwise backend interest.
-    /// This is what other managers should use (ContentManager, GA4Bridge, Emitter).
+    /// This is what other managers should use (ContentManager, Emitter).
     var effectiveInterest: String? {
         if let override = overrideInterest,
            let expiry = overrideExpiry,

@@ -258,7 +258,7 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
         let screensRaw = convDict["conversionEvents"] as? [[String: Any]] ?? []
         let screens: [CypienScreenConversionRule] = screensRaw.compactMap { c in
             guard let rawType = c["event"] as? String,
-                  let eventType = CypienGA4EventType(rawValue: rawType),
+                  let eventType = CypienEventType(rawValue: rawType),
                   let path = c["path"] as? String else { return nil }
             return CypienScreenConversionRule(type: eventType, path: path,
                                               matchType: parseMatchType(c["matchType"] as? String))
@@ -268,7 +268,7 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
         let forms: [CypienFormConversionRule] = formsRaw.compactMap { f in
             guard let formId = f["formId"] as? String,
                   let rawType = f["type"] as? String,
-                  let eventType = CypienGA4EventType(rawValue: rawType) else { return nil }
+                  let eventType = CypienEventType(rawValue: rawType) else { return nil }
             return CypienFormConversionRule(type: eventType, formId: formId,
                                             name: f["name"] as? String,
                                             trackFieldDetails: f["trackFieldDetails"] as? Bool ?? false)

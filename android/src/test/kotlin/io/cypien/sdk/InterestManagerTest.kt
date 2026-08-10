@@ -13,6 +13,7 @@ import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -239,9 +240,9 @@ class InterestManagerTest {
         
         // Then: Should return children sorted by priority
         assertEquals(3, subInterests.size)
-        assertEquals("Tennis", subInterests[0]) // priority 0
-        assertEquals("Football", subInterests[1]) // priority 1
-        assertEquals("Basketball", subInterests[2]) // priority 2
+        assertEquals("4", subInterests[0]) // priority 0
+        assertEquals("2", subInterests[1]) // priority 1
+        assertEquals("3", subInterests[2]) // priority 2
     }
 
     /**

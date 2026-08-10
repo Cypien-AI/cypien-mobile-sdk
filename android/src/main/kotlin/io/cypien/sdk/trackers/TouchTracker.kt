@@ -113,11 +113,12 @@ object TouchTracker {
         )
 
         // Drop oldest MOVE events when cap is reached (bulk removal to amortize cost)
-        if (type == CypienTouchType.TOUCH_MOVE && tracks.size >= MAX_MOVES) {
-            val overflow = tracks.size - MAX_MOVES + 1
-            val iter = tracks.iterator()
-            var removed = 0
-            while (iter.hasNext() && removed < overflow) { iter.next(); iter.remove(); removed++ }
+        if (type == CypienTouchType.TOUCH_MOVE) {
+            var overflow = tracks.count { it.type == CypienTouchType.TOUCH_MOVE } - MAX_MOVES + 1
+            for (existing in tracks) {
+                if (overflow <= 0) break
+                if (existing.type == CypienTouchType.TOUCH_MOVE && tracks.remove(existing)) overflow--
+            }
         }
         tracks.add(track)
     }
@@ -127,7 +128,9 @@ object TouchTracker {
     fun getTracks(): List<CypienTouchTrack> = tracks.toList()
 
     fun clearTracks(upTo: Long) {
-        tracks.removeIf { it.timestamp <= upTo }
+        for (track in tracks) {
+            if (track.timestamp <= upTo) tracks.remove(track)
+        }
     }
 
     fun clearAll() = tracks.clear()

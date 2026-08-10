@@ -16,7 +16,7 @@ public struct CypienWorkspaceSettings {
     /// Screen type rules — determines what type a screen is based on its path/name
     public let pageSettings: CypienWorkspacePageSettings
 
-    /// Conversion rules — auto-fires GA4 events when screens/elements/forms/network match
+    /// Conversion rules — auto-fires events when screens/elements/forms/network match
     public let conversionSettings: CypienWorkspaceConversionSettings
 
     /// Remote-controlled SDK behavior settings — tunable from dashboard
@@ -60,7 +60,7 @@ public struct CypienWorkspaceSettings {
     public let cypienProductUrls: [String]
 
     /// Workspace space/domain string (e.g. "brand.com") — returned from mobile-settings endpoint.
-    /// Used as the `cypien_workspace` Firebase user property (mirrors web SDK).
+    /// Included with emitted backend events.
     public let workspaceSpace: String?
 
     public init(
@@ -114,9 +114,6 @@ public struct CypienWorkspaceSettings {
 /// This eliminates the need for app updates when changing SDK behavior.
 public struct CypienSDKSettings {
 
-    /// Event emission mode: "dual", "ga4_only", "backend_only". Overrides CypienConfig.emitMode
-    public let emitMode: String?
-
     /// Periodic emit interval in seconds. Overrides CypienConfig.emitInterval
     public let emitInterval: TimeInterval?
 
@@ -135,9 +132,6 @@ public struct CypienSDKSettings {
     /// Conversion intent thresholds (0.0 - 1.0)
     public let intentThresholds: CypienThresholds
 
-    /// GA4 custom parameters to send. Add new params without SDK update
-    public let ga4CustomParams: [String]
-
     /// Site search URL parameter names (web SDK)
     public let searchParams: [String]
 
@@ -148,26 +142,22 @@ public struct CypienSDKSettings {
     public let processorInterval: TimeInterval
 
     public init(
-        emitMode: String? = nil,
         emitInterval: TimeInterval? = nil,
         enabledTrackers: CypienTrackerConfig = CypienTrackerConfig(),
         segmentConfig: CypienSegmentConfig = CypienSegmentConfig(),
         patternConfig: CypienPatternConfig = CypienPatternConfig(),
         bounceRiskThresholds: CypienThresholds = CypienThresholds(low: 0.4, high: 0.7),
         intentThresholds: CypienThresholds = CypienThresholds(low: 0.3, high: 0.6),
-        ga4CustomParams: [String] = ["cypien_active", "cypien_segment", "cypien_intent", "cypien_pattern", "cypien_bounce_risk", "cypien_user_id", "cypien_interest", "cypien_variant"],
         searchParams: [String] = ["q", "query", "search", "keyword", "search_term", "k", "s", "term"],
         maxTouchMoveEvents: Int = 2000,
         processorInterval: TimeInterval = 30.0
     ) {
-        self.emitMode = emitMode
         self.emitInterval = emitInterval
         self.enabledTrackers = enabledTrackers
         self.segmentConfig = segmentConfig
         self.patternConfig = patternConfig
         self.bounceRiskThresholds = bounceRiskThresholds
         self.intentThresholds = intentThresholds
-        self.ga4CustomParams = ga4CustomParams
         self.searchParams = searchParams
         self.maxTouchMoveEvents = maxTouchMoveEvents
         self.processorInterval = processorInterval
@@ -292,16 +282,16 @@ public enum CypienScreenType: String, Codable {
 /// Mirror of `WorkspaceConversionSettings` in interfaces.ts — adapted for mobile.
 public struct CypienWorkspaceConversionSettings {
 
-    /// Auto-fire a GA4 event when a screen with matching path is shown
+    /// Auto-fire an event when a screen with matching path is shown
     public let screens: [CypienScreenConversionRule]
 
-    /// Auto-fire a GA4 event when a UI element with matching accessibilityIdentifier is tapped
+    /// Auto-fire an event when a UI element with matching accessibilityIdentifier is tapped
     public let elements: [CypienElementConversionRule]
 
-    /// Auto-fire a GA4 event when a form with matching identifier is submitted
+    /// Auto-fire an event when a form with matching identifier is submitted
     public let forms: [CypienFormConversionRule]
 
-    /// Auto-fire a GA4 event when a network request URL matches a pattern
+    /// Auto-fire an event when a network request URL matches a pattern
     public let networkPatterns: [CypienNetworkConversionRule]
 
     public init(
@@ -319,11 +309,11 @@ public struct CypienWorkspaceConversionSettings {
 
 /// Mirror of `WorkspaceConversionSettings.pages[n]`
 public struct CypienScreenConversionRule {
-    public let type: CypienGA4EventType
+    public let type: CypienEventType
     public let path: String
     public let matchType: CypienPathMatchType
 
-    public init(type: CypienGA4EventType, path: String, matchType: CypienPathMatchType = .contains) {
+    public init(type: CypienEventType, path: String, matchType: CypienPathMatchType = .contains) {
         self.type = type
         self.path = path
         self.matchType = matchType
@@ -332,10 +322,10 @@ public struct CypienScreenConversionRule {
 
 /// Mirror of `WorkspaceConversionSettings.buttons[n]` — uses accessibilityIdentifier instead of xPath
 public struct CypienElementConversionRule {
-    public let type: CypienGA4EventType
+    public let type: CypienEventType
     public let elementId: String       // accessibilityIdentifier / tag
 
-    public init(type: CypienGA4EventType, elementId: String) {
+    public init(type: CypienEventType, elementId: String) {
         self.type = type
         self.elementId = elementId
     }
@@ -343,13 +333,13 @@ public struct CypienElementConversionRule {
 
 /// Mirror of `WorkspaceConversionSettings.forms[n]`
 public struct CypienFormConversionRule {
-    public let type: CypienGA4EventType
+    public let type: CypienEventType
     public let formId: String
     public let name: String?
     public let trackFieldDetails: Bool
 
     public init(
-        type: CypienGA4EventType,
+        type: CypienEventType,
         formId: String,
         name: String? = nil,
         trackFieldDetails: Bool = false
@@ -363,19 +353,19 @@ public struct CypienFormConversionRule {
 
 /// Mirror of `WorkspaceConversionSettings.fetchs[n]`
 public struct CypienNetworkConversionRule {
-    public let type: CypienGA4EventType?
+    public let type: CypienEventType?
     public let urlPattern: String      // substring or regex pattern to match request URL
 
-    public init(type: CypienGA4EventType? = nil, urlPattern: String) {
+    public init(type: CypienEventType? = nil, urlPattern: String) {
         self.type = type
         self.urlPattern = urlPattern
     }
 }
 
-// MARK: - GA4 Event Types
+// MARK: - Standard Event Types
 
-/// Mirror of `GA4ConversionTypes` in interfaces.ts
-public enum CypienGA4EventType: String, Codable {
+/// Standard event names accepted by workspace conversion rules.
+public enum CypienEventType: String, Codable {
     // Page / screen
     case page_view
     // E-commerce

@@ -28,7 +28,7 @@ internal final class ProcessorManager {
     var latestConversionIntent: Double { queue.sync { storedConversionIntent } }
     var latestCartAbdomen: Double { queue.sync { storedCartAbdomen } }
 
-    private var firedEvents: [String] = []   // GA4 event names accumulated for intent calc
+    private var firedEvents: [String] = []   // event names accumulated for intent calculation
     private var cartSkus: Set<String> = []   // SKU membership in the current cart
 
     private var timer: Timer?

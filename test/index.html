@@ -75,16 +75,6 @@
   <!-- SOL: Butonlar -->
   <div class="col-left">
 
-    <div class="card" style="border-color: #f78166;">
-      <div class="card-header">
-        <h2>GA4 Event Simülasyonu</h2>
-        <div><span class="badge" style="background:#e3b341;color:#000">SIM</span> <span class="endpoint">Firebase → Calculation-Engine fallback</span></div>
-      </div>
-      <p style="font-size:11px;color:#8b949e;margin-bottom:10px;">SDK'nın Firebase'e göndereceği event'leri simüle eder. Firebase yoksa aynı veri calculation-engine'e gider.</p>
-      <button class="send" style="background:#e3b341;color:#000" onclick="simulateGA4(this)">Simulate GA4 Events</button>
-      <div id="status-ga4sim" class="status"></div>
-    </div>
-
     <div class="card">
       <div class="card-header">
         <h2>Mobile Settings</h2>
@@ -283,7 +273,7 @@ function seedConfig(btn) {
           { path: "/", matchType: "exact", type: "home" }
         ]
       },
-      // Conversion settings — GA4 event'leri
+      // Conversion settings
       conversionSettings: {
         screens: [
           { event: "view_item", path: "/product", matchType: "contains" },
@@ -457,7 +447,6 @@ function seedConfig(btn) {
       },
       // SDK settings — remote config
       sdkSettings: {
-        emitMode: "dual",
         emitInterval: 15
       },
       // Module toggles
@@ -482,161 +471,6 @@ function seedConfig(btn) {
 
 // Ornek config — core prebuild.script.service.ts prepareWorkspaceData() formatiyla uyumlu
 
-
-// ── GA4 Simulation — mirrors iOS GA4Bridge.buildGA4Params() ──────────────────
-
-function mapIntent(value) {
-  const v = parseFloat(value);
-  if (isNaN(v)) return 'low';
-  if (v >= 0.7) return 'high';
-  if (v >= 0.4) return 'medium';
-  return 'low';
-}
-
-function mapBounceRisk(value) {
-  const v = parseFloat(value);
-  if (isNaN(v)) return 'low';
-  if (v >= 0.7) return 'high';
-  if (v >= 0.4) return 'medium';
-  return 'low';
-}
-
-function buildGA4Params(payload, interest, subInterests, interestHierarchy) {
-  const params = { cypien_active: 'true' };
-
-  // cypien_workspace
-  params.cypien_workspace = getWorkspace();
-
-  // cypien_segment
-  const seg = payload.segmentScores?.dominant_segment;
-  if (seg) params.cypien_segment = seg;
-
-  // cypien_intent
-  params.cypien_intent = mapIntent(payload.conversionIntent);
-
-  // cypien_pattern
-  const pat = payload.patternScores?.dominant_pattern;
-  if (pat) params.cypien_pattern = pat;
-
-  // cypien_bounce_risk
-  params.cypien_bounce_risk = mapBounceRisk(payload.bounceRisk);
-
-  // cypien_user_id
-  if (payload.userId) params.cypien_user_id = payload.userId;
-
-  // cypien_interest
-  const eff = interest || payload.interest;
-  if (eff && eff !== '-1') {
-    params.cypien_interest = eff;
-    // cypien_interest_name
-    if (interestHierarchy?.interests) {
-      const entry = interestHierarchy.interests.find(
-        n => String(n.secondId) === String(eff) || String(n.id) === String(eff)
-      );
-      if (entry?.name) params.cypien_interest_name = entry.name;
-    }
-  }
-
-  // cypien_sub_interests
-  if (subInterests?.length) params.cypien_sub_interests = subInterests.join(',');
-
-  // cypien_variant
-  const variants = payload.cyVariant;
-  if (variants?.length) {
-    const v = variants[0];
-    params.cypien_variant = `${v.experiment_id}:${v.variant_id}`;
-  }
-
-  return params;
-}
-
-async function simulateGA4(btn) {
-  btn.classList.add('loading');
-  setStatus('status-ga4sim', true, 'Simulating...');
-
-  try {
-    // 1. Fetch workspace config (interest hierarchy)
-    const cfgRes = await fetch(`${getBase()}/workspace/mobile-settings?workspace_id=${getWorkspace()}`);
-    const cfg = await cfgRes.json();
-    const interestHierarchy = cfg?.data?.interestHierarchy || null;
-
-    // 2. Build same payload as trackEvent('ios')
-    const now = Date.now();
-    const sid = getSessionId();
-    const sessionStart = now - 713811;
-    const pageStart = now - 15203;
-    const screen = document.getElementById('ios-screen').value;
-    const paths = screen.split('/').filter(Boolean);
-    const pageType = paths[0] === 'products' ? 'PRODUCT' : paths[0] === 'collections' ? 'COLLECTION' : 'HOME';
-
-    const payload = {
-      workspaceId: parseInt(getWorkspace()),
-      platform: 'ios',
-      userId: getUserId(),
-      sessionId: sid,
-      interest: '4102',  // gerçek interest ID (workspace 51)
-      bounceRisk: 0.72,
-      conversionIntent: 0.65,
-      segmentScores: { dominant_segment: 'SIMPLE_VISITOR', confidence: 0.81, count: 159 },
-      patternScores: { dominant_pattern: 'SPOTTED_PATTERN', confidence: 0.19 },
-      cyVariant: [
-        { experiment_id: 'ab-desc-fashion', variant_id: 'variant' }
-      ],
-      conversionData: [
-        { conversion_type: 'first_visit',   conversion_name: 'First Visit',   extraData: { page_location: 'mobile://com.test.ios' + screen } },
-        { conversion_type: 'session_start', conversion_name: 'Session Start', extraData: { page_location: 'mobile://com.test.ios' + screen } },
-        { conversion_type: 'page_view',     conversion_name: 'Page View',     extraData: { page_location: 'mobile://com.test.ios' + screen, page_type: pageType, page_path: screen } },
-        ...(pageType === 'PRODUCT' ? [{ conversion_type: 'view_item', conversion_name: 'Product View', extraData: { currency: 'TRY', value: 299.90 } }] : [])
-      ]
-    };
-
-    // 3. Simulate GA4Bridge — build params for each event
-    // Use interest from payload, simulate sub-interests from hierarchy
-    const interest = payload.interest;
-    const subInterests = interestHierarchy?.interests
-      ?.filter(n => n.parentId === interest || n.parentId === String(interest))
-      ?.map(n => n.secondId || n.id) || [];
-    const cypienParams = buildGA4Params(payload, interest, subInterests, interestHierarchy);
-
-    const firebaseEvents = payload.conversionData.map(conv => ({
-      eventName: conv.conversion_type,
-      params: { ...cypienParams, ...conv.extraData }
-    }));
-
-    // 4. Add session_init
-    firebaseEvents.unshift({
-      eventName: 'cypien_session_init',
-      params: { ...cypienParams, non_interaction: 'true' }
-    });
-
-    // 5. Show result
-    const result = {
-      '🔥 Firebase Events (if Firebase available)': firebaseEvents,
-      '📊 Calculation-Engine fallback (if no Firebase)': {
-        endpoint: 'POST /track',
-        note: 'Same full payload goes to backend — platform: "ios" ensures correct attribution',
-        workspaceId: payload.workspaceId,
-        platform: 'ios',
-        segment: cypienParams.cypien_segment,
-        intent: cypienParams.cypien_intent,
-        pattern: cypienParams.cypien_pattern,
-        bounceRisk: cypienParams.cypien_bounce_risk,
-        variant: cypienParams.cypien_variant || 'none'
-      },
-      '✅ 16 Custom Dimensions Coverage': Object.keys(cypienParams).map(k => `${k}: ${cypienParams[k]}`)
-    };
-
-    showResponse(result);
-    addLog('SIM', '/ga4-simulation', 200);
-    setStatus('status-ga4sim', true, `✅ ${firebaseEvents.length} events simulated, ${Object.keys(cypienParams).length} dimensions`);
-
-  } catch(err) {
-    setStatus('status-ga4sim', false, err.message);
-    showResponse({ error: err.message });
-  } finally {
-    btn.classList.remove('loading');
-  }
-}
 
 function fetchMobileSettings(btn) {
   request('GET', `/workspace/mobile-settings?workspace_id=${getWorkspace()}`, null, 'status-settings', btn);
@@ -675,8 +509,6 @@ function trackEvent(platform, btn) {
       engagement_time_ms: 199006,
       last_engagement_event_time: now - 2000,
       engagement_event_count: 547,
-      last_ga4_event_time: now - 2000,
-      ga4_event_count: 20,
       session_number: 5,
       session_start_date: new Date(sessionStart).toISOString().split('T')[0]
     },
@@ -684,13 +516,11 @@ function trackEvent(platform, btn) {
       total_duration_ms: 713811,
       engagement_time_ms: 199006,
       engagement_event_count: 547,
-      ga4_event_count: 20,
       engagement_rate_percent: 0.28,
       is_bounce: false,
       session_start_time: sessionStart,
       session_last_activity_time: now - 2000,
       session_last_engagement_time: now - 2000,
-      session_last_ga4_event_time: now - 2000,
       session_end_time_activity: now - 2000,
       session_end_time_engagement: now - 2000
     },

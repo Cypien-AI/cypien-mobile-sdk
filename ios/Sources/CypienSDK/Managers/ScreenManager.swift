@@ -2,7 +2,7 @@ import Foundation
 
 /// Resolves screen names to `CypienScreenType` and tracks screen view lifecycle.
 /// Direct mobile equivalent of `pageManager.ts` — specifically `matchPath()`,
-/// `createPageData()`, and `autoTrackGA4PageEvents()`.
+/// `createPageData()`, and automatic conversion events.
 internal final class ScreenManager {
 
     // MARK: - State
@@ -86,11 +86,11 @@ internal final class ScreenManager {
 
         log("trackScreen: \(screenName) type=\(resolvedType.rawValue)")
 
-        // Auto-track GA4 screen_view event (mirror: trackPageView in pageManager.ts)
+        // Auto-track screen_view event (mirror: trackPageView in pageManager.ts)
         conversionManager?.autoTrackScreenView(screenTrack: track, extraParams: params)
 
-        // Auto-track GA4 events based on screen type (mirror: autoTrackGA4PageEvents)
-        conversionManager?.autoTrackGA4ScreenEvents(screenTrack: track)
+        // Auto-track conversion events based on screen type
+        conversionManager?.autoTrackScreenEvents(screenTrack: track)
 
         // Auto-trigger conversion rules for this screen
         checkScreenConversionRules(screenName: screenName)

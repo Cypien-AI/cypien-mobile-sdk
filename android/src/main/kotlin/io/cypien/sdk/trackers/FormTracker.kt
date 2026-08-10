@@ -5,6 +5,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import io.cypien.sdk.core.CypienSDK
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -22,7 +23,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object FormTracker {
 
-    private val startedForms    = ConcurrentHashMap.newKeySet<String>()
+    private val startedForms = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private val filledFields    = ConcurrentHashMap<String, MutableSet<String>>()
 
     @Volatile private var isTracking = false

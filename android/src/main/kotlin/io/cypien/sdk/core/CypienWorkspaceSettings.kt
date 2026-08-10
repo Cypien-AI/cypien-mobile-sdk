@@ -46,9 +46,6 @@ data class CypienWorkspaceSettings(
  * This eliminates the need for app updates when changing SDK behavior.
  */
 data class CypienSDKSettings(
-    /** Event emission mode: "dual", "ga4_only", "backend_only". Overrides CypienConfig.emitMode */
-    val emitMode: String? = null,
-
     /** Periodic emit interval in seconds. Overrides CypienConfig.emitInterval */
     val emitInterval: Long? = null,
 
@@ -66,12 +63,6 @@ data class CypienSDKSettings(
 
     /** Conversion intent thresholds (0.0 - 1.0) */
     val intentThresholds: CypienThresholds = CypienThresholds(low = 0.3, high = 0.6),
-
-    /** GA4 custom parameters to send. Add new params without SDK update */
-    val ga4CustomParams: List<String> = listOf(
-        "cypien_active", "cypien_segment", "cypien_intent", "cypien_pattern",
-        "cypien_bounce_risk", "cypien_user_id", "cypien_interest", "cypien_variant"
-    ),
 
     /** Site search URL parameter names (web SDK) */
     val searchParams: List<String> = listOf("q", "query", "search", "keyword", "search_term", "k", "s", "term"),
@@ -152,31 +143,31 @@ data class CypienWorkspaceConversionSettings(
 )
 
 data class CypienScreenConversionRule(
-    val type:      CypienGA4EventType,
+    val type:      CypienEventType,
     val path:      String,
     val matchType: CypienPathMatchType = CypienPathMatchType.CONTAINS
 )
 
 data class CypienElementConversionRule(
-    val type:      CypienGA4EventType,
+    val type:      CypienEventType,
     val elementId: String   // View tag / contentDescription
 )
 
 data class CypienFormConversionRule(
-    val type:             CypienGA4EventType,
+    val type:             CypienEventType,
     val formId:           String,
     val name:             String?  = null,
     val trackFieldDetails: Boolean = false
 )
 
 data class CypienNetworkConversionRule(
-    val type:       CypienGA4EventType? = null,
+    val type:       CypienEventType? = null,
     val urlPattern: String
 )
 
-// ── GA4 event types ───────────────────────────────────────────────────────────
+// ── Standard event types ─────────────────────────────────────────────────────
 
-enum class CypienGA4EventType(val value: String) {
+enum class CypienEventType(val value: String) {
     PAGE_VIEW("page_view"),
     VIEW_ITEM("view_item"),
     VIEW_ITEM_LIST("view_item_list"),

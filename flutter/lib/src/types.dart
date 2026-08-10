@@ -19,7 +19,7 @@ enum CypienScreenType {
   other,
 }
 
-enum CypienGA4EventType {
+enum CypienEventType {
   purchase('purchase'),
   beginCheckout('begin_checkout'),
   addToCart('add_to_cart'),
@@ -42,7 +42,7 @@ enum CypienGA4EventType {
   screenView('screen_view'),
   elementTap('element_tap');
 
-  const CypienGA4EventType(this.value);
+  const CypienEventType(this.value);
   final String value;
 }
 
@@ -68,7 +68,7 @@ class CypienPageRule {
 
 class CypienFormRule {
   final String formId;
-  final CypienGA4EventType type;
+  final CypienEventType type;
   final bool trackFieldDetails;
 
   const CypienFormRule({
@@ -85,7 +85,7 @@ class CypienFormRule {
 }
 
 class CypienConversionRule {
-  final CypienGA4EventType event;
+  final CypienEventType event;
   final String? path;
   final CypienPathMatchType? matchType;
 

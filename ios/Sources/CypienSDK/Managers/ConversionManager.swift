@@ -1,6 +1,6 @@
 import Foundation
 
-/// Builds GA4 event payloads and routes them through the 3-tier emit strategy.
+/// Builds event payloads and routes them through the 3-tier emit strategy.
 ///
 /// Direct mirror of `conversionManager.ts`:
 /// - Tier 1 (immediate): purchase, begin_checkout, add_to_cart
@@ -106,7 +106,6 @@ internal final class ConversionManager {
         if tier1Events.contains(event) {
             log("Tier1 (immediate): \(event)")
             emitter.emitImmediate(events: [payload])
-            sessionManager.updateGA4EventTracking()
         } else if tier2Events.contains(event) {
             log("Tier2 (buffer+15s): \(event)")
             emitter.enqueue(payload, tier: .tier2)
@@ -163,8 +162,8 @@ internal final class ConversionManager {
         track(event: "screen_view", parameters: params)
     }
 
-    // Mirror of `autoTrackGA4PageEvents` in pageManager.ts
-    func autoTrackGA4ScreenEvents(screenTrack: CypienScreenTrack) {
+    // Mirror of automatic page conversion events in pageManager.ts
+    func autoTrackScreenEvents(screenTrack: CypienScreenTrack) {
         switch screenTrack.screenType {
         case .detail:
             // auto view_item is fired via commerce.viewItem — not auto-tracked here
@@ -190,7 +189,7 @@ internal final class ConversionManager {
             break  // begin_checkout must be fired manually (needs items)
 
         case .home, .form, .other:
-            break  // no automatic GA4 event
+            break  // no automatic event
         }
     }
 

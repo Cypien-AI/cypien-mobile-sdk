@@ -8,7 +8,7 @@ import Foundation
 ///   2. Filter by fromInterest + fromSegment + productSku
 ///   3. Random assignment: `random(0-100) < test.percent` → variant/control
 ///   4. If variant: override interest/segment via InterestManager, save to backend
-///   5. Track exposure in GA4 dataLayer
+///   5. Track exposure in the analytics payload
 ///
 /// Cache: UserDefaults — persisted across sessions.
 /// Duration: `test.days` (default 30 days) — variant assignment expires after this.
@@ -162,7 +162,7 @@ internal final class ABTestManager {
         saveToCache()
     }
 
-    /// Track exposure event for GA4.
+    /// Track exposure event.
     /// Web equivalent: `pushAbTestToDataLayer()` — fires `cypien_ab_test_exposure`.
     func trackExposure(_ testUid: String, screen: String, sku: String? = nil) {
         guard let result = results[testUid] else { return }

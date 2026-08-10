@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.work.*
 import io.cypien.sdk.core.CypienConfig
 import io.cypien.sdk.core.CypienSDK
-import io.cypien.sdk.core.EmitMode
 import io.cypien.sdk.storage.StorageProvider
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,15 +15,10 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * 3-tier emit strategy — Android mirror of iOS `Emitter.swift`.
+ * 3-tier backend emit strategy — Android mirror of iOS `Emitter.swift`.
  *
  * Tier 1 — immediate:  [emitImmediate] — fire-and-forget on background thread
  * Tier 2/3 — buffered: [enqueue] → flushed every [config.emitInterval] seconds
- *
- * Supports 3 emit modes via [EmitMode]:
- * - DUAL: Send to both Firebase GA4 and Cypien backend (default)
- * - GA4_ONLY: Send only to Firebase GA4 (auto-fallback to BACKEND_ONLY if Firebase unavailable)
- * - BACKEND_ONLY: Send only to Cypien backend
  */
 internal class Emitter(
     private val ctx: Context,
@@ -34,28 +28,6 @@ internal class Emitter(
     private val buffer = CopyOnWriteArrayList<Map<String, Any>>()
     private val executor = Executors.newSingleThreadScheduledExecutor()
     private var timerFuture: ScheduledFuture<*>? = null
-
-    /** Resolved emit mode — GA4_ONLY falls back to BACKEND_ONLY if Firebase unavailable */
-    private val resolvedMode: EmitMode by lazy {
-        when (config.emitMode) {
-            EmitMode.GA4_ONLY -> {
-                if (GA4Bridge.isAvailable()) {
-                    log("EmitMode: GA4_ONLY — Firebase available")
-                    EmitMode.GA4_ONLY
-                } else {
-                    log("EmitMode: GA4_ONLY requested but Firebase unavailable — falling back to BACKEND_ONLY")
-                    EmitMode.BACKEND_ONLY
-                }
-            }
-            else -> {
-                log("EmitMode: ${config.emitMode}")
-                config.emitMode
-            }
-        }
-    }
-
-    private val shouldSendGA4 get() = resolvedMode == EmitMode.DUAL || resolvedMode == EmitMode.GA4_ONLY
-    private val shouldSendBackend get() = resolvedMode == EmitMode.DUAL || resolvedMode == EmitMode.BACKEND_ONLY
 
     // MARK: - Timer
 
@@ -105,30 +77,20 @@ internal class Emitter(
         val toSend = buffer.toList()
         buffer.clear()
 
-        // GA4
-        if (shouldSendGA4) {
-            try { GA4Bridge.logEvents(toSend) } catch (_: Exception) {}
-        }
-
-        // Backend
-        if (shouldSendBackend) {
-            val bodyJson = buildBodyJson(toSend).toString()
-            val data = workDataOf(
-                EmitWorker.KEY_BODY    to bodyJson,
-                EmitWorker.KEY_URL     to config.endpointURL.toString(),
-                EmitWorker.KEY_API_KEY to config.apiKey
-            )
-            val request = OneTimeWorkRequestBuilder<EmitWorker>()
-                .setInputData(data)
-                .setConstraints(Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
-                    .build())
-                .build()
-            WorkManager.getInstance(ctx).enqueue(request)
-            log("Background WorkManager emit: ${toSend.size} event(s)")
-        } else {
-            log("Background: ${toSend.size} event(s) sent to GA4 only")
-        }
+        val bodyJson = buildBodyJson(toSend).toString()
+        val data = workDataOf(
+            EmitWorker.KEY_BODY    to bodyJson,
+            EmitWorker.KEY_URL     to config.endpointURL.toString(),
+            EmitWorker.KEY_API_KEY to config.apiKey
+        )
+        val request = OneTimeWorkRequestBuilder<EmitWorker>()
+            .setInputData(data)
+            .setConstraints(Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build())
+            .build()
+        WorkManager.getInstance(ctx).enqueue(request)
+        log("Background WorkManager emit: ${toSend.size} event(s)")
     }
 
     // MARK: - HTTP send (synchronous, runs on executor)
@@ -136,43 +98,33 @@ internal class Emitter(
     private fun send(events: List<Map<String, Any>>, onComplete: (() -> Unit)? = null) {
         if (events.isEmpty()) { onComplete?.invoke(); return }
 
-        // GA4
-        if (shouldSendGA4) {
-            try { GA4Bridge.logEvents(events) } catch (_: Exception) {}
-        }
+        try {
+            val url = java.net.URL(config.endpointURL.toString())
+            val conn = url.openConnection() as HttpURLConnection
+            conn.apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("X-Cypien-Api-Key", config.apiKey)
+                setRequestProperty("User-Agent", "CypienSDK-Android/1.0")
+                doOutput = true
+                connectTimeout = 10_000
+                readTimeout    = 10_000
+            }
 
-        // Backend
-        if (shouldSendBackend) {
-            try {
-                val url = java.net.URL(config.endpointURL.toString())
-                val conn = url.openConnection() as HttpURLConnection
-                conn.apply {
-                    requestMethod = "POST"
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("X-Cypien-Api-Key", config.apiKey)
-                    setRequestProperty("User-Agent", "CypienSDK-Android/1.0")
-                    doOutput = true
-                    connectTimeout = 10_000
-                    readTimeout    = 10_000
-                }
+            val body = buildBodyJson(events).toString()
+            OutputStreamWriter(conn.outputStream).use { it.write(body) }
 
-                val body = buildBodyJson(events).toString()
-                OutputStreamWriter(conn.outputStream).use { it.write(body) }
-
-                val code = conn.responseCode
-                if (code in 200..299) {
-                    log("Sent ${events.size} event(s) → HTTP $code")
-                } else {
-                    log("Send failed HTTP $code — re-queuing")
-                    requeue(events)
-                }
-                conn.disconnect()
-            } catch (e: Exception) {
-                log("Send error: ${e.message} — re-queuing")
+            val code = conn.responseCode
+            if (code in 200..299) {
+                log("Sent ${events.size} event(s) → HTTP $code")
+            } else {
+                log("Send failed HTTP $code — re-queuing")
                 requeue(events)
             }
-        } else {
-            log("${events.size} event(s) sent to GA4 only")
+            conn.disconnect()
+        } catch (e: Exception) {
+            log("Send error: ${e.message} — re-queuing")
+            requeue(events)
         }
 
         onComplete?.invoke()
@@ -211,7 +163,6 @@ internal class Emitter(
                 put("total_duration_ms",           session.engagementTimeMs)
                 put("engagement_time_ms",          session.engagementTimeMs)
                 put("engagement_event_count",      session.engagementEventCount)
-                put("ga4_event_count",             session.ga4EventCount)
                 put("session_start_time",          session.sessionStart)
                 put("session_last_activity_time",  session.lastActivityTime)
             })

@@ -1,11 +1,6 @@
 import Foundation
 
-/// Implements the 3-tier emit strategy, mirroring `src/emitters/index.ts`.
-///
-/// Supports 3 emit modes via `EmitMode`:
-/// - `.dual`: Send to both Firebase GA4 and Cypien backend (default)
-/// - `.ga4Only`: Send only to Firebase GA4 (auto-fallback to `.backendOnly` if Firebase unavailable)
-/// - `.backendOnly`: Send only to Cypien backend
+/// Implements the 3-tier backend emit strategy, mirroring `src/emitters/index.ts`.
 internal final class Emitter {
 
     // MARK: - Tier
@@ -27,45 +22,6 @@ internal final class Emitter {
         cfg.timeoutIntervalForRequest = 10
         return URLSession(configuration: cfg)
     }()
-
-    /// Resolved emit mode — ga4Only falls back to backendOnly if Firebase unavailable.
-    /// Can be updated at runtime via `updateEmitMode(_:)` when moduleSettings are received.
-    private lazy var resolvedMode: EmitMode = {
-        switch config.emitMode {
-        case .ga4Only:
-            if GA4Bridge.shared.isAvailable() {
-                log("EmitMode: ga4Only — Firebase available")
-                return .ga4Only
-            } else {
-                log("EmitMode: ga4Only requested but Firebase unavailable — falling back to backendOnly")
-                return .backendOnly
-            }
-        case .dual:
-            let ga4ok = GA4Bridge.shared.isAvailable()
-            log("EmitMode: dual — GA4=\(ga4ok ? "✅ found" : "⚠️ not found"), backend=✅")
-            return .dual
-        default:
-            log("EmitMode: \(config.emitMode)")
-            return config.emitMode
-        }
-    }()
-
-    private var shouldSendGA4: Bool { resolvedMode == .dual || resolvedMode == .ga4Only }
-    private var shouldSendBackend: Bool { resolvedMode == .dual || resolvedMode == .backendOnly }
-
-    /// Update emit mode at runtime — called by SDK after moduleSettings are fetched from backend.
-    /// Applies the same ga4Only→backendOnly fallback logic as the initial resolution.
-    internal func updateEmitMode(_ mode: EmitMode) {
-        let effective: EmitMode
-        switch mode {
-        case .ga4Only:
-            effective = GA4Bridge.shared.isAvailable() ? .ga4Only : .backendOnly
-        default:
-            effective = mode
-        }
-        resolvedMode = effective
-        log("📡 Emit mode updated from moduleSettings → \(effective)")
-    }
 
     // MARK: - Init
 
@@ -147,17 +103,7 @@ internal final class Emitter {
         buffer.removeAll()
         bufferLock.unlock()
 
-        // GA4
-        if shouldSendGA4 {
-            GA4Bridge.shared.logEvents(toSend)
-        }
-
-        // Backend
-        if shouldSendBackend {
-            sendBackground(events: toSend)
-        } else {
-            log("Background: \(toSend.count) event(s) sent to GA4 only")
-        }
+        sendBackground(events: toSend)
     }
 
     // MARK: - Termination flush (synchronous sendBeacon equivalent)
@@ -181,36 +127,25 @@ internal final class Emitter {
         guard !events.isEmpty else { completion?(); return }
 
         let eventNames = events.compactMap { $0["event"] as? String }.joined(separator: ", ")
-        log("📤 Sending \(events.count) event(s) [\(eventNames)] mode=\(resolvedMode)")
+        log("📤 Sending \(events.count) event(s) [\(eventNames)]")
 
-        // GA4
-        if shouldSendGA4 {
-            GA4Bridge.shared.logEvents(events)
+        guard let request = buildRequest(events: events) else {
+            completion?()
+            return
         }
 
-        // Backend
-        if shouldSendBackend {
-            guard let request = buildRequest(events: events) else {
-                completion?()
-                return
+        log("📤 Backend POST → \(request.url?.absoluteString ?? "?")")
+        let task = session.dataTask(with: request) { [weak self] _, response, error in
+            if let error = error {
+                self?.log("❌ Backend send failed: \(error.localizedDescription)")
+                self?.requeue(events: events)
+            } else {
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                self?.log("✅ Backend response HTTP \(status) — \(events.count) event(s)")
             }
-
-            log("📤 Backend POST → \(request.url?.absoluteString ?? "?")")
-            let task = session.dataTask(with: request) { [weak self] _, response, error in
-                if let error = error {
-                    self?.log("❌ Backend send failed: \(error.localizedDescription)")
-                    self?.requeue(events: events)
-                } else {
-                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    self?.log("✅ Backend response HTTP \(status) — \(events.count) event(s)")
-                }
-                completion?()
-            }
-            task.resume()
-        } else {
-            log("✅ \(events.count) event(s) sent to GA4 only (backendOnly=false)")
             completion?()
         }
+        task.resume()
     }
 
     private func sendBackground(events: [[String: Any]]) {
@@ -262,13 +197,11 @@ internal final class Emitter {
                 "last_activity_time": session.lastActivityTime,
                 "engagement_time_ms": session.engagementTimeMs,
                 "engagement_event_count": session.engagementEventCount,
-                "ga4_event_count": session.ga4EventCount,
             ]
             item["sessionMetrics"] = [
                 "total_duration_ms":      session.engagementTimeMs,
                 "engagement_time_ms":     session.engagementTimeMs,
                 "engagement_event_count": session.engagementEventCount,
-                "ga4_event_count":        session.ga4EventCount,
                 "session_start_time":     session.sessionStart,
                 "session_last_activity_time": session.lastActivityTime,
             ]

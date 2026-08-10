@@ -62,7 +62,7 @@ internal enum ConversionIntentCalculator {
     /// Returns conversion intent score: 0.0 (no intent) → 1.0 (purchase complete)
     static func calculate(
         screens: [CypienScreenTrack],
-        events: [String]   // list of GA4 event names fired this session
+        events: [String]   // event names fired this session
     ) -> Double {
         var intentScore = 0.0
 

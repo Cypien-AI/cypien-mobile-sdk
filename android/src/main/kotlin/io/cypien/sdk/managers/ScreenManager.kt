@@ -50,7 +50,7 @@ internal class ScreenManager(private val config: CypienConfig) {
         log("trackScreen: $screenName type=${resolvedType.name}")
 
         conversionManager?.autoTrackScreenView(track, params)
-        conversionManager?.autoTrackGA4ScreenEvents(track)
+        conversionManager?.autoTrackScreenEvents(track)
         checkScreenConversionRules(screenName)
     }
 

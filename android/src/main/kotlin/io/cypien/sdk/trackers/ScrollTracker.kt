@@ -32,12 +32,14 @@ object ScrollTracker {
 
         val scrollable = (totalContentPx - viewportPx).coerceAtLeast(1)
         val depthPct   = ((scrolledPx.toDouble() / scrollable) * 100.0).coerceIn(0.0, 100.0)
-        val direction  = if (scrolledPx >= (tracks[screenName]?.scrollDepthPercent ?: 0.0) * scrollable / 100)
-            CypienScrollDirection.DOWN else CypienScrollDirection.UP
         val now = System.currentTimeMillis()
 
-        tracks.compute(screenName) { _, existing ->
-            if (existing != null) {
+        synchronized(tracks) {
+            val existing = tracks[screenName]
+            val direction = if (scrolledPx >= (existing?.scrollDepthPercent ?: 0.0) * scrollable / 100)
+                CypienScrollDirection.DOWN else CypienScrollDirection.UP
+
+            tracks[screenName] = if (existing != null) {
                 existing.also { t ->
                     if (depthPct > t.scrollDepthPercent) t.scrollDepthPercent = depthPct
                     t.totalScrollEvents++

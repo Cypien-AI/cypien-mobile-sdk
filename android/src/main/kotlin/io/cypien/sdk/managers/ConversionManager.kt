@@ -6,7 +6,7 @@ import io.cypien.sdk.processors.ProcessorManager
 import io.cypien.sdk.storage.StorageProvider
 
 /**
- * Builds GA4 event payloads and routes through 3-tier emit strategy.
+ * Builds event payloads and routes through the 3-tier emit strategy.
  * Android mirror of iOS `ConversionManager.swift` — identical tier logic and dedup.
  */
 internal class ConversionManager(
@@ -50,7 +50,6 @@ internal class ConversionManager(
             TIER1.contains(event) -> {
                 log("Tier1 (immediate): $event")
                 emitter.emitImmediate(listOf(payload))
-                sessionManager.updateGA4EventTracking()
             }
             TIER2.contains(event) -> {
                 log("Tier2 (buffer+15s): $event")
@@ -105,7 +104,7 @@ internal class ConversionManager(
         track(event = "screen_view", parameters = params)
     }
 
-    fun autoTrackGA4ScreenEvents(track: CypienScreenTrack) {
+    fun autoTrackScreenEvents(track: CypienScreenTrack) {
         when (track.screenType) {
             CypienScreenType.LIST     -> track(event = "view_item_list",
                 parameters = mapOf("item_list_name" to (track.title ?: track.screen)))

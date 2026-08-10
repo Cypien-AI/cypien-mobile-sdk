@@ -25,7 +25,6 @@ See the SDK in action with a full working integration for iOS and Android:
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Setup](#setup)
-- [Analytics Account](#analytics-account)
 - [Page Integration](#page-integration)
   - [Home](#home)
   - [Category / List](#category--list)
@@ -81,8 +80,6 @@ targets: [
 ]
 ```
 
-> **Firebase (Optional):** If your app already includes `FirebaseAnalytics`, Cypien events are automatically forwarded to GA4. No extra configuration needed.
-
 ---
 
 ### Android — Gradle
@@ -116,8 +113,6 @@ dependencies {
     implementation 'io.cypien:sdk-android:1.0.0'
 }
 ```
-
-> **Firebase (Optional):** If `google-services.json` is present, Cypien events are automatically forwarded to GA4.
 
 ---
 
@@ -234,19 +229,6 @@ import { initialize } from '@cypien/react-native-sdk'
 
 initialize({ workspaceId: 'YOUR_WORKSPACE_ID' })
 ```
-
----
-
-## Analytics Account
-
-To surface Cypien dimensions (interest segment, personalization score, content interactions) in your GA4 account, connect your analytics property before going live:
-
-1. Open [Cypien Dashboard](https://dashboard.cypien.ai)
-2. Go to **Settings → Analytics → Connect GA4**
-3. Sign in with Google — use an account with at least **Editor** access on the GA4 property
-4. Select the GA4 property to connect
-
-> Without this step, the SDK continues to collect and send events. However, Cypien-specific dimensions will not appear in GA4 reports.
 
 ---
 
@@ -925,7 +907,6 @@ deleteUserData()
 
 3. Batch Emission (every 15s)
    └─ POST /v1/events → Cypien backend
-   └─ Forwarded to Firebase GA4 (if available)
 
 4. Interest Assignment (backend)
    └─ Browsing patterns are analyzed
@@ -950,8 +931,7 @@ CypienConfig(
     apiKey: "YOUR_API_KEY",            // Required — obtain from Cypien Dashboard
     environment: .production,           // .production (default)
     debugMode: false,
-    emitInterval: 15.0,                 // Seconds between batch sends
-    emitMode: .dual                     // .dual | .ga4Only | .backendOnly
+    emitInterval: 15.0                  // Seconds between batch sends
 )
 ```
 
@@ -962,8 +942,7 @@ CypienConfig(
     apiKey = "YOUR_API_KEY",           // Required — obtain from Cypien Dashboard
     environment = CypienEnvironment.PRODUCTION,
     debugMode = false,
-    emitInterval = 15L,
-    emitMode = EmitMode.DUAL
+    emitInterval = 15L
 )
 ```
 
@@ -973,7 +952,6 @@ CypienConfig(
 | `apiKey` | — | **Required.** SDK API key — obtained from Cypien Dashboard |
 | `debugMode` | `false` | Enables verbose console logging |
 | `emitInterval` | `15.0` | Seconds between event batch sends |
-| `emitMode` | `.dual` | `dual`: GA4 + backend, `ga4Only`, `backendOnly` |
 | `environment` | `.production` | Target environment (`.production` only) |
 
 ---
@@ -987,7 +965,7 @@ CypienConfig(
 | `initialize(config:)` | Initialize the SDK |
 | `trackScreen(_ path:title:params:)` | Record a screen view |
 | `trackSearch(_ query:params:)` | Record a search query |
-| `track(event:parameters:)` | Send a custom GA4 event |
+| `track(event:parameters:)` | Send a custom analytics event |
 | `setUserId(_)` | Identify the current user |
 | `resetUser()` | Clear user identity (logout) |
 | `setUserProperties(_)` | Set persistent user properties |
@@ -998,7 +976,7 @@ CypienConfig(
 
 ### Commerce (`commerce`)
 
-| Method | GA4 Event |
+| Method | Event |
 |--------|-----------|
 | `viewItem(item:currency:value:)` | `view_item` |
 | `viewItemList(items:listName:listId:)` | `view_item_list` |
@@ -1056,7 +1034,7 @@ cypien-mobile-sdk/
 │   ├── Core/           # CypienSDK, CypienConfig, models
 │   ├── Content/        # Content management (description, image)
 │   ├── Managers/       # Session, interest, deep link, screen
-│   ├── Emitters/       # Event emission, GA4 bridge
+│   ├── Emitters/       # Backend event emission
 │   ├── Processors/     # Segment and pattern calculation
 │   ├── Trackers/       # Touch, scroll, form tracking
 │   └── SwiftUI/        # View modifiers

@@ -7,7 +7,7 @@ import Foundation
 /// Uses `URLProtocol` subclassing — no swizzle required.
 /// Opt-in: enabled only when `CypienConfig.autoInterceptNetwork = true` (default: false).
 ///
-/// When a request URL matches a pattern, the corresponding GA4 event is fired
+/// When a request URL matches a pattern, the corresponding conversion event is fired
 /// and the request continues normally — no blocking or modification.
 internal final class NetworkInterceptor: URLProtocol {
 

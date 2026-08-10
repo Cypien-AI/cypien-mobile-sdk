@@ -115,7 +115,7 @@ internal class WorkspaceSettingsFetcher(
         // conversionSettings.pages → screens
         val screens: List<CypienScreenConversionRule> =
             cs?.optJSONArray("pages").toList().mapNotNull { obj ->
-                val evt = enumByValueOrNull<CypienGA4EventType>(obj.optString("type"))
+                val evt = enumByValueOrNull<CypienEventType>(obj.optString("type"))
                     ?: return@mapNotNull null
                 CypienScreenConversionRule(type = evt, path = obj.optString("url"))
             }
@@ -123,7 +123,7 @@ internal class WorkspaceSettingsFetcher(
         // conversionSettings.buttons → elements
         val elements: List<CypienElementConversionRule> =
             cs?.optJSONArray("buttons").toList().mapNotNull { obj ->
-                val evt = enumByValueOrNull<CypienGA4EventType>(obj.optString("type"))
+                val evt = enumByValueOrNull<CypienEventType>(obj.optString("type"))
                     ?: return@mapNotNull null
                 val id  = obj.optString("xPath").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
                 CypienElementConversionRule(type = evt, elementId = id)
@@ -132,7 +132,7 @@ internal class WorkspaceSettingsFetcher(
         // conversionSettings.forms → forms
         val forms: List<CypienFormConversionRule> =
             cs?.optJSONArray("forms").toList().mapNotNull { obj ->
-                val evt = enumByValueOrNull<CypienGA4EventType>(obj.optString("type"))
+                val evt = enumByValueOrNull<CypienEventType>(obj.optString("type"))
                     ?: return@mapNotNull null
                 val fid = obj.optString("xPath").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
                 val trackFields = obj.optJSONObject("extraData")
@@ -148,7 +148,7 @@ internal class WorkspaceSettingsFetcher(
         val networkPatterns: List<CypienNetworkConversionRule> =
             cs?.optJSONArray("fetchs").toList().map { obj ->
                 val evt = obj.optString("type").takeIf { it.isNotEmpty() }
-                    ?.let { enumByValueOrNull<CypienGA4EventType>(it) }
+                    ?.let { enumByValueOrNull<CypienEventType>(it) }
                 CypienNetworkConversionRule(type = evt, urlPattern = obj.optString("query"))
             }
 
@@ -344,7 +344,6 @@ internal class WorkspaceSettingsFetcher(
         val intent = sdk.optJSONObject("intentThresholds")
 
         return CypienSDKSettings(
-            emitMode = sdk.optString("emitMode").takeIf { it.isNotEmpty() },
             emitInterval = if (sdk.has("emitInterval")) sdk.optLong("emitInterval") else null,
             enabledTrackers = CypienTrackerConfig(
                 touch = trackers?.optBoolean("touch", true) ?: true,
@@ -373,9 +372,6 @@ internal class WorkspaceSettingsFetcher(
                 low = intent?.optDouble("low", 0.3) ?: 0.3,
                 high = intent?.optDouble("high", 0.6) ?: 0.6
             ),
-            ga4CustomParams = sdk.optJSONArray("ga4CustomParams")?.let { arr ->
-                (0 until arr.length()).map { arr.getString(it) }
-            } ?: CypienSDKSettings().ga4CustomParams,
             searchParams = sdk.optJSONArray("searchParams")?.let { arr ->
                 (0 until arr.length()).map { arr.getString(it) }
             } ?: CypienSDKSettings().searchParams,

@@ -33,7 +33,7 @@ internal object ProcessorManager {
     fun start() {
         sessionStartMs = System.currentTimeMillis()
         timerFuture?.cancel(false)
-        timerFuture = executor.scheduleAtFixedRate(::runAll, 30, 30, TimeUnit.SECONDS)
+        timerFuture = executor.scheduleWithFixedDelay(::runAll, 30, 30, TimeUnit.SECONDS)
         CypienSDK.log("[ProcessorManager] Started (30s timer)")
     }
 

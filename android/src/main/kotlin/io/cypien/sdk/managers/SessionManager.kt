@@ -44,9 +44,6 @@ internal class SessionManager(
     // MARK: - New session
 
     private fun createNewSession(source: CypienSessionSource) {
-        // Reset GA4Bridge session state for new session
-        try { io.cypien.sdk.emitters.GA4Bridge.onNewSession() } catch (_: Exception) {}
-
         val now    = System.currentTimeMillis()
         val number = storage.incrementAndGetSessionNumber()
 
@@ -58,7 +55,6 @@ internal class SessionManager(
             timeZone             = TimeZone.getDefault().id,
             lastActivityTime     = now,
             lastEngagementTime   = now,
-            lastGA4EventTime     = now,
             sessionNumber        = number,
             sessionStartDate     = todayString()
         )
@@ -104,15 +100,6 @@ internal class SessionManager(
         saveSession(currentSession!!)
     }
 
-    fun updateGA4EventTracking() {
-        val s = currentSession ?: return
-        currentSession = s.copy(
-            lastGA4EventTime = System.currentTimeMillis(),
-            ga4EventCount    = s.ga4EventCount + 1
-        )
-        saveSession(currentSession!!)
-    }
-
     // MARK: - Lifecycle (called by AppLifecycleObserver)
 
     fun onForeground() {
@@ -145,8 +132,6 @@ internal class SessionManager(
             put("engagement_time_ms",    session.engagementTimeMs)
             put("last_engagement_time",  session.lastEngagementTime)
             put("engagement_event_count", session.engagementEventCount)
-            put("last_ga4_event_time",   session.lastGA4EventTime)
-            put("ga4_event_count",       session.ga4EventCount)
             put("session_number",        session.sessionNumber)
             put("session_start_date",    session.sessionStartDate)
         }
@@ -167,8 +152,6 @@ internal class SessionManager(
                 engagementTimeMs     = j.getDouble("engagement_time_ms"),
                 lastEngagementTime   = j.getLong("last_engagement_time"),
                 engagementEventCount = j.getInt("engagement_event_count"),
-                lastGA4EventTime     = j.getLong("last_ga4_event_time"),
-                ga4EventCount        = j.getInt("ga4_event_count"),
                 sessionNumber        = j.getInt("session_number"),
                 sessionStartDate     = j.getString("session_start_date")
             )

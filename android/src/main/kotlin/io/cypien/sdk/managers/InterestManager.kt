@@ -106,7 +106,7 @@ internal class InterestManager(
 
     /**
      * Returns the active interest — override if valid, otherwise backend interest.
-     * Other managers should use this (ContentManager, GA4Bridge, Emitter).
+     * Other managers should use this (ContentManager, Emitter).
      */
     val effectiveInterest: String?
         get() {

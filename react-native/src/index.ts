@@ -54,7 +54,7 @@ export function trackScreen(
 }
 
 /**
- * Track a custom GA4 event.
+ * Track a custom analytics event.
  */
 export function track(event: string, params?: Params): void {
   CypienSDKNative.track(event, params ?? null);

@@ -314,18 +314,18 @@ private struct WorkspaceSettingsDTO: Decodable {
 
         // ── conversionSettings ────────────────────────────────────────────────
         let screens: [CypienScreenConversionRule] = (conversionSettings?.pages ?? []).compactMap { r in
-            guard let evt = CypienGA4EventType(rawValue: r.type.lowercased()) else { return nil }
+            guard let evt = CypienEventType(rawValue: r.type.lowercased()) else { return nil }
             return CypienScreenConversionRule(type: evt, path: r.url)
         }
 
         let elements: [CypienElementConversionRule] = (conversionSettings?.buttons ?? []).compactMap { r in
-            guard let evt = CypienGA4EventType(rawValue: r.type.lowercased()),
+            guard let evt = CypienEventType(rawValue: r.type.lowercased()),
                   let id  = r.xPath else { return nil }
             return CypienElementConversionRule(type: evt, elementId: id)
         }
 
         let forms: [CypienFormConversionRule] = (conversionSettings?.forms ?? []).compactMap { r in
-            guard let evt = CypienGA4EventType(rawValue: r.type.lowercased()),
+            guard let evt = CypienEventType(rawValue: r.type.lowercased()),
                   let fid = r.xPath else { return nil }
             return CypienFormConversionRule(
                 type: evt,
@@ -336,7 +336,7 @@ private struct WorkspaceSettingsDTO: Decodable {
         }
 
         let networkPatterns: [CypienNetworkConversionRule] = (conversionSettings?.fetchs ?? []).map { r in
-            let evt = r.type.flatMap { CypienGA4EventType(rawValue: $0.lowercased()) }
+            let evt = r.type.flatMap { CypienEventType(rawValue: $0.lowercased()) }
             return CypienNetworkConversionRule(type: evt, urlPattern: r.query)
         }
 

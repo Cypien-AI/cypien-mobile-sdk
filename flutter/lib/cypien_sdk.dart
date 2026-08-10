@@ -27,7 +27,7 @@ Future<void> trackScreen(
       if (params != null) 'params': params,
     });
 
-/// Track a custom GA4 event.
+/// Track a custom analytics event.
 Future<void> track(String event, {Map<String, Object>? params}) =>
     _channel.invokeMethod('track', {
       'event': event,

@@ -22,7 +22,7 @@ public final class Cypien {
     public private(set) var isInitialized = false
 
     /// Optional log observer — called for every SDK log message.
-    /// Set before `initialize()` to capture all initialization logs (config fetch, GA4 status, emit, etc.).
+    /// Set before `initialize()` to capture all initialization logs (config fetch, emit, etc.).
     /// Called on whatever thread the log originates from.
     public var logObserver: ((String) -> Void)?
 
@@ -132,7 +132,6 @@ public final class Cypien {
         }
 
         sessionMgr.startSession()
-        configureFirebaseIfNeeded()
         emitter.startPeriodicEmit()
 
         // Start trackers
@@ -151,7 +150,7 @@ public final class Cypien {
 
         isInitialized = true
         NotificationCenter.default.post(name: .cypienDidInitialize, object: self)
-        log("✅ SDK initialized — workspaceId=\(config.workspaceId) env=\(Environment.description) emitMode=\(config.emitMode) emitInterval=\(config.emitInterval)s endpoint=\(config.endpointURL.absoluteString)")
+        log("✅ SDK initialized — workspaceId=\(config.workspaceId) env=\(Environment.description) emitInterval=\(config.emitInterval)s endpoint=\(config.endpointURL.absoluteString)")
 
         // ── Background settings refresh ────────────────────────────────────────
         // Skip fetch if settings were provided manually or cache is still fresh
@@ -169,16 +168,8 @@ public final class Cypien {
                     self.workspaceSettings = fresh
                     let ws = fresh
                     self.log("✅ WorkspaceSettings refreshed — space=\(ws.workspaceSpace ?? "nil") pages=\(ws.pageSettings.pages.count) conversions=\(ws.conversionSettings.screens.count) abTests=\(ws.abTests.count) triggers=\(ws.triggers.count) overrides=\(ws.overrides.count) interests=\(ws.interestHierarchy?.interests.count ?? 0) modules=\(ws.moduleSettings)")
-                    let modeStr: String
-                    switch self.config?.emitMode {
-                    case .dual: modeStr = "dual"
-                    case .ga4Only: modeStr = "ga4Only"
-                    case .backendOnly: modeStr = "backendOnly"
-                    case .none: modeStr = "?"
-                    }
-                    self.log("📋 Config — workspaceId=\(self.config?.workspaceId ?? "?") emitMode=\(modeStr) emitInterval=\(self.config?.emitInterval ?? 0)s endpoint=\(self.config?.endpointURL.host ?? "?")")
-                    // Apply module settings (emit mode override from backend)
-                    self.applyModuleSettings(fresh)
+                    self.log("📋 Config — workspaceId=\(self.config?.workspaceId ?? "?") emitInterval=\(self.config?.emitInterval ?? 0)s endpoint=\(self.config?.endpointURL.host ?? "?")")
+                    self.triggerManager?.start()
                     // Re-evaluate any pending deep link that arrived before overrides were ready
                     if let url = self.pendingDeepLinkURL {
                         self.pendingDeepLinkURL = nil
@@ -188,7 +179,7 @@ public final class Cypien {
             }
         } else if fetcher.isCacheFresh {
             log("✅ WorkspaceSettings (cache) — pages=\(initial.pageSettings.pages.count) conversions=\(initial.conversionSettings.screens.count) abTests=\(initial.abTests.count) interests=\(initial.interestHierarchy?.interests.count ?? 0) triggers=\(initial.triggers.count) space=\(initial.workspaceSpace ?? "nil")")
-            applyModuleSettings(initial)
+            triggerManager?.start()
         }
 
         // ── Background interest fetch ──────────────────────────────────────────
@@ -196,27 +187,6 @@ public final class Cypien {
             await interestMgr?.fetchInterest()
         }
     }
-
-    /// Configures Firebase via runtime reflection if not already configured.
-    /// Called internally during initialize() so host apps don't need to import FirebaseCore.
-    private func configureFirebaseIfNeeded() {
-        guard let appClass = NSClassFromString("FIRApp") else { return }
-        let isConfiguredSel = NSSelectorFromString("isConfigured")
-        if appClass.responds(to: isConfiguredSel),
-           let result = (appClass as AnyObject).perform(isConfiguredSel),
-           result.takeUnretainedValue() as? Bool == true {
-            log("Firebase already configured — skipping")
-            return
-        }
-        let configureSel = NSSelectorFromString("configure")
-        if appClass.responds(to: configureSel) {
-            _ = (appClass as AnyObject).perform(configureSel)
-            log("✅ Firebase configured by SDK")
-        }
-    }
-
-    /// Whether Firebase Analytics is available at runtime (GA4Bridge detected FIRAnalytics).
-    public var isFirebaseAvailable: Bool { GA4Bridge.shared.isAvailable() }
 
     // MARK: - Screen Tracking
 
@@ -237,10 +207,10 @@ public final class Cypien {
 
     // MARK: - Custom Event Tracking
 
-    /// Track a custom or GA4 standard event.
+    /// Track a custom or standard analytics event.
     ///
     /// - Parameters:
-    ///   - event: GA4 event name (e.g. "generate_lead", "form_submit", "search")
+    ///   - event: Event name (e.g. "generate_lead", "form_submit", "search")
     ///   - parameters: Event-specific parameters.
     public func track(event: String, parameters: [String: Any]? = nil) {
         guard checkTracking() else { return }
@@ -249,7 +219,7 @@ public final class Cypien {
 
     // MARK: - E-Commerce
 
-    /// Convenience namespace for GA4 e-commerce events.
+    /// Convenience namespace for e-commerce events.
     public var commerce: CypienCommerceAPI {
         return CypienCommerceAPI(sdk: self)
     }
@@ -293,7 +263,7 @@ public final class Cypien {
 
     // MARK: - Search
 
-    /// Track a search event (GA4: `search`).
+    /// Track a search event.
     public func trackSearch(_ query: String, params: [String: Any]? = nil) {
         guard checkTracking() else { return }
         var merged: [String: Any] = ["search_term": query]
@@ -499,26 +469,6 @@ public final class Cypien {
 
     // MARK: - Private helpers
 
-    /// Apply emit mode and other module-level settings from workspace config.
-    /// Called after background settings fetch completes — overrides the initial config values.
-    private func applyModuleSettings(_ settings: CypienWorkspaceSettings) {
-        let newMode: EmitMode
-        if settings.moduleSettings["calculation_engine"] == true {
-            newMode = .backendOnly
-        } else if settings.moduleSettings["ga4"] == true {
-            newMode = .ga4Only
-        } else {
-            newMode = config?.emitMode ?? .dual
-        }
-        if var updated = config {
-            updated.emitMode = newMode
-            config = updated
-        }
-        emitter?.updateEmitMode(newMode)
-        triggerManager?.start()
-        log("✅ [ModuleSettings] Effective emit mode: \(newMode) — calculation_engine=\(settings.moduleSettings["calculation_engine"] ?? false) ga4=\(settings.moduleSettings["ga4"] ?? false)")
-    }
-
     @discardableResult
     private func checkTracking() -> Bool {
         guard isInitialized else {
@@ -722,7 +672,7 @@ public struct CypienDynamicContentAPI {
 
 // MARK: - Commerce API
 
-/// Convenience wrapper for GA4 e-commerce events.
+/// Convenience wrapper for e-commerce events.
 /// Access via `Cypien.shared.commerce`.
 public struct CypienCommerceAPI {
 

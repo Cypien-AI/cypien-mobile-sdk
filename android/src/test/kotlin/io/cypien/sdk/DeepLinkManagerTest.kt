@@ -12,6 +12,7 @@ import io.cypien.sdk.managers.DeepLinkManager
 import io.cypien.sdk.managers.InterestManager
 import io.cypien.sdk.managers.ScreenManager
 import io.cypien.sdk.processors.ProcessorManager
+import io.cypien.sdk.storage.StorageProvider
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
@@ -53,9 +54,11 @@ class DeepLinkManagerTest {
         
         interestManager = mockk(relaxed = true)
         screenManager = mockk(relaxed = true)
+        val storage = StorageProvider(RuntimeEnvironment.getApplication())
         
         every { CypienSDK.interestManager } returns interestManager
         every { CypienSDK.screenManager } returns screenManager
+        every { CypienSDK.storage } returns storage
         every { CypienSDK.log(any()) } returns Unit
         every { ProcessorManager.setSegmentOverride(any()) } returns Unit
     }
@@ -135,7 +138,12 @@ class DeepLinkManagerTest {
         
         val hierarchy = io.cypien.sdk.core.CypienInterestHierarchy(
             interests = listOf(
-                io.cypien.sdk.core.CypienInterestNode(id = "1", name = "Sports", secondId = "sports_fans")
+                io.cypien.sdk.core.CypienInterestNode(id = "1", name = "Sports"),
+                io.cypien.sdk.core.CypienInterestNode(
+                    id = "sports_fans",
+                    name = "Sports Fans",
+                    parentId = "1"
+                )
             )
         )
         

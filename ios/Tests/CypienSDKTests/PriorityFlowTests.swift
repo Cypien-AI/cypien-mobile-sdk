@@ -188,7 +188,7 @@ final class PriorityFlowTests: XCTestCase {
         XCTAssertTrue(processor.hasFiredEvent("purchase"))
     }
 
-    func testCustomEventExtractsTopLevelAndGA4ItemIds() {
+    func testCustomEventExtractsTopLevelAndItemIds() {
         let config = testConfig()
         let storage = testStorage()
         let sessionManager = SessionManager(storage: storage)
@@ -210,7 +210,7 @@ final class PriorityFlowTests: XCTestCase {
         XCTAssertTrue(manager.itemIds(from: nil).isEmpty)
     }
 
-    func testAnalyticsPayloadUsesGA4BridgeScoreKeys() {
+    func testAnalyticsPayloadUsesBackendScoreKeys() {
         let payload = ProcessorManager.shared.analyticsPayload()
         XCTAssertEqual(payload["bounce_risk"] as? Double, 0)
         XCTAssertEqual(payload["conversion_intent"] as? Double, 0)
@@ -312,18 +312,12 @@ final class PriorityFlowTests: XCTestCase {
         storage.saveSession(session(startedSecondsAgo: 1))
         manager.startSession()
 
-        DispatchQueue.concurrentPerform(iterations: 100) { index in
-            if index.isMultiple(of: 2) {
-                manager.updateEngagementTime()
-            } else {
-                manager.updateGA4EventTracking()
-            }
+        DispatchQueue.concurrentPerform(iterations: 100) { _ in
+            manager.updateEngagementTime()
         }
 
-        XCTAssertEqual(manager.currentSession?.engagementEventCount, 50)
-        XCTAssertEqual(manager.currentSession?.ga4EventCount, 50)
-        XCTAssertEqual(storage.loadSession()?.engagementEventCount, 50)
-        XCTAssertEqual(storage.loadSession()?.ga4EventCount, 50)
+        XCTAssertEqual(manager.currentSession?.engagementEventCount, 100)
+        XCTAssertEqual(storage.loadSession()?.engagementEventCount, 100)
     }
 
     func testConcurrentScreenTransitionsKeepHistoryLinked() {
@@ -355,7 +349,7 @@ final class PriorityFlowTests: XCTestCase {
     }
 
     private func testConfig() -> CypienConfig {
-        CypienConfig(workspaceId: "test", workspaceSettings: .empty, debugMode: true, emitMode: .backendOnly)
+        CypienConfig(workspaceId: "test", workspaceSettings: .empty, debugMode: true)
     }
 
     private func testStorage() -> StorageProvider {
@@ -426,8 +420,6 @@ final class PriorityFlowTests: XCTestCase {
             engagementTimeMs: 0,
             lastEngagementEventTime: now - seconds * 1_000,
             engagementEventCount: 0,
-            lastGA4EventTime: now,
-            ga4EventCount: 0,
             sessionNumber: 1,
             sessionStartDate: formatter.string(from: Date())
         )

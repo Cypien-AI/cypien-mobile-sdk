@@ -1,5 +1,6 @@
 package io.cypien.sdk.core
 
+import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
 import android.util.Log
@@ -48,9 +49,7 @@ object CypienSDK {
     var logObserver: ((String) -> Unit)? = null
     @Volatile private var application: Application? = null
 
-    /** Application context — exposed for GA4Bridge Firebase Analytics access */
-    internal val appContext: Context? get() = application?.applicationContext
-
+    @SuppressLint("StaticFieldLeak")
     internal var storage: StorageProvider? = null
     internal var sessionManager: SessionManager? = null
     internal var screenManager: ScreenManager? = null
@@ -60,6 +59,7 @@ object CypienSDK {
     internal var abTestManager: ABTestManager? = null
     internal var dynamicContentManager: DynamicContentManager? = null
     internal var triggerManager: TriggerManager? = null
+    @SuppressLint("StaticFieldLeak")
     internal var emitter: Emitter? = null
 
     /** Resolved workspace settings — starts as provided or cached, refreshed in background. */
@@ -568,17 +568,11 @@ object CypienDebugAPI {
     /** Workspace space identifier from resolved settings (for debug apps). */
     val workspaceSpace: String? get() = CypienSDK.workspaceSettings.workspaceSpace
 
-    /** Resolved emit mode from workspace settings (for debug apps). */
-    val resolvedEmitMode: String get() = CypienSDK.workspaceSettings.sdkSettings.emitMode ?: "dual"
-
     /** SDK configuration (for debug/test apps — mirrors iOS's public config access). */
     val config: CypienConfig? get() = CypienSDK.config
 
     /** Resolved workspace settings (for debug/test apps — mirrors iOS's public workspaceSettings access). */
     val workspaceSettings: CypienWorkspaceSettings get() = CypienSDK.workspaceSettings
-
-    /** Whether Firebase Analytics (GA4) is available at runtime. */
-    val isFirebaseAvailable: Boolean get() = io.cypien.sdk.emitters.GA4Bridge.isAvailable()
 
     /** Force flush the event buffer immediately. */
     fun forceEmit() { CypienSDK.emitter?.flushBuffer() }

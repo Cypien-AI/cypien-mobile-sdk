@@ -27,8 +27,6 @@ data class CypienUserSession(
     var engagementTimeMs:    Double  = 0.0,
     var lastEngagementTime:  Long,
     var engagementEventCount: Int    = 0,
-    var lastGA4EventTime:    Long,
-    var ga4EventCount:       Int     = 0,
     var sessionNumber:       Int     = 1,
     var sessionStartDate:    String  = ""    // "YYYY-MM-DD"
 )

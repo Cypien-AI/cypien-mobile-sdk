@@ -345,7 +345,7 @@ import React       // RCTEventEmitter
         let screensArr = convDict["conversionEvents"] as? [[String: Any]] ?? []
         let screens: [CypienScreenConversionRule] = screensArr.compactMap { c in
             guard let typeStr = c["event"] as? String,
-                  let eventType = CypienGA4EventType(rawValue: typeStr),
+                  let eventType = CypienEventType(rawValue: typeStr),
                   let path = c["path"] as? String else { return nil }
             return CypienScreenConversionRule(type: eventType, path: path,
                                               matchType: parseMatchType(c["matchType"] as? String))
@@ -355,7 +355,7 @@ import React       // RCTEventEmitter
         let forms: [CypienFormConversionRule] = formsArr.compactMap { f in
             guard let fId = f["formId"] as? String,
                   let typeStr = f["type"] as? String,
-                  let eventType = CypienGA4EventType(rawValue: typeStr) else { return nil }
+                  let eventType = CypienEventType(rawValue: typeStr) else { return nil }
             return CypienFormConversionRule(type: eventType, formId: fId,
                                             name: f["name"] as? String,
                                             trackFieldDetails: f["trackFieldDetails"] as? Bool ?? false)

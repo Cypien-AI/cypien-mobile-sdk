@@ -22,7 +22,7 @@ import java.net.URL
  *   2. Filter by fromInterest + fromSegment + productSku
  *   3. Random assignment: random(0-100) < percent -> variant/control
  *   4. If variant: override interest/segment, save to backend
- *   5. Track exposure for GA4/emit
+ *   5. Track exposure in the analytics payload
  */
 internal class ABTestManager(
     private val storage: StorageProvider,
