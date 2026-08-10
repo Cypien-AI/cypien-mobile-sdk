@@ -23,15 +23,15 @@ jobs:
         run: sudo xcode-select -s /Applications/Xcode_15.4.app
 
       - name: Resolve SPM dependencies
-        working-directory: ios
         run: swift package resolve
 
       - name: Build (release)
-        working-directory: ios
-        run: |
-          swift build -c release \
-            --target CypienSDK \
-            2>&1 | xcpretty || true
+        run: >-
+          xcodebuild -scheme CypienSDK
+          -destination "generic/platform=iOS Simulator"
+          -configuration Release
+          CODE_SIGNING_ALLOWED=NO
+          build
 
       - name: Validate privacy manifest
         working-directory: ios/Sources/CypienSDK
@@ -59,7 +59,6 @@ jobs:
         run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
 
       - name: Build XCFramework (iOS device + simulator)
-        working-directory: ios
         run: |
           # Build for iOS device (arm64)
           xcodebuild archive \
@@ -68,6 +67,7 @@ jobs:
             -archivePath build/CypienSDK-iOS.xcarchive \
             SKIP_INSTALL=NO \
             BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
+            CODE_SIGNING_ALLOWED=NO \
             -quiet
 
           # Build for iOS Simulator (arm64 + x86_64)
@@ -77,12 +77,13 @@ jobs:
             -archivePath build/CypienSDK-iOS-Simulator.xcarchive \
             SKIP_INSTALL=NO \
             BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
+            CODE_SIGNING_ALLOWED=NO \
             -quiet
 
           # Create XCFramework
           xcodebuild -create-xcframework \
-            -framework build/CypienSDK-iOS.xcarchive/Products/Library/Frameworks/CypienSDK.framework \
-            -framework build/CypienSDK-iOS-Simulator.xcarchive/Products/Library/Frameworks/CypienSDK.framework \
+            -framework build/CypienSDK-iOS.xcarchive/Products/usr/local/lib/CypienSDK.framework \
+            -framework build/CypienSDK-iOS-Simulator.xcarchive/Products/usr/local/lib/CypienSDK.framework \
             -output build/CypienSDK.xcframework
 
           # Zip for distribution
@@ -92,7 +93,7 @@ jobs:
       - name: Attach XCFramework to GitHub Release
         uses: softprops/action-gh-release@v1
         with:
-          files: ios/build/CypienSDK-${{ steps.version.outputs.VERSION }}.xcframework.zip
+          files: build/CypienSDK-${{ steps.version.outputs.VERSION }}.xcframework.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
