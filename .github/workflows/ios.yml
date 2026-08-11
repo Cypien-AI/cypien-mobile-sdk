@@ -17,7 +17,7 @@ jobs:
     runs-on: macos-14           # Apple Silicon — Xcode 15+
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_15.4.app
@@ -49,7 +49,7 @@ jobs:
       contents: write
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_15.4.app
@@ -107,7 +107,7 @@ jobs:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           repository: Cypien-AI/cypien-ios-sdk
           ref: main
@@ -116,6 +116,20 @@ jobs:
       - name: Extract version from tag
         id: version
         run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+
+      - name: Validate distribution access and version
+        env:
+          GH_TOKEN: ${{ secrets.IOS_SDK_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          test "$(gh api repos/Cypien-AI/cypien-ios-sdk --jq '.permissions.push')" = "true" || {
+            echo "::error::IOS_SDK_TOKEN needs Contents: Read and write for Cypien-AI/cypien-ios-sdk"
+            exit 1
+          }
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::$TAG already exists in Cypien-AI/cypien-ios-sdk"
+            exit 1
+          fi
 
       - name: Get XCFramework checksum
         id: checksum
