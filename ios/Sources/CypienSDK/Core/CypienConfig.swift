@@ -59,8 +59,8 @@ public struct CypienConfig {
 
     // MARK: - Optional (future use)
 
-    /// API key for authenticating requests. Optional — not enforced yet.
-    /// Will be used in a future security phase.
+    /// API key for authenticating production SDK requests.
+    /// The empty default remains only for local/offline compatibility.
     public let apiKey: String
 
     // MARK: - Optional

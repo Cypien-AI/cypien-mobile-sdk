@@ -14,18 +14,37 @@ internal final class ContentManager {
 
     private let baseURL: URL
     private let workspaceId: String
+    private let callbacksLock = NSLock()
 
     /// Registered content callbacks per tag
     private var tagCallbacks: [String: [(CypienContentResult) -> Void]] = [:]
 
     init(config: CypienConfig) {
         self.workspaceId = config.workspaceId
+        self.baseURL = Self.contentBaseURL(for: config)
+    }
 
-        // Derive base URL from endpointURL
-        var comps = URLComponents(url: config.endpointURL, resolvingAgainstBaseURL: false)
+    static func contentBaseURL(for config: CypienConfig) -> URL {
+        let source: URL
+        if let explicit = config.workspaceBaseURL {
+            source = explicit
+        } else {
+            switch config.environment {
+            case .production:
+                source = URL(string: "https://gateway.cypien.ai")!
+            case .custom(let url):
+                source = url
+            }
+        }
+        var comps = URLComponents(url: source, resolvingAgainstBaseURL: false)
         comps?.path  = ""
         comps?.query = nil
-        self.baseURL = comps?.url ?? config.endpointURL
+        return comps?.url ?? source
+    }
+
+    static func encodedPathComponent(_ value: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
     }
 
     // MARK: - Tag Callback Registration
@@ -44,6 +63,8 @@ internal final class ContentManager {
     /// }
     /// ```
     func onContentReady(tag: String, callback: @escaping (CypienContentResult) -> Void) {
+        callbacksLock.lock()
+        defer { callbacksLock.unlock() }
         if tagCallbacks[tag] == nil {
             tagCallbacks[tag] = []
         }
@@ -66,7 +87,8 @@ internal final class ContentManager {
         sku: String,
         tag: String,
         category: String? = nil,
-        lang: String? = nil
+        lang: String? = nil,
+        completion: ((CypienContentResult) -> Void)? = nil
     ) async {
         let sdk = Cypien.shared
         // Wait for interest to be ready before fetching content
@@ -82,7 +104,10 @@ internal final class ContentManager {
         // Build URL — use gateway mobile endpoint which resolves space from workspaceId
         let wsBaseURL = sdk.config?.workspaceBaseURL ?? baseURL
         var comps = URLComponents(url: wsBaseURL, resolvingAgainstBaseURL: false)
-        comps?.path = "/script/mobile/description/\(cleanSku)/\(segment)/\(interest)/\(cat)"
+        let path = [cleanSku, segment, interest, cat]
+            .map(Self.encodedPathComponent)
+            .joined(separator: "/")
+        comps?.percentEncodedPath = "/script/mobile/description/\(path)"
 
         var queryItems: [URLQueryItem] = [
             URLQueryItem(name: "workspaceId", value: workspaceId)
@@ -96,7 +121,7 @@ internal final class ContentManager {
         comps?.queryItems = queryItems
 
         guard let url = comps?.url else {
-            deliverResult(tag: tag, result: .error(CypienContentError.invalidResponse))
+            deliverResult(tag: tag, result: .error(CypienContentError.invalidResponse), completion: completion)
             return
         }
 
@@ -115,19 +140,19 @@ internal final class ContentManager {
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
             if statusCode == 401 {
                 sdk.log("[ContentManager] 🔑 HTTP 401 — invalid API key, skipping")
-                deliverResult(tag: tag, result: .empty)
+                deliverResult(tag: tag, result: .empty, completion: completion)
                 return
             }
             guard statusCode == 200 else {
                 let body = String(data: data, encoding: .utf8) ?? ""
                 sdk.log("[ContentManager] ❌ HTTP \(statusCode) for sku=\(cleanSku) body=\(body.prefix(200))")
-                deliverResult(tag: tag, result: .empty)
+                deliverResult(tag: tag, result: .empty, completion: completion)
                 return
             }
 
             let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
             if let description = json?["description"] as? String, !description.isEmpty {
-                deliverResult(tag: tag, result: .description(text: description))
+                deliverResult(tag: tag, result: .description(text: description), completion: completion)
 
                 let interestName = sdk.workspaceSettings.interestHierarchy?.interests.first {
                     ($0.secondId != nil && String($0.secondId!) == interest) || $0.id == interest
@@ -146,11 +171,11 @@ internal final class ContentManager {
             } else {
                 let body = String(data: data, encoding: .utf8) ?? ""
                 sdk.log("[ContentManager] ⚠️ Empty description for sku=\(cleanSku) response=\(body.prefix(200))")
-                deliverResult(tag: tag, result: .empty)
+                deliverResult(tag: tag, result: .empty, completion: completion)
             }
         } catch {
             sdk.log("[ContentManager] ❌ Network error: \(error.localizedDescription)")
-            deliverResult(tag: tag, result: .error(CypienContentError.networkError(error.localizedDescription)))
+            deliverResult(tag: tag, result: .error(CypienContentError.networkError(error.localizedDescription)), completion: completion)
         }
     }
 
@@ -172,7 +197,8 @@ internal final class ContentManager {
         sku: String,
         tag: String,
         category: String? = nil,
-        lang: String? = nil
+        lang: String? = nil,
+        completion: ((CypienContentResult) -> Void)? = nil
     ) async {
         let sdk = Cypien.shared
         await sdk.interestManager?.waitUntilReady()
@@ -186,7 +212,10 @@ internal final class ContentManager {
         let wsBaseURL = sdk.config?.workspaceBaseURL ?? baseURL
         sdk.log("[ContentManager][DEBUG] workspaceBaseURL=\(sdk.config?.workspaceBaseURL?.absoluteString ?? "nil") baseURL=\(baseURL.absoluteString) wsBaseURL=\(wsBaseURL.absoluteString)")
         var comps = URLComponents(url: wsBaseURL, resolvingAgainstBaseURL: false)
-        comps?.path = "/script/mobile/image/\(cleanSku)/\(segment)/\(interest)/\(cat)"
+        let path = [cleanSku, segment, interest, cat]
+            .map(Self.encodedPathComponent)
+            .joined(separator: "/")
+        comps?.percentEncodedPath = "/script/mobile/image/\(path)"
 
         var queryItems: [URLQueryItem] = [
             URLQueryItem(name: "workspaceId", value: workspaceId)
@@ -200,7 +229,7 @@ internal final class ContentManager {
         comps?.queryItems = queryItems
 
         guard let url = comps?.url else {
-            deliverResult(tag: tag, result: .error(CypienContentError.invalidResponse))
+            deliverResult(tag: tag, result: .error(CypienContentError.invalidResponse), completion: completion)
             return
         }
 
@@ -219,19 +248,19 @@ internal final class ContentManager {
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
             if statusCode == 401 {
                 sdk.log("[ContentManager] 🔑 HTTP 401 — invalid API key, skipping")
-                deliverResult(tag: tag, result: .empty)
+                deliverResult(tag: tag, result: .empty, completion: completion)
                 return
             }
             guard statusCode == 200 else {
                 let body = String(data: data, encoding: .utf8) ?? ""
                 sdk.log("[ContentManager] product-image HTTP \(statusCode) for sku=\(cleanSku) body=\(body.prefix(200))")
-                deliverResult(tag: tag, result: .empty)
+                deliverResult(tag: tag, result: .empty, completion: completion)
                 return
             }
 
             let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
             if let imgUrlStr = json?["imageUrl"] as? String, !imgUrlStr.isEmpty, let imgUrl = URL(string: imgUrlStr) {
-                deliverResult(tag: tag, result: .image(url: imgUrl, link: nil))
+                deliverResult(tag: tag, result: .image(url: imgUrl, link: nil), completion: completion)
 
                 let interestName = sdk.workspaceSettings.interestHierarchy?.interests.first {
                     ($0.secondId != nil && String($0.secondId!) == interest) || $0.id == interest
@@ -249,11 +278,11 @@ internal final class ContentManager {
                 sdk.log("[ContentManager] Product image served: sku=\(cleanSku) interest=\(interest)(\(interestName ?? "?")) url=\(imgUrlStr.prefix(80))")
             } else {
                 sdk.log("[ContentManager] Empty product image for sku=\(cleanSku)")
-                deliverResult(tag: tag, result: .empty)
+                deliverResult(tag: tag, result: .empty, completion: completion)
             }
         } catch {
             sdk.log("[ContentManager] product-image error: \(error.localizedDescription)")
-            deliverResult(tag: tag, result: .error(CypienContentError.networkError(error.localizedDescription)))
+            deliverResult(tag: tag, result: .error(CypienContentError.networkError(error.localizedDescription)), completion: completion)
         }
     }
 
@@ -272,7 +301,8 @@ internal final class ContentManager {
     ///   - lang: Language code (optional)
     func fetchImage(
         tag: String,
-        lang: String? = nil
+        lang: String? = nil,
+        completion: ((CypienContentResult) -> Void)? = nil
     ) async {
         let sdk = Cypien.shared
         await sdk.interestManager?.waitUntilReady()
@@ -284,7 +314,7 @@ internal final class ContentManager {
         comps?.queryItems = [URLQueryItem(name: "workspaceId", value: workspaceId)]
 
         guard let url = comps?.url else {
-            deliverResult(tag: tag, result: .error(CypienContentError.invalidResponse))
+            deliverResult(tag: tag, result: .error(CypienContentError.invalidResponse), completion: completion)
             return
         }
 
@@ -302,9 +332,12 @@ internal final class ContentManager {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.cachePolicy = .reloadIgnoringLocalCacheData
+        if let apiKey = sdk.config?.apiKey, !apiKey.isEmpty {
+            req.setValue(apiKey, forHTTPHeaderField: "X-Cypien-Api-Key")
+        }
 
         guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else {
-            deliverResult(tag: tag, result: .error(CypienContentError.invalidResponse))
+            deliverResult(tag: tag, result: .error(CypienContentError.invalidResponse), completion: completion)
             return
         }
         req.httpBody = bodyData
@@ -312,14 +345,14 @@ internal final class ContentManager {
         do {
             let (data, response) = try await URLSession.shared.data(for: req)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                deliverResult(tag: tag, result: .empty)
+                deliverResult(tag: tag, result: .empty, completion: completion)
                 return
             }
 
             let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
             if let imgUrlStr = json?["imgUrl"] as? String, let imgUrl = URL(string: imgUrlStr) {
                 let hrefLink = (json?["hrefLink"] as? String).flatMap { URL(string: $0) }
-                deliverResult(tag: tag, result: .image(url: imgUrl, link: hrefLink))
+                deliverResult(tag: tag, result: .image(url: imgUrl, link: hrefLink), completion: completion)
                 let imgSegment = ProcessorManager.shared.latestSegment?.dominantSegment.rawValue ?? ""
                 let imgWorkspace = sdk.workspaceSettings.workspaceSpace ?? sdk.config?.workspaceId ?? ""
                 sdk.track(event: "cypien_content_served", parameters: [
@@ -331,10 +364,10 @@ internal final class ContentManager {
                 ])
                 sdk.log("[ContentManager] Image served: tag=\(tag) url=\(imgUrlStr) interest=\(interest)")
             } else {
-                deliverResult(tag: tag, result: .empty)
+                deliverResult(tag: tag, result: .empty, completion: completion)
             }
         } catch {
-            deliverResult(tag: tag, result: .error(CypienContentError.networkError(error.localizedDescription)))
+            deliverResult(tag: tag, result: .error(CypienContentError.networkError(error.localizedDescription)), completion: completion)
         }
     }
 
@@ -351,7 +384,10 @@ internal final class ContentManager {
         for (tag, slotConfig) in slots {
             guard slotConfig.autoFetch else { continue }
             guard slotConfig.screenTypes.isEmpty || slotConfig.screenTypes.contains(screenType.lowercased()) else { continue }
-            guard tagCallbacks[tag] != nil else { continue } // Only fetch if someone is listening
+            callbacksLock.lock()
+            let hasCallbacks = tagCallbacks[tag] != nil
+            callbacksLock.unlock()
+            guard hasCallbacks else { continue } // Only fetch if someone is listening
 
             Task.detached(priority: .utility) { [weak self] in
                 switch slotConfig.type.lowercased() {
@@ -372,15 +408,24 @@ internal final class ContentManager {
 
     // MARK: - Private
 
-    private func deliverResult(tag: String, result: CypienContentResult) {
-        guard let callbacks = tagCallbacks[tag] else { return }
+    private func deliverResult(
+        tag: String,
+        result: CypienContentResult,
+        completion: ((CypienContentResult) -> Void)? = nil
+    ) {
+        callbacksLock.lock()
+        let callbacks = tagCallbacks[tag] ?? []
+        callbacksLock.unlock()
         for cb in callbacks {
             cb(result)
         }
+        completion?(result)
     }
 
     /// Remove all callbacks (cleanup)
     func reset() {
+        callbacksLock.lock()
+        defer { callbacksLock.unlock() }
         tagCallbacks.removeAll()
     }
 }

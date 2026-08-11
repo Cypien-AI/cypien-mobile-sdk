@@ -564,11 +564,11 @@ public struct CypienContentAPI {
         lang: String? = nil,
         callback: @escaping (CypienContentResult) -> Void
     ) {
-        sdk?.contentManager?.onContentReady(tag: tag) { result in
-            DispatchQueue.main.async { callback(result) }
-        }
         Task.detached(priority: .utility) { [weak sdk] in
-            await sdk?.contentManager?.fetchDescription(sku: sku, tag: tag, category: category, lang: lang)
+            await sdk?.contentManager?.fetchDescription(
+                sku: sku, tag: tag, category: category, lang: lang,
+                completion: { result in DispatchQueue.main.async { callback(result) } }
+            )
         }
     }
 
@@ -587,11 +587,11 @@ public struct CypienContentAPI {
         lang: String? = nil,
         callback: @escaping (CypienContentResult) -> Void
     ) {
-        sdk?.contentManager?.onContentReady(tag: tag) { result in
-            DispatchQueue.main.async { callback(result) }
-        }
         Task.detached(priority: .utility) { [weak sdk] in
-            await sdk?.contentManager?.fetchProductImage(sku: sku, tag: tag, category: category, lang: lang)
+            await sdk?.contentManager?.fetchProductImage(
+                sku: sku, tag: tag, category: category, lang: lang,
+                completion: { result in DispatchQueue.main.async { callback(result) } }
+            )
         }
     }
 
@@ -608,11 +608,11 @@ public struct CypienContentAPI {
         lang: String? = nil,
         callback: @escaping (CypienContentResult) -> Void
     ) {
-        sdk?.contentManager?.onContentReady(tag: tag) { result in
-            DispatchQueue.main.async { callback(result) }
-        }
         Task.detached(priority: .utility) { [weak sdk] in
-            await sdk?.contentManager?.fetchImage(tag: tag, lang: lang)
+            await sdk?.contentManager?.fetchImage(
+                tag: tag, lang: lang,
+                completion: { result in DispatchQueue.main.async { callback(result) } }
+            )
         }
     }
 }

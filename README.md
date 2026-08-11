@@ -3,7 +3,7 @@
 [![iOS](https://img.shields.io/badge/iOS-13.0%2B-blue?logo=apple)](https://developer.apple.com)
 [![Android](https://img.shields.io/badge/Android-API%2021%2B-green?logo=android)](https://developer.android.com)
 [![React Native](https://img.shields.io/badge/React%20Native-0.70%2B-61DAFB?logo=react)](https://reactnative.dev)
-[![GitHub release](https://img.shields.io/github/v/release/Cypien-AI/cypien-mobile-sdk)](https://github.com/Cypien-AI/cypien-mobile-sdk/releases/latest)
+[![Version](https://img.shields.io/badge/version-1.0.3-orange)](https://github.com/Cypien-AI/cypien-mobile-sdk/releases)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
 Mobile SDK for behavioral analytics and personalized content delivery. Tracks user interactions to build interest profiles and serves personalized product descriptions, images, and banners — bringing web-level personalization to native mobile apps.

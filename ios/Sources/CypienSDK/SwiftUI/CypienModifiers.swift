@@ -15,14 +15,14 @@ struct CypienDescriptionModifier: ViewModifier {
 
     private func fetch() {
         let tagToUse = tag.isEmpty ? "product_description" : tag
-        Cypien.shared.content.onContentReady(tag: tagToUse) { result in
-            if case .description(let text) = result {
-                DispatchQueue.main.async { onResult(text) }
-            }
-        }
         Task.detached(priority: .utility) {
             await Cypien.shared.contentManager?.fetchDescription(
-                sku: sku, tag: tagToUse, category: category, lang: lang
+                sku: sku, tag: tagToUse, category: category, lang: lang,
+                completion: { result in
+                    if case .description(let text) = result {
+                        DispatchQueue.main.async { onResult(text) }
+                    }
+                }
             )
         }
     }
@@ -43,14 +43,14 @@ struct CypienProductImageModifier: ViewModifier {
 
     private func fetch() {
         let tagToUse = tag.isEmpty ? "product_image" : tag
-        Cypien.shared.content.onContentReady(tag: tagToUse) { result in
-            if case .image(let url, _) = result {
-                DispatchQueue.main.async { onResult(url) }
-            }
-        }
         Task.detached(priority: .utility) {
             await Cypien.shared.contentManager?.fetchProductImage(
-                sku: sku, tag: tagToUse, category: category, lang: lang
+                sku: sku, tag: tagToUse, category: category, lang: lang,
+                completion: { result in
+                    if case .image(let url, _) = result {
+                        DispatchQueue.main.async { onResult(url) }
+                    }
+                }
             )
         }
     }
@@ -68,13 +68,15 @@ struct CypienImageModifier: ViewModifier {
     }
 
     private func fetch() {
-        Cypien.shared.content.onContentReady(tag: tag) { result in
-            if case .image(let url, let link) = result {
-                DispatchQueue.main.async { onResult(url, link) }
-            }
-        }
         Task.detached(priority: .utility) {
-            await Cypien.shared.contentManager?.fetchImage(tag: tag, lang: lang)
+            await Cypien.shared.contentManager?.fetchImage(
+                tag: tag, lang: lang,
+                completion: { result in
+                    if case .image(let url, let link) = result {
+                        DispatchQueue.main.async { onResult(url, link) }
+                    }
+                }
+            )
         }
     }
 }

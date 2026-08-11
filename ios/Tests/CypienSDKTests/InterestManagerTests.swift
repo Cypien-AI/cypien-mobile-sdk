@@ -126,7 +126,7 @@ final class InterestManagerTests: XCTestCase {
 
     private func storeCache(_ data: InterestManager.InterestCacheData) {
         storage.defaults.setData(
-            key: "cypien_interest_data_v1",
+            key: "cypien_interest_data_v2_test",
             value: try! JSONEncoder().encode(data)
         )
     }

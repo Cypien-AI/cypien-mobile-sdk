@@ -15,7 +15,6 @@ internal final class InterestManager {
 
     // MARK: - Constants
 
-    private static let cacheKey       = "cypien_interest_data_v1"
     private static let refreshMinutes = 20.0        // USER_INTEREST_UPDATE_MINUTE
     private static let overrideExpirationDays = 30   // UTM_OVERRIDE_EXPIRATION_DAY
 
@@ -26,6 +25,7 @@ internal final class InterestManager {
     private let workspaceId: String
     private let apiKey: String
     private let settingsProvider: () -> CypienWorkspaceSettings
+    private var cacheKey: String { "cypien_interest_data_v2_\(workspaceId)" }
 
     // MARK: - State
 
@@ -95,7 +95,7 @@ internal final class InterestManager {
     ) {
         self.storage = storage
         self.workspaceId = config.workspaceId
-        self.workspaceBaseURL = config.workspaceBaseURL ?? config.endpointURL
+        self.workspaceBaseURL = ContentManager.contentBaseURL(for: config)
         self.apiKey = config.apiKey
         self.settingsProvider = settingsProvider
 
@@ -315,7 +315,7 @@ internal final class InterestManager {
     // MARK: - Private: Cache (UserDefaults)
 
     private func loadFromCache() {
-        guard let data = storage.defaults.getData(key: Self.cacheKey) else { return }
+        guard let data = storage.defaults.getData(key: cacheKey) else { return }
         guard let cached = try? JSONDecoder().decode(InterestCacheData.self, from: data) else { return }
 
         self.interestData = cached
@@ -333,7 +333,7 @@ internal final class InterestManager {
 
     private func saveToCache(_ data: InterestCacheData) {
         guard let encoded = try? JSONEncoder().encode(data) else { return }
-        storage.defaults.setData(key: Self.cacheKey, value: encoded)
+        storage.defaults.setData(key: cacheKey, value: encoded)
     }
 
     // MARK: - Private: Notify
@@ -351,7 +351,7 @@ internal final class InterestManager {
         overrideInterest = nil
         overrideExpiry = nil
         isFetching = false
-        storage.defaults.remove(key: Self.cacheKey)
+        storage.defaults.remove(key: cacheKey)
     }
 
 }

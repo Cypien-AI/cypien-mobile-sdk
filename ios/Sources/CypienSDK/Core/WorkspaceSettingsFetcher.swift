@@ -5,20 +5,17 @@ import Foundation
 /// Mobile fetches settings at runtime — mirrors the build-time injection used
 /// by the web SDK (`SCRIPT_CONSTANTS` in `prebuild/constants.ts`).
 ///
-/// Primary endpoint: `GET {baseURL}/script/workspace/mobile-settings?workspace_id=...`
+/// Endpoint: `GET {baseURL}/script/workspace/mobile-settings?workspaceId=...`
 ///   Returns ALL settings in one response (content, interest hierarchy, A/B tests, etc.)
-///
-/// Fallback endpoint: `GET {baseURL}/script/workspace/conversion-settings?workspace_id=...`
-///   Returns only page + conversion settings (Phase 1 compatibility)
 ///
 /// Cache: UserDefaults, TTL 1 hour. Cached value is used immediately on next launch
 /// while a fresh fetch runs in background (stale-while-revalidate).
 public final class WorkspaceSettingsFetcher {
 
-    // Cache version bumped to v2 for expanded settings format
-    private static let cacheDataKey = "cypien_ws_settings_v2"
-    private static let cacheTTLKey  = "cypien_ws_settings_ttl_v2"
     private static let cacheTTL: TimeInterval = 3600 // 1 hour
+
+    static func cacheDataKey(for workspaceId: String) -> String { "cypien_ws_settings_v3_\(workspaceId)" }
+    private static func cacheTTLKey(for workspaceId: String) -> String { "cypien_ws_settings_ttl_v3_\(workspaceId)" }
 
     private let workspaceId: String
     private let apiKey: String
@@ -44,15 +41,15 @@ public final class WorkspaceSettingsFetcher {
 
     /// Returns the last successfully fetched settings, or nil if never fetched.
     func cachedSettings() -> CypienWorkspaceSettings? {
-        guard let data = defaults?.data(forKey: Self.cacheDataKey) else {
+        guard let data = defaults?.data(forKey: Self.cacheDataKey(for: workspaceId)) else {
             sdkLog("📦 Cache: no cached settings found for WS-\(workspaceId)")
             return nil
         }
-        guard let settings = try? JSONDecoder().decode(WorkspaceSettingsDTO.self, from: data).toSettings() else {
+        guard let settings = try? Self.decode(data) else {
             sdkLog("📦 Cache: parse failed for WS-\(workspaceId)")
             return nil
         }
-        let age = Date().timeIntervalSince1970 - (defaults?.double(forKey: Self.cacheTTLKey) ?? 0)
+        let age = Date().timeIntervalSince1970 - (defaults?.double(forKey: Self.cacheTTLKey(for: workspaceId)) ?? 0)
         sdkLog("📦 Cache HIT for WS-\(workspaceId) — age=\(Int(age))s pages=\(settings.pageSettings.pages.count) conversions=\(settings.conversionSettings.screens.count)")
         return settings
     }
@@ -60,21 +57,14 @@ public final class WorkspaceSettingsFetcher {
     // MARK: - Remote fetch
 
     /// Fetches fresh settings from the backend.
-    /// First tries the unified mobile-settings endpoint, then falls back to conversion-settings.
     /// Persists the result to cache on success.
     /// Returns nil on network error or non-200 response.
     public func fetch() async -> CypienWorkspaceSettings? {
         sdkLog("📡 Fetching WS-\(workspaceId) settings")
-        var unauthorized = false
-        if let result = await fetchFromEndpoint("/script/workspace/mobile-settings", unauthorized: &unauthorized) {
-            return result
-        }
-        if unauthorized { return nil }
-        sdkLog("⚠️ mobile-settings failed — falling back to conversion-settings")
-        return await fetchFromEndpoint("/script/workspace/conversion-settings", unauthorized: &unauthorized)
+        return await fetchFromEndpoint("/script/workspace/mobile-settings")
     }
 
-    private func fetchFromEndpoint(_ path: String, unauthorized: inout Bool) async -> CypienWorkspaceSettings? {
+    private func fetchFromEndpoint(_ path: String) async -> CypienWorkspaceSettings? {
         var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
         comps?.path       = path
         comps?.queryItems = [URLQueryItem(name: "workspaceId", value: workspaceId)]
@@ -95,7 +85,6 @@ public final class WorkspaceSettingsFetcher {
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
             if statusCode == 401 {
                 sdkLog("🔑 \(path) → HTTP 401 — invalid API key, stopping retries")
-                unauthorized = true
                 return nil
             }
             guard statusCode == 200 else {
@@ -103,17 +92,9 @@ public final class WorkspaceSettingsFetcher {
                 return nil
             }
 
-            // Gateway wraps response as { status, data } — try both formats
-            let decoded: WorkspaceSettingsDTO
-            if let wrapper = try? JSONDecoder().decode(WrappedResponseDTO.self, from: data),
-               wrapper.status == "success", let inner = wrapper.data {
-                decoded = inner
-            } else {
-                decoded = try JSONDecoder().decode(WorkspaceSettingsDTO.self, from: data)
-            }
-            let settings = decoded.toSettings()
-            defaults?.set(data, forKey: Self.cacheDataKey)
-            defaults?.set(Date().timeIntervalSince1970, forKey: Self.cacheTTLKey)
+            let settings = try Self.decode(data)
+            defaults?.set(data, forKey: Self.cacheDataKey(for: workspaceId))
+            defaults?.set(Date().timeIntervalSince1970, forKey: Self.cacheTTLKey(for: workspaceId))
             sdkLog("✅ \(path) → HTTP 200 — pages=\(settings.pageSettings.pages.count) conversions=\(settings.conversionSettings.screens.count) abTests=\(settings.abTests.count) triggers=\(settings.triggers.count) interests=\(settings.interestHierarchy?.interests.count ?? 0) slots=\(settings.contentSettings.slots.count) descEnabled=\(settings.contentSettings.descriptionEnabled) modules=\(settings.moduleSettings.count) bytes=\(data.count)")
             return settings
         } catch {
@@ -126,10 +107,25 @@ public final class WorkspaceSettingsFetcher {
         Cypien.shared.log("[WorkspaceSettings] \(msg)")
     }
 
+    static func decode(_ data: Data) throws -> CypienWorkspaceSettings {
+        let decoder = JSONDecoder()
+        if let wrapper = try? decoder.decode(WrappedResponseDTO.self, from: data),
+           let status = wrapper.status {
+            guard status == "success", let inner = wrapper.data else {
+                throw DecodingError.dataCorrupted(.init(
+                    codingPath: [],
+                    debugDescription: "Workspace settings response was not successful"
+                ))
+            }
+            return inner.toSettings()
+        }
+        return try decoder.decode(WorkspaceSettingsDTO.self, from: data).toSettings()
+    }
+
     /// Whether the cached value is still within TTL.
     var isCacheFresh: Bool {
         guard Cypien.shared.config?.debugMode != true else { return false }
-        guard let ts = defaults?.double(forKey: Self.cacheTTLKey), ts > 0 else { return false }
+        guard let ts = defaults?.double(forKey: Self.cacheTTLKey(for: workspaceId)), ts > 0 else { return false }
         return Date().timeIntervalSince1970 - ts < Self.cacheTTL
     }
 }
@@ -184,6 +180,7 @@ private struct WorkspaceSettingsDTO: Decodable {
         let interests: [InterestNodeDTO]?
         let tracking: [String: Bool]?
         let defaults: [String: String?]?
+        let `default`: [String: String?]?
         struct InterestNodeDTO: Decodable {
             let id: String
             let secondId: String?
@@ -283,6 +280,7 @@ private struct WorkspaceSettingsDTO: Decodable {
     }
 
     let space:              String?
+    let workspaceSpace:     String?
     let pageSettings:       PageSettings?
     let conversionSettings: ConversionSettings?
 
@@ -291,6 +289,7 @@ private struct WorkspaceSettingsDTO: Decodable {
     let interestHierarchy:    InterestHierarchyDTO?
     let interestDetectRules:  [InterestDetectRuleDTO]?
     let abTests:              [ABTestDTO]?
+    let abTest:               [ABTestDTO]?
     let dynamicContents:      [DynamicContentDTO]?
     let dynamicImages:        [DynamicImageDTO]?
     let overrides:            [OverrideDTO]?
@@ -359,7 +358,7 @@ private struct WorkspaceSettingsDTO: Decodable {
                     CypienInterestNode(id: n.id, secondId: n.secondId, name: n.name, parentId: n.parentId, priority: n.priority ?? 0)
                 },
                 tracking: h.tracking ?? [:],
-                defaults: h.defaults ?? [:]
+                defaults: h.defaults ?? h.default ?? [:]
             )
         }
 
@@ -369,7 +368,7 @@ private struct WorkspaceSettingsDTO: Decodable {
         }
 
         // ── abTests (Phase 3) ────────────────────────────────────────────────
-        let tests = (abTests ?? []).map { t in
+        let tests = (abTests ?? abTest ?? []).map { t in
             CypienABTestConfig(uid: t.uid, name: t.name, type: t.type, days: t.days ?? 30,
                                fromInterest: t.fromInterest ?? "", toInterest: t.toInterest ?? "",
                                fromSegment: t.fromSegment ?? "", toSegment: t.toSegment ?? "",
@@ -435,7 +434,7 @@ private struct WorkspaceSettingsDTO: Decodable {
             triggers: triggerConfigs,
             moduleSettings: moduleSettings ?? [:],
             cypienProductUrls: cypienProductUrls ?? productUrls ?? [],
-            workspaceSpace: space
+            workspaceSpace: space ?? workspaceSpace
         )
     }
 }

@@ -4,7 +4,7 @@ import Foundation
 
 /// Result of a content fetch operation.
 /// Delivered via callback to the developer.
-public enum CypienContentResult {
+public enum CypienContentResult: Sendable {
     /// Text content (description — typically markdown-formatted)
     case description(text: String)
 
@@ -15,11 +15,11 @@ public enum CypienContentResult {
     case empty
 
     /// Fetch failed
-    case error(Error)
+    case error(CypienContentError)
 }
 
 /// Errors specific to content fetching.
-public enum CypienContentError: Error, LocalizedError {
+public enum CypienContentError: Error, LocalizedError, Sendable {
     case notInitialized
     case noInterestAvailable
     case noSegmentAvailable
