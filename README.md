@@ -61,20 +61,20 @@ See the SDK in action with a full working integration for iOS and Android:
 In Xcode, open **File → Add Package Dependencies** and enter:
 
 ```
-https://github.com/Cypien-AI/cypien-mobile-sdk.git
+https://github.com/Cypien-AI/cypien-ios-sdk.git
 ```
 
 Or add to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/Cypien-AI/cypien-mobile-sdk.git", from: "1.0.0"),
+    .package(url: "https://github.com/Cypien-AI/cypien-ios-sdk.git", from: "1.0.0"),
 ],
 targets: [
     .target(
         name: "MyApp",
         dependencies: [
-            .product(name: "CypienSDK", package: "cypien-mobile-sdk")
+            .product(name: "CypienSDK", package: "cypien-ios-sdk")
         ]
     ),
 ]
