@@ -32,7 +32,7 @@ public enum CypienBridgeCodec {
             currency: map["currency"] as? String,
             discount: (map["discount"] as? NSNumber)?.doubleValue,
             index: (map["index"] as? NSNumber)?.intValue,
-            itemListName: map["itemListName"] as? String,
+            itemListName: map["itemListName"] as? String
         )
     }
 
