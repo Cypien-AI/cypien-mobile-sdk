@@ -1,0 +1,51 @@
+package io.cypien.sdk
+
+import io.cypien.sdk.core.CypienBridgeCodec
+import io.cypien.sdk.core.CypienEventType
+import io.cypien.sdk.core.CypienPathMatchType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class CypienBridgeCodecTest {
+    @Test
+    fun configAndItemsDecodeAtBridgeSeam() {
+        val config = CypienBridgeCodec.config(mapOf(
+            "workspaceId" to "42",
+            "apiKey" to "key",
+            "endpointURL" to "https://example.test/events",
+            "emitInterval" to 9,
+            "workspaceSettings" to mapOf(
+                "pageSettings" to mapOf(
+                    "excludePaths" to listOf("admin"),
+                    "pages" to listOf(mapOf(
+                        "path" to "product", "matchType" to "startsWith", "type" to "detail"
+                    ))
+                ),
+                "conversionSettings" to mapOf(
+                    "conversionEvents" to listOf(mapOf(
+                        "event" to "purchase", "path" to "thanks", "matchType" to "exact"
+                    )),
+                    "forms" to listOf(mapOf(
+                        "type" to "form_submit", "formId" to "lead", "trackFieldDetails" to true
+                    ))
+                )
+            )
+        ))!!
+
+        assertEquals("42", config.workspaceId)
+        assertEquals(9, config.emitInterval)
+        assertEquals(listOf("admin"), config.workspaceSettings?.pageSettings?.excludePaths)
+        assertEquals(CypienPathMatchType.STARTS_WITH, config.workspaceSettings?.pageSettings?.pages?.first()?.matchType)
+        assertEquals(CypienEventType.PURCHASE, config.workspaceSettings?.conversionSettings?.screens?.first()?.type)
+        assertEquals("lead", config.workspaceSettings?.conversionSettings?.forms?.first()?.formId)
+
+        val items = CypienBridgeCodec.items(listOf(mapOf(
+            "itemId" to "sku", "itemName" to "Shoe", "price" to 12, "quantity" to 2
+        )))
+        assertEquals("sku", items.first().itemId)
+        assertEquals(12.0, items.first().price)
+        assertEquals(2, items.first().quantity)
+        assertNull(CypienBridgeCodec.config(emptyMap()))
+    }
+}

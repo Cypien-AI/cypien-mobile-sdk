@@ -21,22 +21,7 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun initialize(config: ReadableMap) {
-        val workspaceId = config.getString("workspaceId") ?: return
-        val apiKey      = config.getString("apiKey")      ?: return
-        val endpointURL = config.getString("endpointURL") ?: return
-
-        val workspaceSettings = config.getMap("workspaceSettings")
-            ?.let { parseWorkspaceSettings(it) }
-
-        val sdkConfig = CypienConfig(
-            workspaceId          = workspaceId,
-            apiKey               = apiKey,
-            endpointURL          = endpointURL,
-            workspaceSettings    = workspaceSettings,
-            debugMode            = if (config.hasKey("debugMode"))             config.getBoolean("debugMode")             else false,
-            emitInterval         = if (config.hasKey("emitInterval"))          config.getDouble("emitInterval").toLong()  else 15L,
-            autoInterceptNetwork = if (config.hasKey("autoInterceptNetwork"))  config.getBoolean("autoInterceptNetwork")  else false
-        )
+        val sdkConfig = CypienBridgeCodec.config(config.toHashMap()) ?: return
         CypienSDK.initialize(reactApplicationContext.applicationContext
             .let { it as android.app.Application }, sdkConfig)
 
@@ -196,38 +181,38 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
     @ReactMethod
     fun trackViewItem(item: ReadableMap, currency: String, value: Double?, extraParams: ReadableMap?) {
         CypienSDK.commerce.viewItem(
-            parseItem(item), currency, value,
+            CypienBridgeCodec.item(item.toHashMap()), currency, value,
             extraParams?.toHashMap() as? Map<String, Any>)
     }
 
     @ReactMethod
     fun trackViewItemList(items: ReadableArray, listName: String?, listId: String?) {
-        CypienSDK.commerce.viewItemList(parseItems(items), listName, listId)
+        CypienSDK.commerce.viewItemList(CypienBridgeCodec.items(items.toArrayList()), listName, listId)
     }
 
     @ReactMethod
     fun trackSelectItem(item: ReadableMap, listName: String?) {
-        CypienSDK.commerce.selectItem(parseItem(item), listName)
+        CypienSDK.commerce.selectItem(CypienBridgeCodec.item(item.toHashMap()), listName)
     }
 
     @ReactMethod
     fun trackAddToCart(item: ReadableMap, currency: String, value: Double?) {
-        CypienSDK.commerce.addToCart(parseItem(item), currency, value)
+        CypienSDK.commerce.addToCart(CypienBridgeCodec.item(item.toHashMap()), currency, value)
     }
 
     @ReactMethod
     fun trackRemoveFromCart(item: ReadableMap, currency: String, value: Double?) {
-        CypienSDK.commerce.removeFromCart(parseItem(item), currency, value)
+        CypienSDK.commerce.removeFromCart(CypienBridgeCodec.item(item.toHashMap()), currency, value)
     }
 
     @ReactMethod
     fun trackViewCart(items: ReadableArray, currency: String, value: Double?) {
-        CypienSDK.commerce.viewCart(parseItems(items), currency, value)
+        CypienSDK.commerce.viewCart(CypienBridgeCodec.items(items.toArrayList()), currency, value)
     }
 
     @ReactMethod
     fun trackBeginCheckout(items: ReadableArray, currency: String, value: Double?, coupon: String?) {
-        CypienSDK.commerce.beginCheckout(parseItems(items), currency, value, coupon)
+        CypienSDK.commerce.beginCheckout(CypienBridgeCodec.items(items.toArrayList()), currency, value, coupon)
     }
 
     @ReactMethod
@@ -236,18 +221,18 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
         tax: Double?, shipping: Double?, coupon: String?, paymentMethod: String?
     ) {
         CypienSDK.commerce.purchase(
-            transactionId, parseItems(items), currency, value,
+            transactionId, CypienBridgeCodec.items(items.toArrayList()), currency, value,
             tax, shipping, coupon, paymentMethod)
     }
 
     @ReactMethod
     fun trackAddPaymentInfo(items: ReadableArray, currency: String, value: Double?, paymentType: String?) {
-        CypienSDK.commerce.addPaymentInfo(parseItems(items), currency, value, paymentType)
+        CypienSDK.commerce.addPaymentInfo(CypienBridgeCodec.items(items.toArrayList()), currency, value, paymentType)
     }
 
     @ReactMethod
     fun trackAddShippingInfo(items: ReadableArray, currency: String, value: Double?, shippingTier: String?) {
-        CypienSDK.commerce.addShippingInfo(parseItems(items), currency, value, shippingTier)
+        CypienSDK.commerce.addShippingInfo(CypienBridgeCodec.items(items.toArrayList()), currency, value, shippingTier)
     }
 
     // MARK: - Interest (Phase 2)
@@ -333,93 +318,4 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
         return map
     }
 
-    // MARK: - Private helpers
-
-    private fun parseItem(map: ReadableMap): CypienItem = CypienItem(
-        itemId       = map.getString("itemId")   ?: "",
-        itemName     = map.getString("itemName") ?: "",
-        currency     = map.getString("currency"),
-        price        = if (map.hasKey("price"))    map.getDouble("price")    else null,
-        quantity     = if (map.hasKey("quantity")) map.getInt("quantity")    else null,
-        itemBrand    = map.getString("itemBrand"),
-        itemCategory = map.getString("itemCategory"),
-        itemVariant  = map.getString("itemVariant"),
-        index        = if (map.hasKey("index"))    map.getInt("index")       else null,
-        itemListId   = map.getString("itemListId"),
-        itemListName = map.getString("itemListName"),
-        discount     = if (map.hasKey("discount")) map.getDouble("discount") else null,
-        coupon       = map.getString("coupon")
-    )
-
-    private fun parseItems(arr: ReadableArray): List<CypienItem> =
-        (0 until arr.size()).mapNotNull { arr.getMap(it)?.let(::parseItem) }
-
-    private fun parseWorkspaceSettings(map: ReadableMap): CypienWorkspaceSettings {
-        val pagesMap = map.getMap("pageSettings")
-        val pagesArr = pagesMap?.getArray("pages")
-        val pages = mutableListOf<CypienPageRule>()
-        if (pagesArr != null) {
-            for (i in 0 until pagesArr.size()) {
-                val p = pagesArr.getMap(i) ?: continue
-                val path = p.getString("path") ?: continue
-                val type = parseScreenType(p.getString("type") ?: "other")
-                val matchType = parseMatchType(p.getString("matchType"))
-                pages += CypienPageRule(path = path, matchType = matchType, type = type)
-            }
-        }
-
-        val convMap  = map.getMap("conversionSettings")
-
-        val formsArr = convMap?.getArray("forms")
-        val forms = mutableListOf<CypienFormConversionRule>()
-        if (formsArr != null) {
-            for (i in 0 until formsArr.size()) {
-                val f = formsArr.getMap(i) ?: continue
-                val formId = f.getString("formId") ?: continue
-                val type   = parseEventType(f.getString("type") ?: "") ?: continue
-                val trackFields = if (f.hasKey("trackFieldDetails")) f.getBoolean("trackFieldDetails") else false
-                forms += CypienFormConversionRule(type = type, formId = formId,
-                    name = f.getString("name"), trackFieldDetails = trackFields)
-            }
-        }
-
-        val convEventsArr = convMap?.getArray("conversionEvents")
-        val screens = mutableListOf<CypienScreenConversionRule>()
-        if (convEventsArr != null) {
-            for (i in 0 until convEventsArr.size()) {
-                val c = convEventsArr.getMap(i) ?: continue
-                val event = parseEventType(c.getString("event") ?: "") ?: continue
-                val path  = c.getString("path") ?: continue
-                screens += CypienScreenConversionRule(type = event, path = path,
-                    matchType = parseMatchType(c.getString("matchType")))
-            }
-        }
-
-        return CypienWorkspaceSettings(
-            pageSettings = CypienWorkspacePageSettings(pages = pages),
-            conversionSettings = CypienWorkspaceConversionSettings(screens = screens, forms = forms)
-        )
-    }
-
-    private fun parseMatchType(raw: String?): CypienPathMatchType = when (raw) {
-        "exact"      -> CypienPathMatchType.EXACT
-        "startsWith" -> CypienPathMatchType.STARTS_WITH
-        "endsWith"   -> CypienPathMatchType.ENDS_WITH
-        "regex"      -> CypienPathMatchType.REGEX
-        else         -> CypienPathMatchType.CONTAINS
-    }
-
-    private fun parseScreenType(raw: String): CypienScreenType = when (raw) {
-        "detail"   -> CypienScreenType.DETAIL
-        "list"     -> CypienScreenType.LIST
-        "cart"     -> CypienScreenType.CART
-        "checkout" -> CypienScreenType.CHECKOUT
-        "search"   -> CypienScreenType.SEARCH
-        "home"     -> CypienScreenType.HOME
-        "form"     -> CypienScreenType.FORM
-        else       -> CypienScreenType.OTHER
-    }
-
-    private fun parseEventType(raw: String): CypienEventType? =
-        CypienEventType.values().firstOrNull { it.value == raw }
 }

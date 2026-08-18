@@ -6,8 +6,9 @@ Pod::Spec.new do |s|
   s.author       = { 'Cypien' => 'developer@cypien.ai' }
   s.source       = { :path => '.' }
   s.platform     = :ios, '13.0'
+  s.swift_version = '5.9'
 
-  s.source_files  = 'CypienSDKModule.{h,m,mm}'
+  s.source_files  = 'CypienSDKModule.{h,m,mm}', 'CypienRNBridge.swift'
 
   s.dependency 'React-Core'
   # Native iOS SDK (local path during development)
