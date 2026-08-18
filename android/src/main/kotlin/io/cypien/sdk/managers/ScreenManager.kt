@@ -12,6 +12,8 @@ import io.cypien.sdk.core.*
  */
 internal class ScreenManager(private val config: CypienConfig) {
 
+    var onScreenTracked: ((String, CypienScreenType) -> Unit)? = null
+
     var currentScreen: CypienScreenTrack? = null
         private set
     val screenHistory = mutableListOf<CypienScreenTrack>()
@@ -52,6 +54,7 @@ internal class ScreenManager(private val config: CypienConfig) {
         conversionManager?.autoTrackScreenView(track, params)
         conversionManager?.autoTrackScreenEvents(track)
         checkScreenConversionRules(screenName)
+        onScreenTracked?.invoke(screenName, resolvedType)
     }
 
     private fun finalizeCurrentScreen() {

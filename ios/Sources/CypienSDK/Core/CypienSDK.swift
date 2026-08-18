@@ -360,6 +360,11 @@ public final class Cypien {
         return CypienDynamicContentAPI(sdk: self)
     }
 
+    /// Published recommendation listings for the current screen/audience.
+    public var dynamicListing: CypienDynamicListingAPI {
+        return CypienDynamicListingAPI(sdk: self)
+    }
+
     /// Trigger API — condition-based popup, banner, toast, bottomSheet, ghostDiv.
     /// Access via `Cypien.shared.triggers`.
     public var triggers: CypienTriggerAPI {
@@ -670,6 +675,23 @@ public struct CypienDynamicContentAPI {
     }
 }
 
+// MARK: - Dynamic Listing API
+
+public struct CypienDynamicListingAPI {
+    internal weak var sdk: Cypien?
+
+    internal init(sdk: Cypien) { self.sdk = sdk }
+
+    /// Receive an eligible listing. Render its HTML in a WebView or native component.
+    public func onListing(_ callback: @escaping (CypienDynamicListing) -> Void) {
+        sdk?.dynamicContentManager?.onListing(callback)
+    }
+
+    public func evaluate(forScreen screenName: String) {
+        sdk?.dynamicContentManager?.evaluateListings(forScreen: screenName)
+    }
+}
+
 // MARK: - Commerce API
 
 /// Convenience wrapper for e-commerce events.
@@ -882,5 +904,12 @@ public struct CypienDebugAPI {
     /// Force flush the event buffer immediately.
     public func forceEmit() {
         sdk?.emitter?.flushBuffer()
+    }
+
+    /// Show a trigger through the SDK renderer while debug mode is enabled.
+    public func showTrigger(type: String, content: CypienTriggerContent) {
+        guard let sdk, sdk.config?.debugMode == true,
+              ["popup", "banner", "toast", "bottomSheet"].contains(type) else { return }
+        sdk.triggerManager?.showDebugTrigger(type: type, content: content)
     }
 }

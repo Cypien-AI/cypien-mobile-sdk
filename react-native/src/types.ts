@@ -168,6 +168,14 @@ export interface DynamicAction {
   };
 }
 
+export interface DynamicListing {
+  uid: string;
+  html: string;
+  templateType?: string;
+  pageTitle?: string;
+  segmentId?: string;
+}
+
 // ── Triggers (Phase 4) ───────────────────────────────────────────────────
 
 export interface TriggerEvent {

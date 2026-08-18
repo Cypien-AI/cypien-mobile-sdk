@@ -277,6 +277,16 @@ import React       // RCTEventEmitter
             emitter.sendEvent(withName: "CypienDynamicAction", body: dict)
         }
 
+        CypienSDK.shared.dynamicListing.onListing { listing in
+            emitter.sendEvent(withName: "CypienDynamicListing", body: [
+                "uid": listing.uid,
+                "html": listing.html,
+                "templateType": listing.templateType as Any,
+                "pageTitle": listing.pageTitle as Any,
+                "segmentId": listing.segmentId as Any
+            ])
+        }
+
         // Trigger events
         CypienSDK.shared.triggers.onTrigger { trigger in
             let dict: [String: Any] = [

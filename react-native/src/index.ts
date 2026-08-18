@@ -9,6 +9,7 @@ import type {
   ContentResult,
   ABTestVariant,
   DynamicAction,
+  DynamicListing,
   TriggerEvent,
 } from './types';
 
@@ -21,7 +22,7 @@ const LINKING_ERROR =
   `Make sure to run pod install (iOS) or rebuild the project (Android), ` +
   `and verify that the native module is registered.\n\n`;
 
-const CypienSDKNative: Record<string, (...args: unknown[]) => Promise<void>> =
+const CypienSDKNative: Record<string, (...args: unknown[]) => unknown> =
   NativeModules.CypienSDK ??
   new Proxy(
     {},
@@ -310,6 +311,12 @@ export function onInterestUpdated(callback: (interest: string) => void): () => v
  */
 export function onDynamicAction(callback: (action: DynamicAction) => void): () => void {
   const sub = eventEmitter.addListener('CypienDynamicAction', callback);
+  return () => sub.remove();
+}
+
+/** Listen for dynamic listings eligible for the current screen and audience. */
+export function onDynamicListing(callback: (listing: DynamicListing) => void): () => void {
+  const sub = eventEmitter.addListener('CypienDynamicListing', callback);
   return () => sub.remove();
 }
 

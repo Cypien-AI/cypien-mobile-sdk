@@ -91,6 +91,16 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
             sendEvent("CypienDynamicAction", map)
         }
 
+        CypienSDK.dynamicListing.onListing { listing ->
+            val map = Arguments.createMap()
+            map.putString("uid", listing.uid)
+            map.putString("html", listing.html)
+            listing.templateType?.let { map.putString("templateType", it) }
+            listing.pageTitle?.let { map.putString("pageTitle", it) }
+            listing.segmentId?.let { map.putString("segmentId", it) }
+            sendEvent("CypienDynamicListing", map)
+        }
+
         // Trigger events
         CypienSDK.triggers.onTrigger { trigger ->
             val map = Arguments.createMap()

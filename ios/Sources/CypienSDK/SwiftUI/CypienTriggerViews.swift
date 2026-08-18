@@ -59,43 +59,50 @@ struct CypienTriggersModifier: ViewModifier {
     @ObservedObject private var state = CypienTriggerState.shared
 
     func body(content: Content) -> some View {
-        ZStack {
-            content
+        GeometryReader { geometry in
+            ZStack {
+                content
 
-            if let trigger = state.activeTrigger, trigger.type == "popup" {
-                Color.black.opacity(0.4)
-                    .edgesIgnoringSafeArea(.all)
-                    .onTapGesture { state.dismiss() }
-                CypienPopupView(trigger: trigger) { state.dismiss() }
-            }
+                if let trigger = state.activeTrigger, trigger.type == "popup" {
+                    Color.black.opacity(0.4)
+                        .edgesIgnoringSafeArea(.all)
+                        .onTapGesture { state.dismiss() }
+                    CypienPopupView(trigger: trigger) { state.dismiss() }
+                }
 
-            if let trigger = state.activeTrigger, trigger.type == "banner" {
-                VStack {
-                    CypienBannerView(trigger: trigger) { state.dismiss() }
-                    Spacer()
+                if let trigger = state.activeTrigger, trigger.type == "banner" {
+                    VStack {
+                        CypienBannerView(trigger: trigger) { state.dismiss() }
+                        Spacer()
+                    }
+                    .padding(.top, geometry.safeAreaInsets.top)
+                    .edgesIgnoringSafeArea(.top)
+                }
+
+                if let trigger = state.activeTrigger, trigger.type == "toast" {
+                    VStack {
+                        Spacer()
+                        CypienBannerView(trigger: trigger) { state.dismiss() }
+                    }
+                }
+
+                if let trigger = state.activeTrigger, trigger.type == "bottomSheet" {
+                    Color.black.opacity(0.4)
+                        .edgesIgnoringSafeArea(.all)
+                        .onTapGesture { state.dismiss() }
+                    VStack {
+                        Spacer()
+                        CypienBottomSheetView(trigger: trigger, bottomInset: geometry.safeAreaInsets.bottom) {
+                            state.dismiss()
+                        }
+                    }
+                    .edgesIgnoringSafeArea(.bottom)
                 }
             }
-
-            if let trigger = state.activeTrigger, trigger.type == "toast" {
-                VStack {
-                    Spacer()
-                    CypienBannerView(trigger: trigger) { state.dismiss() }
-                }
+            .onAppear { state.bind() }
+            .onReceive(NotificationCenter.default.publisher(for: .cypienDidInitialize)) { _ in
+                state.bind()
             }
-        }
-        .sheet(
-            isPresented: Binding(
-                get: { state.activeTrigger?.type == "bottomSheet" },
-                set: { if !$0 { state.dismiss() } }
-            )
-        ) {
-            if let trigger = state.activeTrigger {
-                CypienBottomSheetView(trigger: trigger) { state.dismiss() }
-            }
-        }
-        .onAppear { state.bind() }
-        .onReceive(NotificationCenter.default.publisher(for: .cypienDidInitialize)) { _ in
-            state.bind()
         }
     }
 }
@@ -204,6 +211,7 @@ struct CypienBannerView: View {
 
 struct CypienBottomSheetView: View {
     let trigger: CypienTriggerEvent
+    let bottomInset: CGFloat
     let onDismiss: () -> Void
 
     var body: some View {
@@ -243,8 +251,15 @@ struct CypienBottomSheetView: View {
                 .padding(.horizontal)
             }
 
-            Spacer()
+            Button("Kapat") { onDismiss() }
+                .foregroundColor(.secondary)
         }
+        .padding(.horizontal, 16)
+        .padding(.bottom, bottomInset)
+        .frame(maxWidth: .infinity)
+        .background(Color(.systemBackground))
+        .cornerRadius(20)
+        .shadow(radius: 20)
     }
 }
 

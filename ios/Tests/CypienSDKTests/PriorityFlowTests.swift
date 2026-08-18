@@ -172,6 +172,19 @@ final class PriorityFlowTests: XCTestCase {
         XCTAssertNil(state.activeTrigger)
     }
 
+    @MainActor
+    func testDebugTriggerUsesNormalDeliveryPipeline() {
+        let manager = TriggerManager()
+        var received: CypienTriggerEvent?
+        manager.onTrigger { received = $0 }
+
+        manager.showDebugTrigger(type: "banner", content: .init(title: "Preview"))
+
+        XCTAssertEqual(received?.type, "banner")
+        XCTAssertEqual(received?.content.title, "Preview")
+        manager.reset()
+    }
+
     func testCartEventsApplyAddRemoveViewAndPurchaseSemantics() {
         let processor = ProcessorManager.shared
         processor.registerEvent("add_to_cart", skus: ["one", "two", "one"])

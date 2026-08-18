@@ -136,6 +136,13 @@ Initialize the SDK once at app startup. You need two values from the Cypien Dash
 
 ### iOS
 
+> **Canonical SDK name: `CypienSDK` (case-sensitive).**
+>
+> - Installation, package, module, Android API, and React Native bridge names use `CypienSDK`.
+> - iOS imports `CypienSDK` but calls `Cypien.shared...`. Swift cannot safely export a `CypienSDK` type from the `CypienSDK` module when building an XCFramework.
+>
+> Lowercase `cypien` appears only in package names and URLs; never use it as a Swift or Kotlin type.
+
 **SwiftUI (`@main` App):**
 
 ```swift
@@ -144,7 +151,7 @@ import CypienSDK
 @main
 struct MyApp: App {
     init() {
-        CypienSDK.shared.initialize(config: CypienConfig(
+        Cypien.shared.initialize(config: CypienConfig(
             workspaceId: "YOUR_WORKSPACE_ID",
             apiKey: "YOUR_API_KEY"
         ))
@@ -155,7 +162,7 @@ struct MyApp: App {
             ContentView()
                 .cypienTriggers()
                 .onOpenURL { url in
-                    CypienSDK.shared.handleDeepLink(url)
+                    Cypien.shared.handleDeepLink(url)
                 }
         }
     }
@@ -171,7 +178,7 @@ func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
 ) -> Bool {
-    CypienSDK.shared.initialize(config: CypienConfig(
+    Cypien.shared.initialize(config: CypienConfig(
         workspaceId: "YOUR_WORKSPACE_ID",
         apiKey: "YOUR_API_KEY"
     ))
@@ -179,11 +186,11 @@ func application(
 }
 
 func applicationDidBecomeActive(_ application: UIApplication) {
-    CypienSDK.shared.applicationDidBecomeActive()
+    Cypien.shared.applicationDidBecomeActive()
 }
 
 func applicationDidEnterBackground(_ application: UIApplication) {
-    CypienSDK.shared.applicationDidEnterBackground()
+    Cypien.shared.applicationDidEnterBackground()
 }
 ```
 
@@ -268,7 +275,7 @@ struct HomeView: View {
             // Product list...
         }
         .onAppear {
-            CypienSDK.shared.trackScreen("/", title: "Home")
+            Cypien.shared.trackScreen("/", title: "Home")
         }
         .cypienImage(tag: "home_banner") { url, _ in
             bannerUrl = url
@@ -346,11 +353,11 @@ struct CategoryView: View {
             ForEach(products) { ProductCard(product: $0) }
         }
         .onAppear {
-            CypienSDK.shared.trackScreen(
+            Cypien.shared.trackScreen(
                 "/collections/\(category.slug)",
                 title: category.name
             )
-            CypienSDK.shared.commerce.viewItemList(
+            Cypien.shared.commerce.viewItemList(
                 items: products.map { $0.toCypienItem() },
                 listName: category.name,
                 listId: category.slug
@@ -424,7 +431,7 @@ struct ProductDetailView: View {
                     .foregroundColor(.secondary)
 
                 Button("Add to Cart") {
-                    CypienSDK.shared.commerce.addToCart(
+                    Cypien.shared.commerce.addToCart(
                         item: product.toCypienItem(),
                         currency: "USD",
                         value: product.price
@@ -435,8 +442,8 @@ struct ProductDetailView: View {
             .padding()
         }
         .onAppear {
-            CypienSDK.shared.trackScreen("/products/\(product.sku)", title: product.name)
-            CypienSDK.shared.commerce.viewItem(
+            Cypien.shared.trackScreen("/products/\(product.sku)", title: product.name)
+            Cypien.shared.commerce.viewItem(
                 item: product.toCypienItem(),
                 currency: "USD",
                 value: product.price
@@ -582,8 +589,8 @@ function toCypienItem(product: Product, quantity = 1) {
 
 ```swift
 .onAppear {
-    CypienSDK.shared.trackScreen("/cart", title: "Cart")
-    CypienSDK.shared.commerce.viewCart(
+    Cypien.shared.trackScreen("/cart", title: "Cart")
+    Cypien.shared.commerce.viewCart(
         items: cartItems.map { $0.toCypienItem(quantity: $0.quantity) },
         currency: "USD",
         value: cartTotal
@@ -630,8 +637,8 @@ useFocusEffect(useCallback(() => {
 
 ```swift
 .onAppear {
-    CypienSDK.shared.trackScreen("/checkout", title: "Checkout")
-    CypienSDK.shared.commerce.beginCheckout(
+    Cypien.shared.trackScreen("/checkout", title: "Checkout")
+    Cypien.shared.commerce.beginCheckout(
         items: cartItems.map { $0.toCypienItem() },
         currency: "USD",
         value: cartTotal
@@ -677,7 +684,7 @@ Call on the order confirmation screen or inside the payment success callback.
 
 ```swift
 // iOS
-CypienSDK.shared.commerce.purchase(
+Cypien.shared.commerce.purchase(
     transactionId: order.id,
     items: order.items.map { $0.toCypienItem(quantity: $0.quantity) },
     currency: "USD",
@@ -717,8 +724,8 @@ commerce.purchase({
 
 ```swift
 // iOS
-CypienSDK.shared.trackScreen("/search", title: "Search")
-CypienSDK.shared.trackSearch(query)
+Cypien.shared.trackScreen("/search", title: "Search")
+Cypien.shared.trackSearch(query)
 ```
 
 ```kotlin
@@ -741,11 +748,11 @@ Identify users on login and clear their identity on logout. This correctly merge
 
 ```swift
 // iOS
-CypienSDK.shared.setUserId("user-123")
-CypienSDK.shared.setUserProperties(["plan": "premium", "country": "US"])
+Cypien.shared.setUserId("user-123")
+Cypien.shared.setUserProperties(["plan": "premium", "country": "US"])
 
 // On logout
-CypienSDK.shared.resetUser()
+Cypien.shared.resetUser()
 ```
 
 ```kotlin
@@ -774,11 +781,11 @@ The SDK automatically assigns an interest segment based on browsing behavior. Ca
 
 ```swift
 // iOS — register once at app start
-CypienSDK.shared.onInterestUpdated { interest in
+Cypien.shared.onInterestUpdated { interest in
     // "sport", "electronics", "home", etc.
 }
 
-let currentInterest = CypienSDK.shared.currentInterest
+let currentInterest = Cypien.shared.currentInterest
 ```
 
 ```kotlin
@@ -825,7 +832,7 @@ CypienSDK.triggers.evaluate(forScreen = "/products/sku-123")
 
 ```swift
 // iOS — register once at app start
-CypienSDK.shared.dynamicContent.onAction { action in
+Cypien.shared.dynamicContent.onAction { action in
     DispatchQueue.main.async {
         switch action {
         case .show(let tag, let content):   // show UI element for tag
@@ -835,8 +842,26 @@ CypienSDK.shared.dynamicContent.onAction { action in
     }
 }
 
-CypienSDK.shared.dynamicContent.evaluate(forScreen: "/")
+Cypien.shared.dynamicContent.evaluate(forScreen: "/")
 ```
+
+### Dynamic Listings
+
+Published listings are filtered by screen, mobile device, and audience. The SDK returns the generated HTML; render it in a WebView or map the listing UID to a native component.
+
+```swift
+Cypien.shared.dynamicListing.onListing { listing in
+    listingWebView.loadHTMLString(listing.html, baseURL: nil)
+}
+```
+
+```kotlin
+CypienSDK.dynamicListing.onListing { listing ->
+    listingWebView.loadDataWithBaseURL(null, listing.html, "text/html", "UTF-8", null)
+}
+```
+
+React Native exposes the same payload through `onDynamicListing(callback)`.
 
 ---
 
@@ -844,20 +869,26 @@ CypienSDK.shared.dynamicContent.evaluate(forScreen: "/")
 
 ```swift
 // iOS — development config
-CypienSDK.shared.initialize(config: CypienConfig(
+Cypien.shared.initialize(config: CypienConfig(
     workspaceId: "YOUR_WORKSPACE_ID",
     debugMode: true,      // Enable console logging
     emitInterval: 5.0     // Flush every 5s instead of 15s
 ))
 
 // Force a specific interest segment
-CypienSDK.shared.debug.setInterestOverride(interest: "sport", durationDays: 1)
+Cypien.shared.debug.setInterestOverride(interest: "sport", durationDays: 1)
 
 // Flush the event buffer immediately
-CypienSDK.shared.debug.forceEmit()
+Cypien.shared.debug.forceEmit()
 
 // Fetch the current assigned interest from the backend
-let interest = await CypienSDK.shared.debug.fetchInterest()
+let interest = await Cypien.shared.debug.fetchInterest()
+
+// Preview the SDK's native trigger renderer (debugMode only)
+Cypien.shared.debug.showTrigger(
+    type: "bottomSheet",
+    content: CypienTriggerContent(title: "Preview", body: "SDK renderer")
+)
 ```
 
 ```kotlin
@@ -874,9 +905,9 @@ CypienSDK.debug.forceEmit()
 
 ```swift
 // iOS
-CypienSDK.shared.optOut()          // Stop all tracking
-CypienSDK.shared.optIn()           // Resume tracking
-CypienSDK.shared.deleteUserData()  // Erase all user data (GDPR Art. 17)
+Cypien.shared.optOut()          // Stop all tracking
+Cypien.shared.optIn()           // Resume tracking
+Cypien.shared.deleteUserData()  // Erase all user data (GDPR Art. 17)
 ```
 
 ```kotlin
@@ -1031,7 +1062,7 @@ CypienItem(
 ```
 cypien-mobile-sdk/
 ├── ios/Sources/CypienSDK/
-│   ├── Core/           # CypienSDK, CypienConfig, models
+│   ├── Core/           # Cypien public API, CypienConfig, models
 │   ├── Content/        # Content management (description, image)
 │   ├── Managers/       # Session, interest, deep link, screen
 │   ├── Emitters/       # Backend event emission

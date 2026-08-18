@@ -16,6 +16,7 @@ data class CypienWorkspaceSettings(
     // Phase 3: A/B Test & Dynamic Content
     val abTests: List<CypienABTestConfig> = emptyList(),
     val dynamicContents: List<CypienDynamicContentRule> = emptyList(),
+    val dynamicListings: List<CypienDynamicListing> = emptyList(),
     val dynamicImages: List<CypienDynamicImageRule> = emptyList(),
     // Phase 4: Triggers & Overrides
     val overrides: List<CypienUTMOverrideRule> = emptyList(),
@@ -283,6 +284,24 @@ data class CypienDynamicContentPayload(
     val url: String? = null,
     val text: String? = null,
     val link: String? = null
+)
+
+/** A published dynamic listing. Render [html] in a WebView or map it to a native component. */
+data class CypienDynamicListing(
+    val uid: String,
+    val html: String,
+    val templateType: String? = null,
+    val pageTitle: String? = null,
+    val segmentId: String? = null,
+    val audience: CypienDynamicListingAudience? = null,
+    val conditions: CypienDynamicConditions? = null,
+    val isMobileEnabled: Boolean = true
+)
+
+data class CypienDynamicListingAudience(
+    val segmentIds: List<String> = emptyList(),
+    val mode: String = "include",
+    val allSegments: Boolean = false
 )
 
 // ── Dynamic Image Rules (Phase 3) ───────────────────────────────────────────

@@ -40,7 +40,7 @@ RCT_EXPORT_MODULE(CypienSDK)
 }
 
 - (NSArray<NSString *> *)supportedEvents {
-    return @[@"CypienInterestUpdated", @"CypienDynamicAction", @"CypienTrigger"];
+    return @[@"CypienInterestUpdated", @"CypienDynamicAction", @"CypienDynamicListing", @"CypienTrigger"];
 }
 
 // All methods are called on a background queue; UI-safe because CypienSDK is

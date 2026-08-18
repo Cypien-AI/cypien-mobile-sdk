@@ -9,7 +9,7 @@ import Foundation
 /// Settings are grouped by phase:
 ///   - Phase 1 (tracking): pageSettings, conversionSettings, sdkSettings
 ///   - Phase 2 (content):  contentSettings, interestHierarchy, interestDetectRules
-///   - Phase 3 (A/B test): abTests, dynamicContents
+///   - Phase 3 (A/B test): abTests, dynamicContents, dynamicListings
 ///   - Phase 4 (triggers): triggers, overrides
 public struct CypienWorkspaceSettings {
 
@@ -40,6 +40,9 @@ public struct CypienWorkspaceSettings {
 
     /// Dynamic content rules — slot-based show/hide/replace actions
     public let dynamicContents: [CypienDynamicContentRule]
+
+    /// Published recommendation listings delivered as self-contained HTML
+    public let dynamicListings: [CypienDynamicListing]
 
     /// Dynamic image replacement rules
     public let dynamicImages: [CypienDynamicImageRule]
@@ -72,6 +75,7 @@ public struct CypienWorkspaceSettings {
         interestDetectRules: [CypienInterestDetectRule] = [],
         abTests: [CypienABTestConfig] = [],
         dynamicContents: [CypienDynamicContentRule] = [],
+        dynamicListings: [CypienDynamicListing] = [],
         dynamicImages: [CypienDynamicImageRule] = [],
         overrides: [CypienUTMOverrideRule] = [],
         triggers: [CypienTriggerConfig] = [],
@@ -87,6 +91,7 @@ public struct CypienWorkspaceSettings {
         self.interestDetectRules = interestDetectRules
         self.abTests = abTests
         self.dynamicContents = dynamicContents
+        self.dynamicListings = dynamicListings
         self.dynamicImages = dynamicImages
         self.overrides = overrides
         self.triggers = triggers
@@ -585,6 +590,50 @@ public struct CypienDynamicContentPayload: Codable {
 
     public init(type: String, url: String? = nil, text: String? = nil, link: String? = nil) {
         self.type = type; self.url = url; self.text = text; self.link = link
+    }
+}
+
+/// A published dynamic listing. Render `html` in a WebView or map it to a native component.
+public struct CypienDynamicListing: Codable {
+    public let uid: String
+    public let html: String
+    public let templateType: String?
+    public let pageTitle: String?
+    public let segmentId: String?
+    public let audience: CypienDynamicListingAudience?
+    public let conditions: CypienDynamicConditions?
+    public let isMobileEnabled: Bool
+
+    public init(
+        uid: String,
+        html: String,
+        templateType: String? = nil,
+        pageTitle: String? = nil,
+        segmentId: String? = nil,
+        audience: CypienDynamicListingAudience? = nil,
+        conditions: CypienDynamicConditions? = nil,
+        isMobileEnabled: Bool = true
+    ) {
+        self.uid = uid
+        self.html = html
+        self.templateType = templateType
+        self.pageTitle = pageTitle
+        self.segmentId = segmentId
+        self.audience = audience
+        self.conditions = conditions
+        self.isMobileEnabled = isMobileEnabled
+    }
+}
+
+public struct CypienDynamicListingAudience: Codable {
+    public let segmentIds: [String]
+    public let mode: String
+    public let allSegments: Bool
+
+    public init(segmentIds: [String] = [], mode: String = "include", allSegments: Bool = false) {
+        self.segmentIds = segmentIds
+        self.mode = mode
+        self.allSegments = allSegments
     }
 }
 

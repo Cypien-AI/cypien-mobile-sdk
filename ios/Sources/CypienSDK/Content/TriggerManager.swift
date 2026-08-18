@@ -228,6 +228,14 @@ internal final class TriggerManager {
         return true
     }
 
+    func showDebugTrigger(type: String, content: CypienTriggerContent) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.showDebugTrigger(type: type, content: content) }
+            return
+        }
+        _ = deliverTrigger(CypienTriggerEvent(uid: "debug-\(type)", type: type, content: content))
+    }
+
     private func startReevaluationTimer() {
         guard isRunning, requiresClockReevaluation, reevaluationTimer == nil else { return }
         DispatchQueue.main.async { [weak self] in

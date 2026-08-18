@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.net.URL
 
 /**
  * Main entry point for the Cypien Android SDK.
@@ -90,7 +91,7 @@ object CypienSDK {
         // ── Resolve workspace settings (stale-while-revalidate) ───────────────
         val fetcher = WorkspaceSettingsFetcher(
             workspaceId  = config.workspaceId,
-            endpointURL  = config.endpointURL.toString(),
+            endpointURL  = (config.workspaceBaseURL ?: URL("https://gateway.cypien.ai")).toString(),
             prefs        = ctx.getSharedPreferences("io.cypien.sdk", Context.MODE_PRIVATE),
             apiKey       = config.apiKey
         )
@@ -126,6 +127,9 @@ object CypienSDK {
 
         // Wire back-reference
         screenMgr.setConversionManager(conversionMgr)
+        screenMgr.onScreenTracked = { screenName, _ ->
+            dynContentMgr.evaluate(forScreen = screenName)
+        }
 
         sessionMgr.startSession()
         emitter.startPeriodicEmit()
@@ -268,6 +272,9 @@ object CypienSDK {
 
     /** Dynamic content API — condition-based show/hide/replace. */
     val dynamicContent: CypienDynamicContentAPI get() = CypienDynamicContentAPI
+
+    /** Published recommendation listings for the current screen/audience. */
+    val dynamicListing: CypienDynamicListingAPI get() = CypienDynamicListingAPI
 
     /** Trigger API — condition-based popup, banner, toast, bottomSheet, ghostDiv. */
     val triggers: CypienTriggerAPI get() = CypienTriggerAPI
@@ -463,6 +470,17 @@ object CypienDynamicContentAPI {
     /** Manually evaluate rules for a screen. */
     fun evaluate(forScreen: String) {
         CypienSDK.dynamicContentManager?.evaluate(forScreen)
+    }
+}
+
+object CypienDynamicListingAPI {
+    /** Receive an eligible listing. Render its HTML in a WebView or native component. */
+    fun onListing(callback: (CypienDynamicListing) -> Unit) {
+        CypienSDK.dynamicContentManager?.onListing(callback)
+    }
+
+    fun evaluate(forScreen: String) {
+        CypienSDK.dynamicContentManager?.evaluateListings(forScreen)
     }
 }
 

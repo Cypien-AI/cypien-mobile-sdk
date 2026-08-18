@@ -24,11 +24,13 @@ internal class WorkspaceSettingsFetcher(
     private val apiKey: String = ""
 ) {
     companion object {
-        // Cache version bumped to v2 for expanded settings format
-        private const val CACHE_DATA_KEY = "cypien_ws_settings_v2"
-        private const val CACHE_TTL_KEY  = "cypien_ws_settings_ttl_v2"
+        private const val CACHE_DATA_KEY = "cypien_ws_settings_v3_"
+        private const val CACHE_TTL_KEY  = "cypien_ws_settings_ttl_v3_"
         private const val CACHE_TTL_MS   = 3600_000L // 1 hour
     }
+
+    private val cacheDataKey = CACHE_DATA_KEY + workspaceId
+    private val cacheTTLKey = CACHE_TTL_KEY + workspaceId
 
     // Strip path/query from endpointURL to get base host
     private val baseURL: String = run {
@@ -40,13 +42,13 @@ internal class WorkspaceSettingsFetcher(
 
     /** Returns last successfully fetched settings, or null if never fetched. */
     fun cachedSettings(): CypienWorkspaceSettings? {
-        val json = prefs.getString(CACHE_DATA_KEY, null) ?: return null
-        return runCatching { parseDTO(JSONObject(json)) }.getOrNull()
+        val json = prefs.getString(cacheDataKey, null) ?: return null
+        return runCatching { parseResponse(JSONObject(json)) }.getOrNull()
     }
 
     val isCacheFresh: Boolean
         get() {
-            val ts = prefs.getLong(CACHE_TTL_KEY, 0L)
+            val ts = prefs.getLong(cacheTTLKey, 0L)
             return ts > 0 && (System.currentTimeMillis() - ts) < CACHE_TTL_MS
         }
 
@@ -55,8 +57,8 @@ internal class WorkspaceSettingsFetcher(
     /** Fetches fresh settings from the backend.
      * First tries the unified mobile-settings endpoint, then falls back to conversion-settings. */
     suspend fun fetch(): CypienWorkspaceSettings? = withContext(Dispatchers.IO) {
-        fetchFromEndpoint("/workspace/mobile-settings")
-            ?: fetchFromEndpoint("/workspace/conversion-settings")
+        fetchFromEndpoint("/script/workspace/mobile-settings")
+            ?: fetchFromEndpoint("/script/workspace/conversion-settings")
     }
 
     private fun fetchFromEndpoint(path: String): CypienWorkspaceSettings? {
@@ -81,17 +83,26 @@ internal class WorkspaceSettingsFetcher(
             if (code != 200) { conn.disconnect(); return@runCatching null }
             val body = conn.inputStream.bufferedReader().readText()
             conn.disconnect()
-            val dto = JSONObject(body)
-            val settings = parseDTO(dto)
+            val settings = parseResponse(JSONObject(body))
             prefs.edit()
-                .putString(CACHE_DATA_KEY, body)
-                .putLong(CACHE_TTL_KEY, System.currentTimeMillis())
+                .putString(cacheDataKey, body)
+                .putLong(cacheTTLKey, System.currentTimeMillis())
                 .apply()
             settings
         }.getOrNull()
     }
 
     // ── DTO parser — mirrors IScriptConstants (prebuild/interface.ts) ─────────
+
+    internal fun parseResponse(response: JSONObject): CypienWorkspaceSettings {
+        val status = response.optString("status")
+        val root = when {
+            status == "success" -> response.optJSONObject("data") ?: error("Missing mobile settings data")
+            status.isNotEmpty() -> error("Mobile settings response was not successful")
+            else -> response
+        }
+        return parseDTO(root)
+    }
 
     private fun parseDTO(root: JSONObject): CypienWorkspaceSettings {
         val ps   = root.optJSONObject("pageSettings")
@@ -252,6 +263,36 @@ internal class WorkspaceSettingsFetcher(
             )
         }
 
+        val dynListings = root.optJSONArray("dynamicListings").toList().mapNotNull { listing ->
+            val html = listing.optString("code").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val conditions = listing.optJSONObject("conditions")
+            val page = conditions?.optJSONObject("page")
+            val audience = conditions?.optJSONObject("audience")
+            CypienDynamicListing(
+                uid = listing.optString("uid"),
+                html = html,
+                templateType = listing.optString("templateType").takeIf { it.isNotEmpty() },
+                pageTitle = listing.optString("pageTitle").takeIf { it.isNotEmpty() },
+                segmentId = listing.optString("segmentId").takeIf { it.isNotEmpty() },
+                audience = audience?.let { a ->
+                    CypienDynamicListingAudience(
+                        segmentIds = a.optJSONArray("segmentIds")?.let { ids ->
+                            (0 until ids.length()).map { ids.get(it).toString() }
+                        } ?: emptyList(),
+                        mode = a.optString("mode", "include"),
+                        allSegments = a.optBoolean("allSegments", false)
+                    )
+                },
+                conditions = page?.let { p ->
+                    CypienDynamicConditions(
+                        screenContains = p.optString("contains").takeIf { it.isNotEmpty() },
+                        screenEquals = p.optString("equals").takeIf { it.isNotEmpty() }
+                    )
+                },
+                isMobileEnabled = conditions?.optJSONObject("device")?.optBoolean("mobile", true) ?: true
+            )
+        }
+
         // ── dynamicImages (Phase 3) ──────────────────────────────────────────
         val dynImages = root.optJSONArray("dynamicImages").toList().mapNotNull { d ->
             val tag = d.optString("slotTag").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
@@ -325,6 +366,7 @@ internal class WorkspaceSettingsFetcher(
             interestDetectRules = detectRules,
             abTests = tests,
             dynamicContents = dynContents,
+            dynamicListings = dynListings,
             dynamicImages = dynImages,
             overrides = overrideRules,
             triggers = triggerConfigs,

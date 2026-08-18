@@ -14,8 +14,8 @@ public final class WorkspaceSettingsFetcher {
 
     private static let cacheTTL: TimeInterval = 3600 // 1 hour
 
-    static func cacheDataKey(for workspaceId: String) -> String { "cypien_ws_settings_v3_\(workspaceId)" }
-    private static func cacheTTLKey(for workspaceId: String) -> String { "cypien_ws_settings_ttl_v3_\(workspaceId)" }
+    static func cacheDataKey(for workspaceId: String) -> String { "cypien_ws_settings_v4_\(workspaceId)" }
+    private static func cacheTTLKey(for workspaceId: String) -> String { "cypien_ws_settings_ttl_v4_\(workspaceId)" }
 
     private let workspaceId: String
     private let apiKey: String
@@ -239,6 +239,47 @@ private struct WorkspaceSettingsDTO: Decodable {
         }
     }
 
+    struct DynamicListingDTO: Decodable {
+        let uid: String
+        let segmentId: String?
+        let pageTitle: String?
+        let templateType: String?
+        let conditions: ConditionsDTO?
+        let code: String?
+
+        struct ConditionsDTO: Decodable {
+            let page: PageDTO?
+            let device: DeviceDTO?
+            let audience: AudienceDTO?
+        }
+
+        struct PageDTO: Decodable {
+            let contains: String?
+            let equals: String?
+        }
+
+        struct DeviceDTO: Decodable {
+            let mobile: Bool?
+        }
+
+        struct AudienceDTO: Decodable {
+            let segmentIds: [StringValueDTO]?
+            let mode: String?
+            let allSegments: Bool?
+        }
+    }
+
+    struct StringValueDTO: Decodable {
+        let value: String
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let string = try? container.decode(String.self) { value = string; return }
+            if let integer = try? container.decode(Int.self) { value = String(integer); return }
+            throw DecodingError.typeMismatch(String.self, .init(codingPath: decoder.codingPath, debugDescription: "Expected string or integer"))
+        }
+    }
+
     struct DynamicImageDTO: Decodable {
         let id: Int
         let name: String
@@ -291,6 +332,7 @@ private struct WorkspaceSettingsDTO: Decodable {
     let abTests:              [ABTestDTO]?
     let abTest:               [ABTestDTO]?
     let dynamicContents:      [DynamicContentDTO]?
+    let dynamicListings:      [DynamicListingDTO]?
     let dynamicImages:        [DynamicImageDTO]?
     let overrides:            [OverrideDTO]?
     let triggers:             [TriggerDTO]?
@@ -393,6 +435,29 @@ private struct WorkspaceSettingsDTO: Decodable {
             )
         }
 
+        let dynListings = (dynamicListings ?? []).compactMap { listing -> CypienDynamicListing? in
+            guard let html = listing.code, !html.isEmpty else { return nil }
+            let conditions = listing.conditions
+            return CypienDynamicListing(
+                uid: listing.uid,
+                html: html,
+                templateType: listing.templateType,
+                pageTitle: listing.pageTitle,
+                segmentId: listing.segmentId,
+                audience: conditions?.audience.map { audience in
+                    CypienDynamicListingAudience(
+                        segmentIds: (audience.segmentIds ?? []).map(\.value),
+                        mode: audience.mode ?? "include",
+                        allSegments: audience.allSegments ?? false
+                    )
+                },
+                conditions: conditions?.page.map { page in
+                    CypienDynamicConditions(screenContains: page.contains, screenEquals: page.equals)
+                },
+                isMobileEnabled: conditions?.device?.mobile ?? true
+            )
+        }
+
         // ── dynamicImages (Phase 3) ──────────────────────────────────────────
         let dynImages = (dynamicImages ?? []).compactMap { d -> CypienDynamicImageRule? in
             guard let tag = d.slotTag else { return nil }
@@ -429,6 +494,7 @@ private struct WorkspaceSettingsDTO: Decodable {
             interestDetectRules: detectRules,
             abTests: tests,
             dynamicContents: dynContents,
+            dynamicListings: dynListings,
             dynamicImages: dynImages,
             overrides: overrideRules,
             triggers: triggerConfigs,
