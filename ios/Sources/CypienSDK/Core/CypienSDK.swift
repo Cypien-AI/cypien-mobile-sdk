@@ -75,11 +75,11 @@ public final class Cypien {
             workspaceId: config.workspaceId,
             endpointURL: config.endpointURL,
             workspaceBaseURL: config.workspaceBaseURL,
-            apiKey: config.apiKey
+            apiKey: config.apiKey,
+            debugMode: config.debugMode
         )
-        let cached = fetcher.cachedSettings()
-        let initial = config.workspaceSettings ?? cached ?? .empty
-        let hadInitialData = config.workspaceSettings != nil || cached != nil
+        let settingsLoad = fetcher.load(manualSettings: config.workspaceSettings)
+        let initial = settingsLoad.initial
         self.workspaceSettings = initial
 
         // Build a resolved config with the initial settings for managers
@@ -166,28 +166,15 @@ public final class Cypien {
         log("✅ SDK initialized — workspaceId=\(config.workspaceId) env=\(Environment.description) emitInterval=\(config.emitInterval)s endpoint=\(config.endpointURL.absoluteString)")
 
         // ── Background settings refresh ────────────────────────────────────────
-        // Skip fetch if settings were provided manually or cache is still fresh
-        if config.workspaceSettings == nil && !fetcher.isCacheFresh {
-            log("📡 WorkspaceSettings: cache stale/empty — fetching mobile-settings for workspace_id=\(config.workspaceId)")
-            Task.detached(priority: .utility) { [weak self] in
-                guard let fresh = await fetcher.fetch() else {
-                    await MainActor.run { [weak self] in
-                        self?.log("❌ WorkspaceSettings remote fetch failed — using \(hadInitialData ? "cached data" : "empty defaults")")
-                    }
-                    return
-                }
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    let ws = fresh
-                    let pendingDeepLink = self.pendingDeepLinkURL
-                    self.pendingDeepLinkURL = nil
-                    self.runtimeCoordinator?.settingsDidInstall(ws, pendingDeepLink: pendingDeepLink)
-                    self.log("✅ WorkspaceSettings refreshed — space=\(ws.workspaceSpace ?? "nil") pages=\(ws.pageSettings.pages.count) conversions=\(ws.conversionSettings.screens.count) abTests=\(ws.abTests.count) triggers=\(ws.triggers.count) overrides=\(ws.overrides.count) interests=\(ws.interestHierarchy?.interests.count ?? 0) modules=\(ws.moduleSettings)")
-                    self.log("📋 Config — workspaceId=\(self.config?.workspaceId ?? "?") emitInterval=\(self.config?.emitInterval ?? 0)s endpoint=\(self.config?.endpointURL.host ?? "?")")
-                }
+        Task.detached(priority: .utility) { [weak self] in
+            guard let fresh = await settingsLoad.refresh() else { return }
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                let pendingDeepLink = self.pendingDeepLinkURL
+                self.pendingDeepLinkURL = nil
+                self.runtimeCoordinator?.settingsDidInstall(fresh, pendingDeepLink: pendingDeepLink)
+                self.log("✅ WorkspaceSettings refreshed — space=\(fresh.workspaceSpace ?? "nil") pages=\(fresh.pageSettings.pages.count) conversions=\(fresh.conversionSettings.screens.count) abTests=\(fresh.abTests.count) triggers=\(fresh.triggers.count) overrides=\(fresh.overrides.count) interests=\(fresh.interestHierarchy?.interests.count ?? 0) modules=\(fresh.moduleSettings)")
             }
-        } else if fetcher.isCacheFresh {
-            log("✅ WorkspaceSettings (cache) — pages=\(initial.pageSettings.pages.count) conversions=\(initial.conversionSettings.screens.count) abTests=\(initial.abTests.count) interests=\(initial.interestHierarchy?.interests.count ?? 0) triggers=\(initial.triggers.count) space=\(initial.workspaceSpace ?? "nil")")
         }
 
         // ── Background interest fetch ──────────────────────────────────────────

@@ -98,11 +98,11 @@ object CypienSDK {
             workspaceId  = config.workspaceId,
             endpointURL  = (config.workspaceBaseURL ?: URL("https://gateway.cypien.ai")).toString(),
             prefs        = ctx.getSharedPreferences("io.cypien.sdk", Context.MODE_PRIVATE),
-            apiKey       = config.apiKey
+            apiKey       = config.apiKey,
+            debugMode    = config.debugMode
         )
-        val initial = config.workspaceSettings
-            ?: fetcher.cachedSettings()
-            ?: CypienWorkspaceSettings.empty
+        val settingsLoad = fetcher.load(config.workspaceSettings)
+        val initial = settingsLoad.initial
         workspaceSettings = initial
 
         val resolvedConfig = config.resolved(initial)
@@ -171,14 +171,12 @@ object CypienSDK {
         log("SDK initialized. workspaceId=${config.workspaceId}")
 
         // ── Background settings refresh ────────────────────────────────────────
-        if (config.workspaceSettings == null && !fetcher.isCacheFresh) {
-            sdkScope.launch {
-                val fresh = fetcher.fetch() ?: return@launch
-                val deepLink = pendingDeepLink
-                pendingDeepLink = null
-                runtime.settingsDidInstall(fresh, deepLink)
-                log("WorkspaceSettings refreshed from remote.")
-            }
+        sdkScope.launch {
+            val fresh = settingsLoad.refresh() ?: return@launch
+            val deepLink = pendingDeepLink
+            pendingDeepLink = null
+            runtime.settingsDidInstall(fresh, deepLink)
+            log("WorkspaceSettings refreshed from remote.")
         }
 
         // ── Background interest fetch ──────────────────────────────────────────

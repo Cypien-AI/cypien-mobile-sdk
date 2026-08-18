@@ -21,7 +21,10 @@ internal class WorkspaceSettingsFetcher(
     private val workspaceId: String,
     endpointURL: String,
     private val prefs: SharedPreferences,
-    private val apiKey: String = ""
+    private val apiKey: String = "",
+    private val debugMode: Boolean = false,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val endpointLoader: (suspend (String) -> EndpointResult)? = null
 ) {
     companion object {
         private const val CACHE_DATA_KEY = "cypien_ws_settings_v3_"
@@ -32,10 +35,43 @@ internal class WorkspaceSettingsFetcher(
     private val cacheDataKey = CACHE_DATA_KEY + workspaceId
     private val cacheTTLKey = CACHE_TTL_KEY + workspaceId
 
+    internal class Load(
+        val initial: CypienWorkspaceSettings,
+        private val refreshOperation: (suspend () -> CypienWorkspaceSettings?)?
+    ) {
+        suspend fun refresh(): CypienWorkspaceSettings? = refreshOperation?.invoke()
+    }
+
+    internal sealed interface EndpointResult {
+        data class Success(val settings: CypienWorkspaceSettings, val raw: String) : EndpointResult
+        data object Unauthorized : EndpointResult
+        data object Unavailable : EndpointResult
+    }
+
     // Strip path/query from endpointURL to get base host
     private val baseURL: String = run {
         val url = URL(endpointURL)
         "${url.protocol}://${url.host}${if (url.port != -1) ":${url.port}" else ""}"
+    }
+
+    // ── Lifecycle ─────────────────────────────────────────────────────────────
+
+    /** Resolves immediate settings and hides whether a remote refresh is required. */
+    fun load(manualSettings: CypienWorkspaceSettings?): Load {
+        if (manualSettings != null) {
+            CypienSDK.log("[WorkspaceSettingsFetcher] Using manually supplied workspace settings")
+            return Load(manualSettings, null)
+        }
+
+        val cached = cachedSettings()
+        val initial = cached ?: CypienWorkspaceSettings.empty
+        if (cached != null && isCacheFresh) {
+            CypienSDK.log("[WorkspaceSettingsFetcher] Using fresh cached workspace settings")
+            return Load(initial, null)
+        }
+
+        CypienSDK.log("[WorkspaceSettingsFetcher] Cache stale/empty — scheduling refresh")
+        return Load(initial) { fetch() }
     }
 
     // ── Cached (synchronous, instant) ─────────────────────────────────────────
@@ -48,8 +84,9 @@ internal class WorkspaceSettingsFetcher(
 
     val isCacheFresh: Boolean
         get() {
+            if (debugMode) return false
             val ts = prefs.getLong(cacheTTLKey, 0L)
-            return ts > 0 && (System.currentTimeMillis() - ts) < CACHE_TTL_MS
+            return ts > 0 && (now() - ts) < CACHE_TTL_MS
         }
 
     // ── Remote fetch ──────────────────────────────────────────────────────────
@@ -57,15 +94,25 @@ internal class WorkspaceSettingsFetcher(
     /** Fetches fresh settings from the backend.
      * First tries the unified mobile-settings endpoint, then falls back to conversion-settings. */
     suspend fun fetch(): CypienWorkspaceSettings? = withContext(Dispatchers.IO) {
-        fetchFromEndpoint("/script/workspace/mobile-settings")
-            ?: fetchFromEndpoint("/script/workspace/conversion-settings")
+        when (val mobile = loadEndpoint("/script/workspace/mobile-settings")) {
+            is EndpointResult.Success -> return@withContext persist(mobile)
+            EndpointResult.Unauthorized -> return@withContext null
+            EndpointResult.Unavailable -> Unit
+        }
+
+        when (val fallback = loadEndpoint("/script/workspace/conversion-settings")) {
+            is EndpointResult.Success -> persist(fallback)
+            EndpointResult.Unauthorized, EndpointResult.Unavailable -> null
+        }
     }
 
-    private fun fetchFromEndpoint(path: String): CypienWorkspaceSettings? {
+    private suspend fun loadEndpoint(path: String): EndpointResult =
+        endpointLoader?.invoke(path) ?: fetchFromEndpoint(path)
+
+    private fun fetchFromEndpoint(path: String): EndpointResult {
         val url = "$baseURL${path}?workspaceId=$workspaceId"
-        return runCatching {
-            val conn = URL(url).openConnection() as HttpURLConnection
-            conn.apply {
+        val conn = try {
+            (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod  = "GET"
                 setRequestProperty("Accept", "application/json")
                 if (apiKey.isNotEmpty()) {
@@ -74,22 +121,35 @@ internal class WorkspaceSettingsFetcher(
                 connectTimeout = 10_000
                 readTimeout    = 10_000
             }
-            val code = conn.responseCode
-            if (code == 401) {
-                conn.disconnect()
-                CypienSDK.log("[WorkspaceSettingsFetcher] 🔑 HTTP 401 — invalid API key, skipping")
-                return@runCatching null
+        } catch (_: Exception) {
+            return EndpointResult.Unavailable
+        }
+
+        return try {
+            when (conn.responseCode) {
+                401 -> {
+                    CypienSDK.log("[WorkspaceSettingsFetcher] 🔑 HTTP 401 — invalid API key, stopping fallback")
+                    EndpointResult.Unauthorized
+                }
+                200 -> {
+                    val body = conn.inputStream.bufferedReader().readText()
+                    EndpointResult.Success(parseResponse(JSONObject(body)), body)
+                }
+                else -> EndpointResult.Unavailable
             }
-            if (code != 200) { conn.disconnect(); return@runCatching null }
-            val body = conn.inputStream.bufferedReader().readText()
+        } catch (_: Exception) {
+            EndpointResult.Unavailable
+        } finally {
             conn.disconnect()
-            val settings = parseResponse(JSONObject(body))
-            prefs.edit()
-                .putString(cacheDataKey, body)
-                .putLong(cacheTTLKey, System.currentTimeMillis())
-                .apply()
-            settings
-        }.getOrNull()
+        }
+    }
+
+    private fun persist(result: EndpointResult.Success): CypienWorkspaceSettings {
+        prefs.edit()
+            .putString(cacheDataKey, result.raw)
+            .putLong(cacheTTLKey, now())
+            .apply()
+        return result.settings
     }
 
     // ── DTO parser — mirrors IScriptConstants (prebuild/interface.ts) ─────────

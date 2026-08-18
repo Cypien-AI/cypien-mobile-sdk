@@ -15,14 +15,46 @@ public final class WorkspaceSettingsFetcher {
     private static let cacheTTL: TimeInterval = 3600 // 1 hour
 
     static func cacheDataKey(for workspaceId: String) -> String { "cypien_ws_settings_v4_\(workspaceId)" }
-    private static func cacheTTLKey(for workspaceId: String) -> String { "cypien_ws_settings_ttl_v4_\(workspaceId)" }
+    static func cacheTTLKey(for workspaceId: String) -> String { "cypien_ws_settings_ttl_v4_\(workspaceId)" }
+
+    struct Load {
+        let initial: CypienWorkspaceSettings
+        private let refreshOperation: (() async -> CypienWorkspaceSettings?)?
+
+        fileprivate init(
+            initial: CypienWorkspaceSettings,
+            refreshOperation: (() async -> CypienWorkspaceSettings?)?
+        ) {
+            self.initial = initial
+            self.refreshOperation = refreshOperation
+        }
+
+        func refresh() async -> CypienWorkspaceSettings? {
+            await refreshOperation?()
+        }
+    }
+
+    enum EndpointResult {
+        case success(CypienWorkspaceSettings, Data)
+        case unauthorized
+        case unavailable
+    }
 
     private let workspaceId: String
     private let apiKey: String
     private let baseURL: URL                    // e.g. https://client-watch.cypien.ai
     private let defaults: UserDefaults?
+    private let debugMode: Bool
+    private let now: () -> TimeInterval
+    private let endpointLoader: ((String) async -> EndpointResult)?
 
-    public init(workspaceId: String, endpointURL: URL, workspaceBaseURL: URL? = nil, apiKey: String = "") {
+    public init(
+        workspaceId: String,
+        endpointURL _: URL,
+        workspaceBaseURL: URL? = nil,
+        apiKey: String = "",
+        debugMode: Bool = false
+    ) {
         self.workspaceId = workspaceId
         self.apiKey = apiKey
         if let explicit = workspaceBaseURL {
@@ -35,6 +67,47 @@ public final class WorkspaceSettingsFetcher {
             self.baseURL = URL(string: "https://gateway.cypien.ai")!
         }
         self.defaults = UserDefaults(suiteName: "io.cypien.sdk")
+        self.debugMode = debugMode
+        self.now = { Date().timeIntervalSince1970 }
+        self.endpointLoader = nil
+    }
+
+    init(
+        workspaceId: String,
+        baseURL: URL,
+        apiKey: String = "",
+        defaults: UserDefaults,
+        debugMode: Bool = false,
+        now: @escaping () -> TimeInterval,
+        endpointLoader: @escaping (String) async -> EndpointResult
+    ) {
+        self.workspaceId = workspaceId
+        self.apiKey = apiKey
+        self.baseURL = baseURL
+        self.defaults = defaults
+        self.debugMode = debugMode
+        self.now = now
+        self.endpointLoader = endpointLoader
+    }
+
+    // MARK: - Lifecycle
+
+    /// Resolves the immediate settings and hides whether a remote refresh is required.
+    func load(manualSettings: CypienWorkspaceSettings?) -> Load {
+        if let manualSettings {
+            sdkLog("📦 Using manually supplied workspace settings")
+            return Load(initial: manualSettings, refreshOperation: nil)
+        }
+
+        let cached = cachedSettings()
+        let initial = cached ?? .empty
+        guard cached == nil || !isCacheFresh else {
+            sdkLog("📦 Using fresh cached workspace settings")
+            return Load(initial: initial, refreshOperation: nil)
+        }
+
+        sdkLog("📡 Cache stale/empty — scheduling workspace settings refresh")
+        return Load(initial: initial, refreshOperation: { await self.fetch() })
     }
 
     // MARK: - Cached (synchronous, instant)
@@ -49,7 +122,7 @@ public final class WorkspaceSettingsFetcher {
             sdkLog("📦 Cache: parse failed for WS-\(workspaceId)")
             return nil
         }
-        let age = Date().timeIntervalSince1970 - (defaults?.double(forKey: Self.cacheTTLKey(for: workspaceId)) ?? 0)
+        let age = now() - (defaults?.double(forKey: Self.cacheTTLKey(for: workspaceId)) ?? 0)
         sdkLog("📦 Cache HIT for WS-\(workspaceId) — age=\(Int(age))s pages=\(settings.pageSettings.pages.count) conversions=\(settings.conversionSettings.screens.count)")
         return settings
     }
@@ -61,15 +134,36 @@ public final class WorkspaceSettingsFetcher {
     /// Returns nil on network error or non-200 response.
     public func fetch() async -> CypienWorkspaceSettings? {
         sdkLog("📡 Fetching WS-\(workspaceId) settings")
-        return await fetchFromEndpoint("/script/workspace/mobile-settings")
+        let mobile = await loadEndpoint("/script/workspace/mobile-settings")
+        switch mobile {
+        case .success(let settings, let data):
+            persist(settingsData: data)
+            return settings
+        case .unauthorized:
+            return nil
+        case .unavailable:
+            break
+        }
+
+        let fallback = await loadEndpoint("/script/workspace/conversion-settings")
+        guard case .success(let settings, let data) = fallback else { return nil }
+        persist(settingsData: data)
+        return settings
     }
 
-    private func fetchFromEndpoint(_ path: String) async -> CypienWorkspaceSettings? {
+    private func loadEndpoint(_ path: String) async -> EndpointResult {
+        if let endpointLoader {
+            return await endpointLoader(path)
+        }
+        return await fetchFromEndpoint(path)
+    }
+
+    private func fetchFromEndpoint(_ path: String) async -> EndpointResult {
         var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
         comps?.path       = path
         comps?.queryItems = [URLQueryItem(name: "workspaceId", value: workspaceId)]
 
-        guard let url = comps?.url else { return nil }
+        guard let url = comps?.url else { return .unavailable }
 
         sdkLog("📡 GET \(url.absoluteString)")
 
@@ -85,22 +179,25 @@ public final class WorkspaceSettingsFetcher {
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
             if statusCode == 401 {
                 sdkLog("🔑 \(path) → HTTP 401 — invalid API key, stopping retries")
-                return nil
+                return .unauthorized
             }
             guard statusCode == 200 else {
                 sdkLog("❌ \(path) → HTTP \(statusCode)")
-                return nil
+                return .unavailable
             }
 
             let settings = try Self.decode(data)
-            defaults?.set(data, forKey: Self.cacheDataKey(for: workspaceId))
-            defaults?.set(Date().timeIntervalSince1970, forKey: Self.cacheTTLKey(for: workspaceId))
             sdkLog("✅ \(path) → HTTP 200 — pages=\(settings.pageSettings.pages.count) conversions=\(settings.conversionSettings.screens.count) abTests=\(settings.abTests.count) triggers=\(settings.triggers.count) interests=\(settings.interestHierarchy?.interests.count ?? 0) slots=\(settings.contentSettings.slots.count) descEnabled=\(settings.contentSettings.descriptionEnabled) modules=\(settings.moduleSettings.count) bytes=\(data.count)")
-            return settings
+            return .success(settings, data)
         } catch {
             sdkLog("❌ \(path) → error: \(error.localizedDescription)")
-            return nil
+            return .unavailable
         }
+    }
+
+    private func persist(settingsData: Data) {
+        defaults?.set(settingsData, forKey: Self.cacheDataKey(for: workspaceId))
+        defaults?.set(now(), forKey: Self.cacheTTLKey(for: workspaceId))
     }
 
     private func sdkLog(_ msg: String) {
@@ -124,9 +221,9 @@ public final class WorkspaceSettingsFetcher {
 
     /// Whether the cached value is still within TTL.
     var isCacheFresh: Bool {
-        guard Cypien.shared.config?.debugMode != true else { return false }
+        guard !debugMode else { return false }
         guard let ts = defaults?.double(forKey: Self.cacheTTLKey(for: workspaceId)), ts > 0 else { return false }
-        return Date().timeIntervalSince1970 - ts < Self.cacheTTL
+        return now() - ts < Self.cacheTTL
     }
 }
 
