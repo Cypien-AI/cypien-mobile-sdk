@@ -80,34 +80,12 @@ internal final class DynamicContentManager {
         let listings = sdk.workspaceSettings.dynamicListings
         guard !rules.isEmpty || !listings.isEmpty else { return }
 
-        let currentInterest = sdk.interestManager?.effectiveInterest
-        let subInterests = sdk.interestManager?.subInterests ?? []
-        let sessionDuration = sdk.sessionManager?.sessionDurationSeconds ?? 0
+        let eligibility = EligibilityEvaluator.current(forScreen: screenName)
 
         for rule in rules {
             // Skip if already fired
             guard !firedRules.contains(rule.uid) else { continue }
-
-            // A/B test filtering: skip if user is in variant for this test
-            if let abTestId = rule.abTestId, !abTestId.isEmpty {
-                if sdk.abTestManager?.isInVariant(abTestId) == true {
-                    continue // Variant assigned — skip this dynamic content
-                }
-            }
-
-            // Interest filtering
-            if let interestId = rule.interestId, !interestId.isEmpty {
-                let isMatch = currentInterest == interestId ||
-                    subInterests.contains(interestId)
-                if currentInterest == nil || !isMatch { continue }
-            }
-
-            // Evaluate conditions
-            if let conditions = rule.conditions {
-                if !evaluateConditions(conditions, screenName: screenName, sessionDuration: sessionDuration) {
-                    continue
-                }
-            }
+            guard eligibility.isEligible(rule) else { continue }
 
             // Fire action
             firedRules.insert(rule.uid)
@@ -117,102 +95,26 @@ internal final class DynamicContentManager {
             sdk.log("[DynamicContentManager] Rule \(rule.uid) fired: \(rule.action) on tag=\(rule.slotTag)")
         }
 
-        evaluateListings(
-            listings,
-            forScreen: screenName,
-            currentInterest: currentInterest,
-            subInterests: subInterests,
-            sessionDuration: sessionDuration
-        )
+        evaluateListings(listings, eligibility: eligibility)
     }
 
     func evaluateListings(forScreen screenName: String) {
-        let sdk = Cypien.shared
         evaluateListings(
-            sdk.workspaceSettings.dynamicListings,
-            forScreen: screenName,
-            currentInterest: sdk.interestManager?.effectiveInterest,
-            subInterests: sdk.interestManager?.subInterests ?? [],
-            sessionDuration: sdk.sessionManager?.sessionDurationSeconds ?? 0
+            Cypien.shared.workspaceSettings.dynamicListings,
+            eligibility: .current(forScreen: screenName)
         )
     }
 
     private func evaluateListings(
         _ listings: [CypienDynamicListing],
-        forScreen screenName: String,
-        currentInterest: String?,
-        subInterests: [String],
-        sessionDuration: TimeInterval
+        eligibility: EligibilityEvaluator
     ) {
-        for listing in listings where listing.isMobileEnabled && !firedListings.contains(listing.uid) {
-            guard Self.matchesAudience(listing, currentInterest: currentInterest, subInterests: subInterests) else { continue }
-            if let conditions = listing.conditions,
-               !evaluateConditions(conditions, screenName: screenName, sessionDuration: sessionDuration) { continue }
+        for listing in listings where !firedListings.contains(listing.uid) {
+            guard eligibility.isEligible(listing) else { continue }
             firedListings.insert(listing.uid)
             listingCallbacks.forEach { $0(listing) }
             Cypien.shared.log("[DynamicContentManager] Listing \(listing.uid) fired")
         }
-    }
-
-    static func matchesAudience(
-        _ listing: CypienDynamicListing,
-        currentInterest: String?,
-        subInterests: [String]
-    ) -> Bool {
-        if listing.audience?.allSegments == true { return true }
-        let audienceIds = listing.audience?.segmentIds ?? []
-        let ids = audienceIds.isEmpty ? [listing.segmentId].compactMap { $0 } : audienceIds
-        if ids.isEmpty { return true }
-        let matches = currentInterest.map(ids.contains) == true || !Set(ids).isDisjoint(with: subInterests)
-        return listing.audience?.mode.lowercased() == "exclude" ? !matches : matches
-    }
-
-    // MARK: - Condition Evaluation
-
-    private func evaluateConditions(
-        _ conditions: CypienDynamicConditions,
-        screenName: String,
-        sessionDuration: TimeInterval
-    ) -> Bool {
-        // screenContains
-        if let pattern = conditions.screenContains, !pattern.isEmpty {
-            guard screenName.lowercased().contains(pattern.lowercased()) else { return false }
-        }
-
-        // screenEquals
-        if let exact = conditions.screenEquals, !exact.isEmpty {
-            guard screenName.lowercased() == exact.lowercased() else { return false }
-        }
-
-        // sessionTimeGte (seconds)
-        if let gte = conditions.sessionTimeGte {
-            guard sessionDuration >= gte else { return false }
-        }
-
-        // sessionTimeLte (seconds)
-        if let lte = conditions.sessionTimeLte {
-            guard sessionDuration <= lte else { return false }
-        }
-
-        // scrollDepthGte (percentage 0-1)
-        if let scrollGte = conditions.scrollDepthGte {
-            let currentScroll = ScrollTracker.shared.currentScrollDepth
-            guard currentScroll >= scrollGte else { return false }
-        }
-
-        // inactivityMs
-        if let inactivityMs = conditions.inactivityMs {
-            let idleMs = TouchTracker.shared.timeSinceLastInteraction * 1000
-            guard idleMs >= inactivityMs else { return false }
-        }
-
-        // rageTapCount
-        if let rageTapCount = conditions.rageTapCount {
-            let currentRageTaps = TouchTracker.shared.rageTapCount
-            guard currentRageTaps >= rageTapCount else { return false }
-        }
-
-        return true
     }
 
     // MARK: - Action Mapping

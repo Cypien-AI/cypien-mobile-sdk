@@ -100,7 +100,7 @@ internal final class TriggerManager {
         let triggers = sdk.workspaceSettings.triggers
         guard !triggers.isEmpty else { return }
 
-        let sessionDuration = sdk.sessionManager?.sessionDurationSeconds ?? 0
+        let eligibility = EligibilityEvaluator.current(forScreen: screenName)
 
         for trigger in triggers {
             // Skip if already fired this session
@@ -109,10 +109,7 @@ internal final class TriggerManager {
             // Check display limits
             guard canShow(trigger) else { continue }
 
-            // Evaluate all conditions (AND logic — all must pass)
-            guard evaluateConditions(trigger.conditions, screenName: screenName, sessionDuration: sessionDuration) else {
-                continue
-            }
+            guard eligibility.isEligible(trigger) else { continue }
 
             let event = CypienTriggerEvent(
                 uid: trigger.uid,
@@ -126,63 +123,6 @@ internal final class TriggerManager {
 
             sdk.log("[TriggerManager] Trigger fired: uid=\(trigger.uid) type=\(trigger.type)")
         }
-    }
-
-    // MARK: - Condition Evaluation
-
-    private func evaluateConditions(
-        _ conditions: [CypienTriggerCondition],
-        screenName: String,
-        sessionDuration: TimeInterval
-    ) -> Bool {
-        // Empty conditions = always true
-        guard !conditions.isEmpty else { return true }
-
-        for condition in conditions {
-            switch condition.type {
-            case "screenView":
-                // Pattern must match current screen name
-                guard let pattern = condition.pattern, !pattern.isEmpty else { continue }
-                if !screenName.lowercased().contains(pattern.lowercased()) { return false }
-
-            case "sessionTime":
-                if let gte = condition.gte, sessionDuration < gte { return false }
-                if let lte = condition.lte, sessionDuration > lte { return false }
-
-            case "scrollDepth":
-                let currentScroll = ScrollTracker.shared.currentScrollDepth
-                if let gte = condition.gte, currentScroll < gte { return false }
-                if let lte = condition.lte, currentScroll > lte { return false }
-
-            case "inactivity":
-                let idleMs = TouchTracker.shared.timeSinceLastInteraction * 1000
-                if let gte = condition.gte, idleMs < gte { return false }
-
-            case "rageTap":
-                let rageTaps = TouchTracker.shared.rageTapCount
-                if let gte = condition.gte, Double(rageTaps) < gte { return false }
-
-            case "eventFired":
-                guard let pattern = condition.pattern, !pattern.isEmpty else { continue }
-                if !ProcessorManager.shared.hasFiredEvent(pattern) { return false }
-
-            case "segmentMatch":
-                guard let pattern = condition.pattern, !pattern.isEmpty else { continue }
-                let currentSegment = ProcessorManager.shared.latestSegment?.dominantSegment.rawValue ?? ""
-                if currentSegment != pattern { return false }
-
-            case "interestMatch":
-                guard let pattern = condition.pattern, !pattern.isEmpty else { continue }
-                let currentInterest = Cypien.shared.interestManager?.effectiveInterest ?? ""
-                let subInterests = Cypien.shared.interestManager?.subInterests ?? []
-                if currentInterest != pattern && !subInterests.contains(pattern) { return false }
-
-            default:
-                break // Unknown condition type — skip (don't block)
-            }
-        }
-
-        return true
     }
 
     // MARK: - Display Limits

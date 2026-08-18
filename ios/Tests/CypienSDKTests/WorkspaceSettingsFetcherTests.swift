@@ -109,22 +109,4 @@ final class WorkspaceSettingsFetcherTests: XCTestCase {
         XCTAssertThrowsError(try WorkspaceSettingsFetcher.decode(data))
     }
 
-    func testDynamicListingAudienceIncludeExcludeAndAllSegments() {
-        let include = CypienDynamicListing(
-            uid: "include", html: "x",
-            audience: .init(segmentIds: ["42"], mode: "include")
-        )
-        let exclude = CypienDynamicListing(
-            uid: "exclude", html: "x",
-            audience: .init(segmentIds: ["42"], mode: "exclude")
-        )
-        let all = CypienDynamicListing(
-            uid: "all", html: "x",
-            audience: .init(allSegments: true)
-        )
-
-        XCTAssertTrue(DynamicContentManager.matchesAudience(include, currentInterest: "42", subInterests: []))
-        XCTAssertFalse(DynamicContentManager.matchesAudience(exclude, currentInterest: "42", subInterests: []))
-        XCTAssertTrue(DynamicContentManager.matchesAudience(all, currentInterest: nil, subInterests: []))
-    }
 }

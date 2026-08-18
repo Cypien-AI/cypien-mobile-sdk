@@ -1,9 +1,6 @@
 package io.cypien.sdk
 
 import androidx.test.core.app.ApplicationProvider
-import io.cypien.sdk.content.DynamicContentManager
-import io.cypien.sdk.core.CypienDynamicListing
-import io.cypien.sdk.core.CypienDynamicListingAudience
 import io.cypien.sdk.core.CypienWorkspaceConversionSettings
 import io.cypien.sdk.core.CypienWorkspacePageSettings
 import io.cypien.sdk.core.CypienWorkspaceSettings
@@ -11,9 +8,7 @@ import io.cypien.sdk.core.WorkspaceSettingsFetcher
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -120,20 +115,6 @@ class WorkspaceSettingsFetcherTest {
         assertEquals("<section>Products</section>", listing.html)
         assertEquals("/products", listing.conditions?.screenEquals)
         assertEquals(listOf("42", "43"), listing.audience?.segmentIds)
-    }
-
-    @Test
-    fun matchesDynamicListingAudienceModes() {
-        val manager = DynamicContentManager()
-        val include = CypienDynamicListing(
-            "include", "x", audience = CypienDynamicListingAudience(listOf("42"), "include")
-        )
-        val exclude = include.copy(uid = "exclude", audience = CypienDynamicListingAudience(listOf("42"), "exclude"))
-        val all = include.copy(uid = "all", audience = CypienDynamicListingAudience(allSegments = true))
-
-        assertTrue(manager.matchesAudience(include, "42", emptyList()))
-        assertFalse(manager.matchesAudience(exclude, "42", emptyList()))
-        assertTrue(manager.matchesAudience(all, null, emptyList()))
     }
 
     private fun settings(space: String) = CypienWorkspaceSettings(

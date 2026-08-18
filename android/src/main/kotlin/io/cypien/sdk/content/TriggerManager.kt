@@ -3,12 +3,8 @@ package io.cypien.sdk.content
 import android.os.Handler
 import android.os.Looper
 import io.cypien.sdk.core.CypienSDK
-import io.cypien.sdk.core.CypienTriggerCondition
 import io.cypien.sdk.core.CypienTriggerConfig
 import io.cypien.sdk.core.CypienTriggerContent
-import io.cypien.sdk.processors.ProcessorManager
-import io.cypien.sdk.trackers.ScrollTracker
-import io.cypien.sdk.trackers.TouchTracker
 
 /**
  * Trigger event delivered to developer — popup, banner, toast, bottomSheet, ghostDiv.
@@ -68,12 +64,12 @@ internal class TriggerManager {
         val triggers = CypienSDK.workspaceSettings.triggers
         if (triggers.isEmpty()) return
 
-        val sessionDuration = CypienSDK.sessionManager?.sessionDurationSeconds ?: 0.0
+        val eligibility = EligibilityEvaluator.current(forScreen)
 
         for (trigger in triggers) {
             if (trigger.uid in firedThisSession) continue
             if (!canShow(trigger)) continue
-            if (!evaluateConditions(trigger.conditions, forScreen, sessionDuration)) continue
+            if (!eligibility.isEligible(trigger)) continue
 
             val event = CypienTriggerEvent(trigger.uid, trigger.type, trigger.content)
             if (!deliverTrigger(event)) continue
@@ -90,8 +86,8 @@ internal class TriggerManager {
         val triggers = CypienSDK.workspaceSettings.triggers
         if (triggers.isEmpty()) return
 
-        val sessionDuration = CypienSDK.sessionManager?.sessionDurationSeconds ?: 0.0
         val currentScreen = CypienSDK.screenManager?.currentScreen?.screen ?: ""
+        val eligibility = EligibilityEvaluator.current(currentScreen)
 
         for (trigger in triggers) {
             if (trigger.uid in firedThisSession) continue
@@ -100,7 +96,7 @@ internal class TriggerManager {
             val hasRelevant = trigger.conditions.any { it.type == "scrollDepth" || it.type == "inactivity" }
             if (!hasRelevant) continue
 
-            if (!evaluateConditions(trigger.conditions, currentScreen, sessionDuration)) continue
+            if (!eligibility.isEligible(trigger)) continue
 
             val event = CypienTriggerEvent(trigger.uid, trigger.type, trigger.content)
             if (!deliverTrigger(event)) continue
@@ -109,61 +105,6 @@ internal class TriggerManager {
             recordShow(trigger)
             CypienSDK.log("[TriggerManager] Trigger fired (reevaluate): uid=${trigger.uid} type=${trigger.type}")
         }
-    }
-
-    // MARK: - Condition Evaluation
-
-    private fun evaluateConditions(
-        conditions: List<CypienTriggerCondition>,
-        screenName: String,
-        sessionDuration: Double
-    ): Boolean {
-        if (conditions.isEmpty()) return true
-
-        for (cond in conditions) {
-            when (cond.type) {
-                "screenView" -> {
-                    val pattern = cond.pattern
-                    if (!pattern.isNullOrEmpty()) {
-                        if (!screenName.lowercase().contains(pattern.lowercase())) return false
-                    }
-                }
-                "sessionTime" -> {
-                    cond.gte?.let { if (sessionDuration < it) return false }
-                    cond.lte?.let { if (sessionDuration > it) return false }
-                }
-                "scrollDepth" -> {
-                    val scroll = ScrollTracker.currentScrollDepth
-                    cond.gte?.let { if (scroll < it) return false }
-                    cond.lte?.let { if (scroll > it) return false }
-                }
-                "inactivity" -> {
-                    val idleMs = TouchTracker.timeSinceLastInteraction * 1000
-                    cond.gte?.let { if (idleMs < it) return false }
-                }
-                "rageTap" -> {
-                    val rageTaps = TouchTracker.rageTapCount
-                    cond.gte?.let { if (rageTaps < it) return false }
-                }
-                "segmentMatch" -> {
-                    val pattern = cond.pattern
-                    if (!pattern.isNullOrEmpty()) {
-                        val current = ProcessorManager.latestSegmentName() ?: ""
-                        if (current != pattern) return false
-                    }
-                }
-                "interestMatch" -> {
-                    val pattern = cond.pattern
-                    if (!pattern.isNullOrEmpty()) {
-                        val current = CypienSDK.interestManager?.effectiveInterest ?: ""
-                        val subs = CypienSDK.interestManager?.subInterests ?: emptyList()
-                        if (current != pattern && pattern !in subs) return false
-                    }
-                }
-                // Unknown condition type — skip (don't block)
-            }
-        }
-        return true
     }
 
     // MARK: - Display Limits

@@ -90,6 +90,8 @@ internal object ProcessorManager {
         }
     }
 
+    fun hasFiredEvent(event: String): Boolean = synchronized(this) { event in eventHistory }
+
     // MARK: - Analytics payload (merged into every ConversionManager event)
 
     fun analyticsPayload(): Map<String, Any> {
