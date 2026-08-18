@@ -1,5 +1,7 @@
 package io.cypien.sdk.content
 
+import android.os.Handler
+import android.os.Looper
 import io.cypien.sdk.core.CypienSDK
 import io.cypien.sdk.core.CypienTriggerCondition
 import io.cypien.sdk.core.CypienTriggerConfig
@@ -36,17 +38,33 @@ internal class TriggerManager {
 
     private val triggerCallbacks = mutableListOf<(CypienTriggerEvent) -> Unit>()
     private val firedThisSession = mutableSetOf<String>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var isRunning = true
+    private val reevaluation = object : Runnable {
+        override fun run() {
+            if (!isRunning || !requiresClockReevaluation()) return
+            reevaluate()
+            mainHandler.postDelayed(this, 1_000)
+        }
+    }
 
     // MARK: - Callback Registration
 
     fun onTrigger(callback: (CypienTriggerEvent) -> Unit) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { onTrigger(callback) }
+            return
+        }
         triggerCallbacks.add(callback)
+        start()
+        CypienSDK.screenManager?.currentScreen?.screen?.let { evaluate(it) }
     }
 
     // MARK: - Evaluation
 
     /** Evaluate all trigger configs for the current screen. */
     fun evaluate(forScreen: String) {
+        if (CypienSDK.isOptedOut) return
         val triggers = CypienSDK.workspaceSettings.triggers
         if (triggers.isEmpty()) return
 
@@ -57,18 +75,18 @@ internal class TriggerManager {
             if (!canShow(trigger)) continue
             if (!evaluateConditions(trigger.conditions, forScreen, sessionDuration)) continue
 
+            val event = CypienTriggerEvent(trigger.uid, trigger.type, trigger.content)
+            if (!deliverTrigger(event)) continue
+
             firedThisSession.add(trigger.uid)
             recordShow(trigger)
-
-            val event = CypienTriggerEvent(trigger.uid, trigger.type, trigger.content)
-            deliverTrigger(event)
-
             CypienSDK.log("[TriggerManager] Trigger fired: uid=${trigger.uid} type=${trigger.type}")
         }
     }
 
     /** Reevaluate triggers on scroll/inactivity changes. */
     fun reevaluate(scrollDepth: Double? = null, inactivityMs: Double? = null) {
+        if (CypienSDK.isOptedOut) return
         val triggers = CypienSDK.workspaceSettings.triggers
         if (triggers.isEmpty()) return
 
@@ -84,12 +102,11 @@ internal class TriggerManager {
 
             if (!evaluateConditions(trigger.conditions, currentScreen, sessionDuration)) continue
 
+            val event = CypienTriggerEvent(trigger.uid, trigger.type, trigger.content)
+            if (!deliverTrigger(event)) continue
+
             firedThisSession.add(trigger.uid)
             recordShow(trigger)
-
-            val event = CypienTriggerEvent(trigger.uid, trigger.type, trigger.content)
-            deliverTrigger(event)
-
             CypienSDK.log("[TriggerManager] Trigger fired (reevaluate): uid=${trigger.uid} type=${trigger.type}")
         }
     }
@@ -181,8 +198,10 @@ internal class TriggerManager {
 
     // MARK: - Delivery
 
-    private fun deliverTrigger(event: CypienTriggerEvent) {
+    private fun deliverTrigger(event: CypienTriggerEvent): Boolean {
+        if (triggerCallbacks.isEmpty()) return false
         triggerCallbacks.forEach { it(event) }
+        return true
     }
 
     fun resetForNewSession() {
@@ -190,7 +209,25 @@ internal class TriggerManager {
     }
 
     fun reset() {
+        stop()
         triggerCallbacks.clear()
         firedThisSession.clear()
     }
+
+    fun start() {
+        if (triggerCallbacks.isEmpty() || CypienSDK.isOptedOut) return
+        isRunning = true
+        mainHandler.removeCallbacks(reevaluation)
+        if (requiresClockReevaluation()) mainHandler.postDelayed(reevaluation, 1_000)
+    }
+
+    fun stop() {
+        isRunning = false
+        mainHandler.removeCallbacks(reevaluation)
+    }
+
+    private fun requiresClockReevaluation(): Boolean =
+        CypienSDK.workspaceSettings.triggers.any { trigger ->
+            trigger.conditions.any { it.type == "sessionTime" || it.type == "inactivity" }
+        }
 }

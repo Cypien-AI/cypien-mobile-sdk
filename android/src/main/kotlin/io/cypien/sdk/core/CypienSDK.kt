@@ -16,6 +16,7 @@ import io.cypien.sdk.managers.DeepLinkManager
 import io.cypien.sdk.managers.ABTestManager
 import io.cypien.sdk.managers.InterestManager
 import io.cypien.sdk.managers.ScreenManager
+import io.cypien.sdk.managers.SearchManager
 import io.cypien.sdk.managers.SessionManager
 import io.cypien.sdk.processors.ProcessorManager
 import io.cypien.sdk.storage.StorageProvider
@@ -60,11 +61,15 @@ object CypienSDK {
     internal var abTestManager: ABTestManager? = null
     internal var dynamicContentManager: DynamicContentManager? = null
     internal var triggerManager: TriggerManager? = null
+    internal var runtimeCoordinator: RuntimeCoordinator? = null
     @SuppressLint("StaticFieldLeak")
     internal var emitter: Emitter? = null
 
     /** Resolved workspace settings — starts as provided or cached, refreshed in background. */
     @Volatile internal var workspaceSettings: CypienWorkspaceSettings = CypienWorkspaceSettings.empty
+
+    /** Deep link stored until workspace override rules are available. */
+    private var pendingDeepLink: Uri? = null
 
     internal val sdkScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -104,7 +109,7 @@ object CypienSDK {
         this.config = resolvedConfig
 
         val storage      = StorageProvider(ctx)
-        val sessionMgr   = SessionManager(storage, resolvedConfig)
+        val sessionMgr   = SessionManager(storage)
         val screenMgr    = ScreenManager(resolvedConfig)
         val emitter      = Emitter(ctx, resolvedConfig, storage)
         val conversionMgr = ConversionManager(resolvedConfig, storage, sessionMgr, screenMgr, emitter)
@@ -125,11 +130,26 @@ object CypienSDK {
         this.triggerManager        = triggerMgr
         this.emitter               = emitter
 
-        // Wire back-reference
+        val runtime = RuntimeCoordinator(
+            scope = sdkScope,
+            screenManager = screenMgr,
+            interestManager = interestMgr,
+            searchManager = SearchManager,
+            contentManager = contentMgr,
+            dynamicContentManager = dynContentMgr,
+            triggerManager = triggerMgr,
+            installSettings = { workspaceSettings = it },
+            handleDeepLink = { uri, trackScreen -> DeepLinkManager.handle(uri, trackScreen) }
+        )
+        runtimeCoordinator = runtime
+
         screenMgr.setConversionManager(conversionMgr)
-        screenMgr.onScreenTracked = { screenName, _ ->
-            dynContentMgr.evaluate(forScreen = screenName)
+        screenMgr.onScreenTracked = { screenName, screenType ->
+            runtime.screenDidChange(screenName, screenType)
         }
+        sessionMgr.onNewSession = { runtime.sessionDidStart() }
+
+        runtime.settingsDidInstall(initial, pendingDeepLink = null)
 
         sessionMgr.startSession()
         emitter.startPeriodicEmit()
@@ -154,7 +174,9 @@ object CypienSDK {
         if (config.workspaceSettings == null && !fetcher.isCacheFresh) {
             sdkScope.launch {
                 val fresh = fetcher.fetch() ?: return@launch
-                workspaceSettings = fresh
+                val deepLink = pendingDeepLink
+                pendingDeepLink = null
+                runtime.settingsDidInstall(fresh, deepLink)
                 log("WorkspaceSettings refreshed from remote.")
             }
         }
@@ -222,6 +244,7 @@ object CypienSDK {
         val merged = mutableMapOf<String, Any>("search_term" to query)
         params?.let { merged.putAll(it) }
         track("search", merged)
+        SearchManager.track(query, screenManager?.currentScreen?.screenType?.name ?: "SEARCH")
     }
 
     // MARK: - Session
@@ -283,6 +306,10 @@ object CypienSDK {
 
     fun handleDeepLink(uri: Uri) {
         if (!checkInit()) return
+        if (workspaceSettings.overrides.isEmpty()) {
+            pendingDeepLink = uri
+            log("Deep link stored pending workspace overrides: $uri")
+        }
         DeepLinkManager.handle(uri)
     }
 
@@ -326,6 +353,7 @@ object CypienSDK {
         TouchTracker.stop()
         ScrollTracker.stop()
         FormTracker.stop()
+        triggerManager?.stop()
         log("User opted out — tracking stopped.")
     }
 
@@ -336,6 +364,7 @@ object CypienSDK {
         TouchTracker.start()
         ScrollTracker.start()
         application?.let { FormTracker.start(it) }
+        triggerManager?.start()
         emitter?.startPeriodicEmit()
         log("User opted in — tracking resumed.")
     }

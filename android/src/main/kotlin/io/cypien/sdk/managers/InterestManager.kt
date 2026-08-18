@@ -221,6 +221,30 @@ internal class InterestManager(
         CypienSDK.log("[InterestManager] Override cleared")
     }
 
+    fun refreshSubInterests() {
+        val interest = effectiveInterest
+        if (interest == null) {
+            subInterests = emptyList()
+            return
+        }
+
+        val refreshed = computeSubInterests(interest, CypienSDK.workspaceSettings.interestHierarchy)
+        subInterests = refreshed
+
+        val cached = interestData ?: return
+        val overrideIsActive = overrideInterest != null
+            && overrideExpiry > 0
+            && System.currentTimeMillis() < overrideExpiry
+        val updated = InterestCacheData(
+            interest = interest,
+            subInterests = refreshed,
+            updatedAt = cached.updatedAt,
+            lockedAt = if (overrideIsActive) overrideExpiry else null
+        )
+        interestData = updated
+        saveToCache(updated)
+    }
+
     // MARK: - Callbacks
 
     fun onInterestUpdated(callback: (String?) -> Unit) {

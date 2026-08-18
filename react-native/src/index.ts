@@ -285,7 +285,7 @@ export const abTest = {
   },
 
   /**
-   * Evaluate A/B tests for a screen (called automatically by trackScreen).
+   * Manually evaluate A/B tests for a screen.
    */
   evaluate(screenName: string, sku?: string): void {
     CypienSDKNative.abTestEvaluate(screenName, sku ?? null);

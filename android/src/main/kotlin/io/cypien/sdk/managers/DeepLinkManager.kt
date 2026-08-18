@@ -13,12 +13,12 @@ internal object DeepLinkManager {
 
     private const val UTM_KEY = "cypien_utm_params"
 
-    fun handle(uri: Uri) {
+    fun handle(uri: Uri, trackScreen: Boolean = true) {
         CypienSDK.log("[DeepLinkManager] Deep link: $uri")
         val params = extractUTM(uri)
         applySessionSourceHint(params)
         storeUTM(params)
-        checkOverrideRules(uri)
+        checkOverrideRules(uri, trackScreen)
     }
 
     private fun extractUTM(uri: Uri): Map<String, String?> = mapOf(
@@ -56,25 +56,11 @@ internal object DeepLinkManager {
         } catch (_: Exception) { null }
     }
 
-    private fun checkOverrideRules(uri: Uri) {
+    private fun checkOverrideRules(uri: Uri, trackScreen: Boolean) {
         val path = uri.path ?: return
 
-        // ── 1. Page rule matching (existing) ──
-        val screenMgr = CypienSDK.screenManager
-        if (screenMgr != null) {
-            val rule = CypienSDK.workspaceSettings.pageSettings.pages
-                .firstOrNull { screenMgr.matchPath(path, it.path, it.matchType) }
-            if (rule != null) {
-                CypienSDK.log("[DeepLinkManager] Matched rule: ${rule.path} → ${rule.type}")
-                val params = uri.queryParameterNames.associateWith { uri.getQueryParameter(it) as Any }
-                CypienSDK.trackScreen(path, null, params)
-            }
-        }
-
-        // ── 2. UTM Override rules (Phase 4) ──
+        // Apply overrides before the first screen reaction so targeting uses them.
         val overrides = CypienSDK.workspaceSettings.overrides
-        if (overrides.isEmpty()) return
-
         for (override in overrides) {
             val isHit = when (override.type.uppercase()) {
                 "QUERY" -> matchQueryOverride(override.keys, uri)
@@ -112,6 +98,19 @@ internal object DeepLinkManager {
             // Server sync (fire-and-forget)
             CypienSDK.sdkScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                 syncOverrideToBackend(override.uid)
+            }
+            break
+        }
+
+        if (!trackScreen) return
+        val screenMgr = CypienSDK.screenManager
+        if (screenMgr != null) {
+            val rule = CypienSDK.workspaceSettings.pageSettings.pages
+                .firstOrNull { screenMgr.matchPath(path, it.path, it.matchType) }
+            if (rule != null) {
+                CypienSDK.log("[DeepLinkManager] Matched rule: ${rule.path} → ${rule.type}")
+                val params = uri.queryParameterNames.associateWith { uri.getQueryParameter(it) as Any }
+                CypienSDK.trackScreen(path, null, params)
             }
         }
     }

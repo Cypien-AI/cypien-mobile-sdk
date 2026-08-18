@@ -265,6 +265,31 @@ internal final class InterestManager {
             .map { $0.secondId ?? $0.id }
     }
 
+    func refreshSubInterests() {
+        guard let interest = effectiveInterest else {
+            subInterests = []
+            return
+        }
+
+        let refreshed = Self.computeSubInterests(
+            interestId: interest,
+            hierarchy: settingsProvider().interestHierarchy
+        )
+        subInterests = refreshed
+
+        guard let cached = interestData else { return }
+        let overrideIsActive = overrideInterest != nil
+            && overrideExpiry.map { Date().timeIntervalSince1970 < $0 } == true
+        let updated = InterestCacheData(
+            interest: interest,
+            subInterests: refreshed,
+            updatedAt: cached.updatedAt,
+            lockedAt: overrideIsActive ? overrideExpiry : nil
+        )
+        interestData = updated
+        saveToCache(updated)
+    }
+
     // MARK: - Private: Network
 
     /// Fetch interest from backend server.

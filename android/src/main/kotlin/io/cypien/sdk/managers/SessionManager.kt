@@ -13,8 +13,7 @@ import java.util.*
  *   Date() → System.currentTimeMillis()
  */
 internal class SessionManager(
-    private val storage: StorageProvider,
-    private val config: CypienConfig
+    private val storage: StorageProvider
 ) {
     companion object {
         private const val SESSION_TIMEOUT_MS = 30 * 60 * 1000L
@@ -28,6 +27,7 @@ internal class SessionManager(
         get() = currentSession?.let { (System.currentTimeMillis() - it.sessionStart) / 1000.0 } ?: 0.0
 
     private var backgroundedAt: Long = 0L
+    var onNewSession: (() -> Unit)? = null
 
     // MARK: - Start / Restore
 
@@ -61,6 +61,7 @@ internal class SessionManager(
 
         currentSession = session
         saveSession(session)
+        onNewSession?.invoke()
         log("New session: ${session.sessionId} source=${source.name} #$number")
 
         fireSessionEvents(isNewUser = number == 1)
@@ -176,8 +177,8 @@ internal class SessionManager(
     }
 
     private fun fireSessionEvents(isNewUser: Boolean) {
-        io.cypien.sdk.core.CypienSDK.track("session_start")
-        if (isNewUser) io.cypien.sdk.core.CypienSDK.track("first_visit")
+        CypienSDK.conversionManager?.track("session_start")
+        if (isNewUser) CypienSDK.conversionManager?.track("first_visit")
     }
 
     private fun log(msg: String) = io.cypien.sdk.core.CypienSDK.log("[SessionManager] $msg")

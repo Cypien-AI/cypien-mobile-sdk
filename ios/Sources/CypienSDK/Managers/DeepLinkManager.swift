@@ -34,7 +34,7 @@ internal final class DeepLinkManager {
     // MARK: - Handle incoming URL
 
     /// Parse URL, extract UTM params, apply session source hint, check override rules.
-    func handle(url: URL) {
+    func handle(url: URL, trackScreen: Bool = true) {
         log("Deep link received: \(url.absoluteString)")
 
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
@@ -47,7 +47,7 @@ internal final class DeepLinkManager {
         storeUTMParams(params)
 
         // Check workspace override rules (mirror of utmOverride block in pageManager.ts)
-        checkOverrideRules(url: url, components: components)
+        checkOverrideRules(url: url, components: components, trackScreen: trackScreen)
     }
 
     // MARK: - Extract UTM parameters
@@ -109,25 +109,12 @@ internal final class DeepLinkManager {
     // Mirror of `utmOverride.settings` iteration in pageManager.ts createPageData()
     // Rule types: QUERY (match query params) | PATH (match path segments) | STORAGE (UserDefaults)
 
-    private func checkOverrideRules(url: URL, components: URLComponents?) {
+    private func checkOverrideRules(url: URL, components: URLComponents?, trackScreen: Bool) {
         let sdk = Cypien.shared
 
-        // ── 1. Page rule matching (existing) ──
-        let pages = sdk.workspaceSettings.pageSettings.pages
-        let path = url.path
-        let matchedRule = pages.first { rule in
-            DeepLinkManager.matchPath(path, pattern: rule.path, matchType: rule.matchType)
-        }
-        if let rule = matchedRule {
-            log("Matched page rule: \(rule.path) → type=\(rule.type.rawValue)")
-            sdk.trackScreen(path, title: nil, params: components?.queryItems?
-                .reduce(into: [String: Any]()) { $0[$1.name] = $1.value ?? "" })
-        }
-
-        // ── 2. UTM Override rules (Phase 4) ──
+        // Apply overrides before the first screen reaction so targeting uses them.
         // Mirror of web's pageManager.ts utmOverride block
         let overrides = sdk.workspaceSettings.overrides
-        guard !overrides.isEmpty else { return }
 
         for override in overrides {
             let isHit: Bool
@@ -181,6 +168,18 @@ internal final class DeepLinkManager {
                 }
             }
             break
+        }
+
+        guard trackScreen else { return }
+        let pages = sdk.workspaceSettings.pageSettings.pages
+        let path = url.path
+        let matchedRule = pages.first { rule in
+            DeepLinkManager.matchPath(path, pattern: rule.path, matchType: rule.matchType)
+        }
+        if let rule = matchedRule {
+            log("Matched page rule: \(rule.path) → type=\(rule.type.rawValue)")
+            sdk.trackScreen(path, title: nil, params: components?.queryItems?
+                .reduce(into: [String: Any]()) { $0[$1.name] = $1.value ?? "" })
         }
     }
 

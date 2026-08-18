@@ -36,6 +36,7 @@ public final class Cypien {
     internal var abTestManager: ABTestManager?
     internal var dynamicContentManager: DynamicContentManager?
     internal var triggerManager: TriggerManager?
+    internal var runtimeCoordinator: RuntimeCoordinator?
     internal var emitter: Emitter?
     internal var storage: StorageProvider?
 
@@ -124,12 +125,24 @@ public final class Cypien {
         self.triggerManager = triggerMgr
         self.emitter = emitter
 
-        sessionMgr.onNewSession = { [weak self] in self?.resetForNewSession() }
-        screenMgr.onScreenTracked = { [weak self] screenName, screenType in
-            self?.triggerManager?.evaluate(forScreen: screenName)
-            self?.dynamicContentManager?.evaluate(forScreen: screenName)
-            self?.contentManager?.autoFetchContent(forScreenType: screenType.rawValue)
+        let runtime = RuntimeCoordinator(
+            screenManager: screenMgr,
+            interestManager: interestMgr,
+            searchManager: searchMgr,
+            contentManager: contentMgr,
+            dynamicContentManager: dynContentMgr,
+            triggerManager: triggerMgr,
+            installSettings: { [weak self] in self?.workspaceSettings = $0 },
+            handleDeepLink: { DeepLinkManager.shared.handle(url: $0, trackScreen: $1) }
+        )
+        self.runtimeCoordinator = runtime
+
+        sessionMgr.onNewSession = { [weak runtime] in runtime?.sessionDidStart() }
+        screenMgr.onScreenTracked = { [weak runtime] screenName, screenType in
+            runtime?.screenDidChange(screenName, screenType: screenType)
         }
+
+        runtime.settingsDidInstall(initial, pendingDeepLink: nil)
 
         sessionMgr.startSession()
         emitter.startPeriodicEmit()
@@ -165,21 +178,16 @@ public final class Cypien {
                 }
                 await MainActor.run { [weak self] in
                     guard let self else { return }
-                    self.workspaceSettings = fresh
                     let ws = fresh
+                    let pendingDeepLink = self.pendingDeepLinkURL
+                    self.pendingDeepLinkURL = nil
+                    self.runtimeCoordinator?.settingsDidInstall(ws, pendingDeepLink: pendingDeepLink)
                     self.log("✅ WorkspaceSettings refreshed — space=\(ws.workspaceSpace ?? "nil") pages=\(ws.pageSettings.pages.count) conversions=\(ws.conversionSettings.screens.count) abTests=\(ws.abTests.count) triggers=\(ws.triggers.count) overrides=\(ws.overrides.count) interests=\(ws.interestHierarchy?.interests.count ?? 0) modules=\(ws.moduleSettings)")
                     self.log("📋 Config — workspaceId=\(self.config?.workspaceId ?? "?") emitInterval=\(self.config?.emitInterval ?? 0)s endpoint=\(self.config?.endpointURL.host ?? "?")")
-                    self.triggerManager?.start()
-                    // Re-evaluate any pending deep link that arrived before overrides were ready
-                    if let url = self.pendingDeepLinkURL {
-                        self.pendingDeepLinkURL = nil
-                        self.handleDeepLink(url)
-                    }
                 }
             }
         } else if fetcher.isCacheFresh {
             log("✅ WorkspaceSettings (cache) — pages=\(initial.pageSettings.pages.count) conversions=\(initial.conversionSettings.screens.count) abTests=\(initial.abTests.count) interests=\(initial.interestHierarchy?.interests.count ?? 0) triggers=\(initial.triggers.count) space=\(initial.workspaceSpace ?? "nil")")
-            triggerManager?.start()
         }
 
         // ── Background interest fetch ──────────────────────────────────────────
@@ -280,17 +288,6 @@ public final class Cypien {
     public func startNewSession() {
         guard checkInitialized() else { return }
         sessionManager?.forceNewSession()
-    }
-
-    internal func resetForNewSession() {
-        ProcessorManager.shared.resetForNewSession()
-        TouchTracker.shared.clearAll()
-        ScrollTracker.shared.clearAll()
-        FormTracker.shared.resetForNewSession()
-        searchManager?.reset()
-        screenManager?.resetForNewSession()
-        dynamicContentManager?.resetForNewSession()
-        triggerManager?.resetForNewSession()
     }
 
     /// Returns the current session ID or nil if not initialized.

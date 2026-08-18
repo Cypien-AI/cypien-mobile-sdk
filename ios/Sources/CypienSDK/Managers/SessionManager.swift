@@ -83,12 +83,12 @@ internal final class SessionManager {
 
         storedSession = session
         storage.saveSession(session)
-        onNewSession?()
         return session
     }
 
     private func finishNewSession(_ session: CypienUserSession) {
         guard currentSession?.sessionId == session.sessionId else { return }
+        onNewSession?()
         log("New session started: \(session.sessionId) source=\(session.sessionSource.rawValue) #\(session.sessionNumber)")
         fireSessionEvents(session: session, isNewUser: session.sessionNumber == 1)
     }

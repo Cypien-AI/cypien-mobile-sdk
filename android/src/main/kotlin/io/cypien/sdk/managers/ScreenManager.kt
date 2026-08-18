@@ -118,5 +118,23 @@ internal class ScreenManager(private val config: CypienConfig) {
         }
     }
 
+    fun resetForNewSession() {
+        val current = currentScreen
+        if (current == null) {
+            screenHistory.clear()
+            return
+        }
+
+        val reset = current.copy(
+            startTime = System.currentTimeMillis(),
+            endTime = null,
+            sessionTimeMs = null,
+            previousScreen = null
+        )
+        currentScreen = reset
+        screenHistory.clear()
+        screenHistory.add(reset)
+    }
+
     private fun log(msg: String) = io.cypien.sdk.core.CypienSDK.log("[ScreenManager] $msg")
 }
