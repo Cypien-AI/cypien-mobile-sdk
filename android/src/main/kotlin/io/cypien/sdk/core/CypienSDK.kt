@@ -101,7 +101,13 @@ object CypienSDK {
             apiKey       = config.apiKey,
             debugMode    = config.debugMode
         )
-        val settingsLoad = fetcher.load(config.workspaceSettings)
+        val settingsLoad = fetcher.load(config.workspaceSettings) { fresh ->
+            val runtime = runtimeCoordinator ?: return@load
+            val deepLink = pendingDeepLink
+            pendingDeepLink = null
+            runtime.settingsDidInstall(fresh, deepLink)
+            log("WorkspaceSettings refreshed from remote.")
+        }
         val initial = settingsLoad.initial
         workspaceSettings = initial
 
@@ -112,12 +118,19 @@ object CypienSDK {
         val sessionMgr   = SessionManager(storage)
         val screenMgr    = ScreenManager(resolvedConfig)
         val emitter      = Emitter(ctx, resolvedConfig, storage)
-        val conversionMgr = ConversionManager(resolvedConfig, storage, sessionMgr, screenMgr, emitter)
+        val triggerMgr    = TriggerManager()
+        val conversionMgr = ConversionManager(
+            resolvedConfig,
+            storage,
+            sessionMgr,
+            screenMgr,
+            emitter,
+            onEventRegistered = triggerMgr::reevaluate
+        )
         val interestMgr   = InterestManager(storage, resolvedConfig)
         val contentMgr    = ContentManager(resolvedConfig)
         val abTestMgr     = ABTestManager(storage, resolvedConfig)
         val dynContentMgr = DynamicContentManager()
-        val triggerMgr    = TriggerManager()
 
         this.storage               = storage
         this.sessionManager        = sessionMgr
@@ -172,11 +185,7 @@ object CypienSDK {
 
         // ── Background settings refresh ────────────────────────────────────────
         sdkScope.launch {
-            val fresh = settingsLoad.refresh() ?: return@launch
-            val deepLink = pendingDeepLink
-            pendingDeepLink = null
-            runtime.settingsDidInstall(fresh, deepLink)
-            log("WorkspaceSettings refreshed from remote.")
+            settingsLoad.refresh()
         }
 
         // ── Background interest fetch ──────────────────────────────────────────

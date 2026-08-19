@@ -60,6 +60,15 @@ internal class TriggerManager {
 
     /** Evaluate all trigger configs for the current screen. */
     fun evaluate(forScreen: String) {
+        evaluateCurrentState(forScreen)
+    }
+
+    /** Reevaluate after state changes that do not produce a screen view. */
+    fun reevaluate() {
+        evaluateCurrentState(CypienSDK.screenManager?.currentScreen?.screen ?: "")
+    }
+
+    private fun evaluateCurrentState(forScreen: String) {
         if (CypienSDK.isOptedOut) return
         val triggers = CypienSDK.workspaceSettings.triggers
         if (triggers.isEmpty()) return
@@ -77,33 +86,6 @@ internal class TriggerManager {
             firedThisSession.add(trigger.uid)
             recordShow(trigger)
             CypienSDK.log("[TriggerManager] Trigger fired: uid=${trigger.uid} type=${trigger.type}")
-        }
-    }
-
-    /** Reevaluate triggers on scroll/inactivity changes. */
-    fun reevaluate(scrollDepth: Double? = null, inactivityMs: Double? = null) {
-        if (CypienSDK.isOptedOut) return
-        val triggers = CypienSDK.workspaceSettings.triggers
-        if (triggers.isEmpty()) return
-
-        val currentScreen = CypienSDK.screenManager?.currentScreen?.screen ?: ""
-        val eligibility = EligibilityEvaluator.current(currentScreen)
-
-        for (trigger in triggers) {
-            if (trigger.uid in firedThisSession) continue
-            if (!canShow(trigger)) continue
-
-            val hasRelevant = trigger.conditions.any { it.type == "scrollDepth" || it.type == "inactivity" }
-            if (!hasRelevant) continue
-
-            if (!eligibility.isEligible(trigger)) continue
-
-            val event = CypienTriggerEvent(trigger.uid, trigger.type, trigger.content)
-            if (!deliverTrigger(event)) continue
-
-            firedThisSession.add(trigger.uid)
-            recordShow(trigger)
-            CypienSDK.log("[TriggerManager] Trigger fired (reevaluate): uid=${trigger.uid} type=${trigger.type}")
         }
     }
 

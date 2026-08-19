@@ -2,11 +2,11 @@ name: Flutter SDK
 
 on:
   push:
-    branches: [master]
-    paths: ['flutter/**']
+    branches: [main]
+    paths: ['flutter/**', 'ios/**', 'android/**']
   pull_request:
-    branches: [master]
-    paths: ['flutter/**']
+    branches: [main]
+    paths: ['flutter/**', 'ios/**', 'android/**']
   release:
     types: [published]
   workflow_call:
@@ -38,10 +38,55 @@ jobs:
         working-directory: flutter
         run: dart format --output=none --set-exit-if-changed lib/
 
+  native:
+    name: Compile Android & iOS adapters
+    runs-on: macos-14
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.22.x'
+          channel: 'stable'
+          cache: true
+
+      - name: Build native Android SDK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Create consumer smoke app
+        run: |
+          flutter create --platforms=android,ios --org io.cypien /tmp/cypien_flutter_smoke
+          cd /tmp/cypien_flutter_smoke
+          flutter pub add cypien_sdk --path "$GITHUB_WORKSPACE/flutter"
+          printf '%s\n' \
+            "include ':cypien-sdk-android'" \
+            "project(':cypien-sdk-android').projectDir = file('$GITHUB_WORKSPACE/.github/native-smoke/android/native')" \
+            >> android/settings.gradle
+          sed -i '' "/target 'Runner' do/a\\
+            pod 'CypienSDKNative', :path => '$GITHUB_WORKSPACE/ios'
+          " ios/Podfile
+
+      - name: Compile Flutter Android adapter
+        working-directory: /tmp/cypien_flutter_smoke
+        run: flutter build apk
+
+      - name: Compile Flutter iOS adapter
+        working-directory: /tmp/cypien_flutter_smoke
+        run: flutter build ios --no-codesign
+
   publish-pub:
     name: Publish to pub.dev
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, native]
     if: github.event_name == 'release'
 
     steps:

@@ -16,6 +16,7 @@ class CypienBridgeCodecTest {
             "endpointURL" to "https://example.test/events",
             "emitInterval" to 9,
             "workspaceSettings" to mapOf(
+                "networkPattern" to "/checkout",
                 "pageSettings" to mapOf(
                     "excludePaths" to listOf("admin"),
                     "pages" to listOf(mapOf(
@@ -24,10 +25,10 @@ class CypienBridgeCodecTest {
                 ),
                 "conversionSettings" to mapOf(
                     "conversionEvents" to listOf(mapOf(
-                        "event" to "purchase", "path" to "thanks", "matchType" to "exact"
+                        "event" to "add_to_wishlist", "path" to "thanks", "matchType" to "exact"
                     )),
                     "forms" to listOf(mapOf(
-                        "type" to "form_submit", "formId" to "lead", "trackFieldDetails" to true
+                        "type" to "screen_view", "formId" to "lead", "trackFieldDetails" to true
                     ))
                 )
             )
@@ -37,8 +38,16 @@ class CypienBridgeCodecTest {
         assertEquals(9, config.emitInterval)
         assertEquals(listOf("admin"), config.workspaceSettings?.pageSettings?.excludePaths)
         assertEquals(CypienPathMatchType.STARTS_WITH, config.workspaceSettings?.pageSettings?.pages?.first()?.matchType)
-        assertEquals(CypienEventType.PURCHASE, config.workspaceSettings?.conversionSettings?.screens?.first()?.type)
+        assertEquals(CypienEventType.ADD_TO_WISHLIST, config.workspaceSettings?.conversionSettings?.screens?.first()?.type)
         assertEquals("lead", config.workspaceSettings?.conversionSettings?.forms?.first()?.formId)
+        assertEquals(CypienEventType.SCREEN_VIEW, config.workspaceSettings?.conversionSettings?.forms?.first()?.type)
+        assertEquals("/checkout", config.workspaceSettings?.conversionSettings?.networkPatterns?.first()?.urlPattern)
+        assertEquals(CypienEventType.ELEMENT_TAP, CypienEventType.entries.first { it.value == "element_tap" })
+
+        val defaulted = CypienBridgeCodec.config(mapOf("workspaceId" to "42"))!!
+        assertEquals("", defaulted.apiKey)
+        assertEquals("client-watch.cypien.ai", defaulted.endpointURL.host)
+        assertNull(CypienBridgeCodec.config(mapOf("workspaceId" to "42", "endpointURL" to "relative")))
 
         val items = CypienBridgeCodec.items(listOf(mapOf(
             "itemId" to "sku", "itemName" to "Shoe", "price" to 12, "quantity" to 2

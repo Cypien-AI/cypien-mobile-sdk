@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -28,6 +29,7 @@ class WorkspaceSettingsFetcherTest {
         var currentTime = 10_000L
         var useFallback = false
         val paths = mutableListOf<String>()
+        val installedSpaces = mutableListOf<String>()
 
         val fetcher = WorkspaceSettingsFetcher(
             workspaceId = "lifecycle",
@@ -48,9 +50,10 @@ class WorkspaceSettingsFetcherTest {
             }
         )
 
-        val emptyLoad = fetcher.load(null)
+        val emptyLoad = fetcher.load(null) { installedSpaces += it.workspaceSpace.orEmpty() }
         assertNull(emptyLoad.initial.workspaceSpace)
         assertEquals("cached", emptyLoad.refresh()?.workspaceSpace)
+        assertEquals(listOf("cached"), installedSpaces)
 
         currentTime += 1
         val freshCacheLoad = fetcher.load(null)
@@ -63,9 +66,10 @@ class WorkspaceSettingsFetcherTest {
 
         currentTime += 3_600_001
         useFallback = true
-        val staleLoad = fetcher.load(null)
+        val staleLoad = fetcher.load(null) { installedSpaces += it.workspaceSpace.orEmpty() }
         assertEquals("cached", staleLoad.initial.workspaceSpace)
         assertEquals("fresh", staleLoad.refresh()?.workspaceSpace)
+        assertEquals(listOf("cached", "fresh"), installedSpaces)
         assertEquals(
             listOf(
                 "/script/workspace/mobile-settings",
@@ -91,6 +95,20 @@ class WorkspaceSettingsFetcherTest {
         assertEquals("fresh", debugLoad.initial.workspaceSpace)
         assertNull(debugLoad.refresh())
         assertEquals(listOf("/script/workspace/mobile-settings"), debugPaths)
+    }
+
+    @Test
+    fun rejectsErrorWrapper() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val fetcher = WorkspaceSettingsFetcher(
+            "66",
+            "https://gateway.cypien.ai",
+            context.getSharedPreferences("workspace-error-wrapper", 0)
+        )
+
+        assertThrows(IllegalStateException::class.java) {
+            fetcher.parseResponse(JSONObject("""{"status":"error","message":"unavailable"}"""))
+        }
     }
 
     @Test

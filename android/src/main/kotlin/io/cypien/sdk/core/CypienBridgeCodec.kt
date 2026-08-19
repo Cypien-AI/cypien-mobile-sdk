@@ -1,21 +1,25 @@
 package io.cypien.sdk.core
 
+import java.net.URL
+
 /** Framework-agnostic translation used by the React Native and Flutter adapters. */
 object CypienBridgeCodec {
     fun config(map: Map<String, Any?>): CypienConfig? {
         val workspaceId = map["workspaceId"] as? String ?: return null
-        val apiKey = map["apiKey"] as? String ?: return null
-        val endpointURL = map["endpointURL"] as? String ?: return null
+        val apiKey = map["apiKey"] as? String ?: ""
         return runCatching {
-            CypienConfig(
+            val common = CypienConfig(
                 workspaceId = workspaceId,
                 apiKey = apiKey,
-                endpointURL = endpointURL,
                 workspaceSettings = dictionary(map["workspaceSettings"])?.let(::workspaceSettings),
                 debugMode = map["debugMode"] as? Boolean ?: false,
                 emitInterval = (map["emitInterval"] as? Number)?.toLong() ?: 15L,
                 autoInterceptNetwork = map["autoInterceptNetwork"] as? Boolean ?: false
             )
+            val endpoint = map["endpointURL"] ?: return@runCatching common
+            val endpointURL = URL(endpoint as? String ?: return null)
+            require(endpointURL.protocol in setOf("http", "https") && endpointURL.host.isNotEmpty())
+            common.copy(endpointURL = endpointURL)
         }.getOrNull()
     }
 
@@ -62,6 +66,10 @@ object CypienBridgeCodec {
                 trackFieldDetails = form["trackFieldDetails"] as? Boolean ?: false
             )
         }
+        val networkPatterns = (map["networkPattern"] as? String)
+            ?.takeIf(String::isNotEmpty)
+            ?.let { listOf(CypienNetworkConversionRule(urlPattern = it)) }
+            ?: emptyList()
 
         return CypienWorkspaceSettings(
             pageSettings = CypienWorkspacePageSettings(
@@ -69,7 +77,11 @@ object CypienBridgeCodec {
                     ?.mapNotNull { it as? String } ?: emptyList(),
                 pages = pages
             ),
-            conversionSettings = CypienWorkspaceConversionSettings(screens = screens, forms = forms)
+            conversionSettings = CypienWorkspaceConversionSettings(
+                screens = screens,
+                forms = forms,
+                networkPatterns = networkPatterns
+            )
         )
     }
 

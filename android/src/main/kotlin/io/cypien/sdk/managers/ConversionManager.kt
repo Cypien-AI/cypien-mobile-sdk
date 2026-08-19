@@ -14,7 +14,8 @@ internal class ConversionManager(
     private val storage: StorageProvider,
     private val sessionManager: SessionManager,
     private val screenManager: ScreenManager,
-    private val emitter: Emitter
+    private val emitter: Emitter,
+    private val onEventRegistered: () -> Unit
 ) {
     companion object {
         private val TIER1 = setOf("purchase", "begin_checkout", "add_to_cart")
@@ -42,6 +43,7 @@ internal class ConversionManager(
 
         sessionManager.updateEngagementTime()
         ProcessorManager.registerEvent(event)
+        onEventRegistered()
         routeToTier(event, payload)
     }
 

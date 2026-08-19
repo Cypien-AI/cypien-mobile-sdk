@@ -37,9 +37,14 @@ internal class WorkspaceSettingsFetcher(
 
     internal class Load(
         val initial: CypienWorkspaceSettings,
-        private val refreshOperation: (suspend () -> CypienWorkspaceSettings?)?
+        private val refreshOperation: (suspend () -> CypienWorkspaceSettings?)?,
+        private val installFreshSettings: (CypienWorkspaceSettings) -> Unit
     ) {
-        suspend fun refresh(): CypienWorkspaceSettings? = refreshOperation?.invoke()
+        suspend fun refresh(): CypienWorkspaceSettings? {
+            val fresh = refreshOperation?.invoke() ?: return null
+            installFreshSettings(fresh)
+            return fresh
+        }
     }
 
     internal sealed interface EndpointResult {
@@ -57,21 +62,24 @@ internal class WorkspaceSettingsFetcher(
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
     /** Resolves immediate settings and hides whether a remote refresh is required. */
-    fun load(manualSettings: CypienWorkspaceSettings?): Load {
+    fun load(
+        manualSettings: CypienWorkspaceSettings?,
+        installFreshSettings: (CypienWorkspaceSettings) -> Unit = {}
+    ): Load {
         if (manualSettings != null) {
             CypienSDK.log("[WorkspaceSettingsFetcher] Using manually supplied workspace settings")
-            return Load(manualSettings, null)
+            return Load(manualSettings, null, installFreshSettings)
         }
 
         val cached = cachedSettings()
         val initial = cached ?: CypienWorkspaceSettings.empty
         if (cached != null && isCacheFresh) {
             CypienSDK.log("[WorkspaceSettingsFetcher] Using fresh cached workspace settings")
-            return Load(initial, null)
+            return Load(initial, null, installFreshSettings)
         }
 
         CypienSDK.log("[WorkspaceSettingsFetcher] Cache stale/empty — scheduling refresh")
-        return Load(initial) { fetch() }
+        return Load(initial, { fetch() }, installFreshSettings)
     }
 
     // ── Cached (synchronous, instant) ─────────────────────────────────────────

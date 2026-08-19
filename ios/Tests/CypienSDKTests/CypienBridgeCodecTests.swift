@@ -9,13 +9,14 @@ final class CypienBridgeCodecTests: XCTestCase {
             "endpointURL": "https://example.test/events",
             "emitInterval": 9,
             "workspaceSettings": [
+                "networkPattern": "/checkout",
                 "pageSettings": [
                     "excludePaths": ["admin"],
                     "pages": [["path": "product", "matchType": "startsWith", "type": "detail"]]
                 ],
                 "conversionSettings": [
-                    "conversionEvents": [["event": "purchase", "path": "thanks", "matchType": "exact"]],
-                    "forms": [["type": "form_submit", "formId": "lead", "trackFieldDetails": true]]
+                    "conversionEvents": [["event": "add_to_wishlist", "path": "thanks", "matchType": "exact"]],
+                    "forms": [["type": "screen_view", "formId": "lead", "trackFieldDetails": true]]
                 ]
             ]
         ]))
@@ -24,8 +25,16 @@ final class CypienBridgeCodecTests: XCTestCase {
         XCTAssertEqual(config.emitInterval, 9)
         XCTAssertEqual(config.workspaceSettings?.pageSettings.excludePaths, ["admin"])
         XCTAssertEqual(config.workspaceSettings?.pageSettings.pages.first?.matchType, .startsWith)
-        XCTAssertEqual(config.workspaceSettings?.conversionSettings.screens.first?.type, .purchase)
+        XCTAssertEqual(config.workspaceSettings?.conversionSettings.screens.first?.type, .add_to_wishlist)
         XCTAssertEqual(config.workspaceSettings?.conversionSettings.forms.first?.formId, "lead")
+        XCTAssertEqual(config.workspaceSettings?.conversionSettings.forms.first?.type, .screen_view)
+        XCTAssertEqual(config.workspaceSettings?.conversionSettings.networkPatterns.first?.urlPattern, "/checkout")
+        XCTAssertEqual(CypienEventType(rawValue: "element_tap"), .element_tap)
+
+        let defaulted = try XCTUnwrap(CypienBridgeCodec.config(from: ["workspaceId": "42"]))
+        XCTAssertEqual(defaulted.apiKey, "")
+        XCTAssertEqual(defaulted.endpointURL.host, "client-watch.cypien.ai")
+        XCTAssertNil(CypienBridgeCodec.config(from: ["workspaceId": "42", "endpointURL": "relative"]))
 
         let items = CypienBridgeCodec.items(from: [[
             "itemId": "sku", "itemName": "Shoe", "price": 12, "quantity": 2

@@ -383,6 +383,7 @@ public enum CypienEventType: String, Codable {
     case begin_checkout
     case add_payment_info
     case add_shipping_info
+    case add_to_wishlist
     case purchase
     // User
     case sign_up
@@ -394,6 +395,8 @@ public enum CypienEventType: String, Codable {
     case form_start
     case form_input_fill
     case form_submit
+    case screen_view
+    case element_tap
     // Session
     case session_start
     case first_visit

@@ -20,17 +20,22 @@ public final class WorkspaceSettingsFetcher {
     struct Load {
         let initial: CypienWorkspaceSettings
         private let refreshOperation: (() async -> CypienWorkspaceSettings?)?
+        private let installFreshSettings: (CypienWorkspaceSettings) async -> Void
 
         fileprivate init(
             initial: CypienWorkspaceSettings,
-            refreshOperation: (() async -> CypienWorkspaceSettings?)?
+            refreshOperation: (() async -> CypienWorkspaceSettings?)?,
+            installFreshSettings: @escaping (CypienWorkspaceSettings) async -> Void
         ) {
             self.initial = initial
             self.refreshOperation = refreshOperation
+            self.installFreshSettings = installFreshSettings
         }
 
         func refresh() async -> CypienWorkspaceSettings? {
-            await refreshOperation?()
+            guard let fresh = await refreshOperation?() else { return nil }
+            await installFreshSettings(fresh)
+            return fresh
         }
     }
 
@@ -93,21 +98,36 @@ public final class WorkspaceSettingsFetcher {
     // MARK: - Lifecycle
 
     /// Resolves the immediate settings and hides whether a remote refresh is required.
-    func load(manualSettings: CypienWorkspaceSettings?) -> Load {
+    func load(
+        manualSettings: CypienWorkspaceSettings?,
+        installFreshSettings: @escaping (CypienWorkspaceSettings) async -> Void = { _ in }
+    ) -> Load {
         if let manualSettings {
             sdkLog("📦 Using manually supplied workspace settings")
-            return Load(initial: manualSettings, refreshOperation: nil)
+            return Load(
+                initial: manualSettings,
+                refreshOperation: nil,
+                installFreshSettings: installFreshSettings
+            )
         }
 
         let cached = cachedSettings()
         let initial = cached ?? .empty
         guard cached == nil || !isCacheFresh else {
             sdkLog("📦 Using fresh cached workspace settings")
-            return Load(initial: initial, refreshOperation: nil)
+            return Load(
+                initial: initial,
+                refreshOperation: nil,
+                installFreshSettings: installFreshSettings
+            )
         }
 
         sdkLog("📡 Cache stale/empty — scheduling workspace settings refresh")
-        return Load(initial: initial, refreshOperation: { await self.fetch() })
+        return Load(
+            initial: initial,
+            refreshOperation: { await self.fetch() },
+            installFreshSettings: installFreshSettings
+        )
     }
 
     // MARK: - Cached (synchronous, instant)

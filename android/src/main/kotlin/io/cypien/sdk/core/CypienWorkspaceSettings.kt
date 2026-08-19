@@ -179,6 +179,7 @@ enum class CypienEventType(val value: String) {
     BEGIN_CHECKOUT("begin_checkout"),
     ADD_PAYMENT_INFO("add_payment_info"),
     ADD_SHIPPING_INFO("add_shipping_info"),
+    ADD_TO_WISHLIST("add_to_wishlist"),
     PURCHASE("purchase"),
     SIGN_UP("sign_up"),
     LOGIN("login"),
@@ -188,6 +189,8 @@ enum class CypienEventType(val value: String) {
     FORM_START("form_start"),
     FORM_INPUT_FILL("form_input_fill"),
     FORM_SUBMIT("form_submit"),
+    SCREEN_VIEW("screen_view"),
+    ELEMENT_TAP("element_tap"),
     SESSION_START("session_start"),
     FIRST_VISIT("first_visit")
 }

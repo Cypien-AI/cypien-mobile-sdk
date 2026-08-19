@@ -2,7 +2,7 @@ module.exports = {
   dependency: {
     platforms: {
       ios: {
-        podspecPath: './ios/CypienSDK.podspec',
+        podspecPath: './ios/CypienSDKReactNative.podspec',
       },
       android: {},
     },

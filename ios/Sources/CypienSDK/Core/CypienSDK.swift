@@ -78,7 +78,18 @@ public final class Cypien {
             apiKey: config.apiKey,
             debugMode: config.debugMode
         )
-        let settingsLoad = fetcher.load(manualSettings: config.workspaceSettings)
+        let settingsLoad = fetcher.load(
+            manualSettings: config.workspaceSettings,
+            installFreshSettings: { [weak self] fresh in
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    let pendingDeepLink = self.pendingDeepLinkURL
+                    self.pendingDeepLinkURL = nil
+                    self.runtimeCoordinator?.settingsDidInstall(fresh, pendingDeepLink: pendingDeepLink)
+                    self.log("✅ WorkspaceSettings refreshed — space=\(fresh.workspaceSpace ?? "nil") pages=\(fresh.pageSettings.pages.count) conversions=\(fresh.conversionSettings.screens.count) abTests=\(fresh.abTests.count) triggers=\(fresh.triggers.count) overrides=\(fresh.overrides.count) interests=\(fresh.interestHierarchy?.interests.count ?? 0) modules=\(fresh.moduleSettings)")
+                }
+            }
+        )
         let initial = settingsLoad.initial
         self.workspaceSettings = initial
 
@@ -166,15 +177,8 @@ public final class Cypien {
         log("✅ SDK initialized — workspaceId=\(config.workspaceId) env=\(Environment.description) emitInterval=\(config.emitInterval)s endpoint=\(config.endpointURL.absoluteString)")
 
         // ── Background settings refresh ────────────────────────────────────────
-        Task.detached(priority: .utility) { [weak self] in
-            guard let fresh = await settingsLoad.refresh() else { return }
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                let pendingDeepLink = self.pendingDeepLinkURL
-                self.pendingDeepLinkURL = nil
-                self.runtimeCoordinator?.settingsDidInstall(fresh, pendingDeepLink: pendingDeepLink)
-                self.log("✅ WorkspaceSettings refreshed — space=\(fresh.workspaceSpace ?? "nil") pages=\(fresh.pageSettings.pages.count) conversions=\(fresh.conversionSettings.screens.count) abTests=\(fresh.abTests.count) triggers=\(fresh.triggers.count) overrides=\(fresh.overrides.count) interests=\(fresh.interestHierarchy?.interests.count ?? 0) modules=\(fresh.moduleSettings)")
-            }
+        Task.detached(priority: .utility) {
+            await settingsLoad.refresh()
         }
 
         // ── Background interest fetch ──────────────────────────────────────────

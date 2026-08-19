@@ -4,19 +4,37 @@ import Foundation
 public enum CypienBridgeCodec {
     public static func config(from value: Any) -> CypienConfig? {
         guard let map = dictionary(value),
-              let workspaceId = map["workspaceId"] as? String,
-              let apiKey = map["apiKey"] as? String,
-              let endpoint = map["endpointURL"] as? String,
-              let endpointURL = URL(string: endpoint) else { return nil }
+              let workspaceId = map["workspaceId"] as? String else { return nil }
+
+        let apiKey = map["apiKey"] as? String ?? ""
+        let settings = map["workspaceSettings"].flatMap(workspaceSettings)
+        let debugMode = map["debugMode"] as? Bool ?? false
+        let emitInterval = (map["emitInterval"] as? NSNumber)?.doubleValue ?? 15
+        let autoInterceptNetwork = map["autoInterceptNetwork"] as? Bool ?? false
+
+        guard let endpoint = map["endpointURL"] else {
+            return CypienConfig(
+                workspaceId: workspaceId,
+                apiKey: apiKey,
+                workspaceSettings: settings,
+                debugMode: debugMode,
+                emitInterval: emitInterval,
+                autoInterceptNetwork: autoInterceptNetwork
+            )
+        }
+        guard let endpoint = endpoint as? String,
+              let endpointURL = URL(string: endpoint),
+              ["http", "https"].contains(endpointURL.scheme?.lowercased() ?? ""),
+              endpointURL.host != nil else { return nil }
 
         return CypienConfig(
             workspaceId: workspaceId,
             apiKey: apiKey,
             endpointURL: endpointURL,
-            workspaceSettings: map["workspaceSettings"].flatMap(workspaceSettings),
-            debugMode: map["debugMode"] as? Bool ?? false,
-            emitInterval: (map["emitInterval"] as? NSNumber)?.doubleValue ?? 15,
-            autoInterceptNetwork: map["autoInterceptNetwork"] as? Bool ?? false
+            workspaceSettings: settings,
+            debugMode: debugMode,
+            emitInterval: emitInterval,
+            autoInterceptNetwork: autoInterceptNetwork
         )
     }
 
@@ -74,13 +92,20 @@ public enum CypienBridgeCodec {
                 trackFieldDetails: form["trackFieldDetails"] as? Bool ?? false
             )
         }
+        let networkPatterns = (map["networkPattern"] as? String).flatMap { pattern in
+            pattern.isEmpty ? nil : [CypienNetworkConversionRule(urlPattern: pattern)]
+        } ?? []
 
         return CypienWorkspaceSettings(
             pageSettings: CypienWorkspacePageSettings(
                 excludePaths: pageSettings?["excludePaths"] as? [String] ?? [],
                 pages: pages
             ),
-            conversionSettings: CypienWorkspaceConversionSettings(screens: screens, forms: forms)
+            conversionSettings: CypienWorkspaceConversionSettings(
+                screens: screens,
+                forms: forms,
+                networkPatterns: networkPatterns
+            )
         )
     }
 

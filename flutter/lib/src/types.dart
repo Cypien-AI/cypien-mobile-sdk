@@ -99,10 +99,15 @@ class CypienConversionRule {
 }
 
 class CypienWorkspacePageSettings {
+  final List<String> excludePaths;
   final List<CypienPageRule> pages;
-  const CypienWorkspacePageSettings({required this.pages});
+  const CypienWorkspacePageSettings({
+    this.excludePaths = const [],
+    required this.pages,
+  });
 
   Map<String, dynamic> toMap() => {
+        'excludePaths': excludePaths,
         'pages': pages.map((p) => p.toMap()).toList(),
       };
 }

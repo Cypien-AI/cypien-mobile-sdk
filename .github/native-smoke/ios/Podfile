@@ -1,0 +1,19 @@
+repo_root = File.expand_path('../../..', __dir__)
+react_native_path = '../../../react-native/node_modules/react-native'
+require File.join(repo_root, 'react-native/node_modules/react-native/scripts/react_native_pods')
+
+platform :ios, min_ios_version_supported
+prepare_react_native_project!
+
+target 'CypienBridgeSmoke' do
+  use_react_native!(
+    :path => react_native_path,
+    :app_path => File.join(repo_root, 'react-native')
+  )
+  pod 'CypienSDKNative', :path => File.join(repo_root, 'ios')
+  pod 'CypienSDKReactNative', :path => File.join(repo_root, 'react-native/ios')
+
+  post_install do |installer|
+    react_native_post_install(installer, react_native_path, :mac_catalyst_enabled => false)
+  end
+end

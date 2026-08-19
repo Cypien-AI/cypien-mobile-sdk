@@ -25,7 +25,7 @@ repositories {
 
 dependencies {
     // React Native — provided by the host app
-    compileOnly "com.facebook.react:react-native:+"
+    compileOnly "com.facebook.react:react-android:0.73.11"
     // Cypien native Android SDK (local project dependency)
     implementation project(':cypien-sdk-android')
 }

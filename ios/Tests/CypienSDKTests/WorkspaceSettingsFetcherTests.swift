@@ -15,6 +15,7 @@ final class WorkspaceSettingsFetcherTests: XCTestCase {
         var currentTime: TimeInterval = 10_000
         var useFallback = false
         var paths: [String] = []
+        var installedSpaces: [String] = []
 
         let fetcher = WorkspaceSettingsFetcher(
             workspaceId: "lifecycle",
@@ -32,10 +33,14 @@ final class WorkspaceSettingsFetcherTests: XCTestCase {
             }
         )
 
-        let emptyLoad = fetcher.load(manualSettings: nil)
+        let emptyLoad = fetcher.load(
+            manualSettings: nil,
+            installFreshSettings: { installedSpaces.append($0.workspaceSpace ?? "") }
+        )
         let firstRefresh = await emptyLoad.refresh()
         XCTAssertNil(emptyLoad.initial.workspaceSpace)
         XCTAssertEqual(firstRefresh?.workspaceSpace, "cached")
+        XCTAssertEqual(installedSpaces, ["cached"])
 
         currentTime += 1
         let freshCacheLoad = fetcher.load(manualSettings: nil)
@@ -50,10 +55,14 @@ final class WorkspaceSettingsFetcherTests: XCTestCase {
 
         currentTime += 3_601
         useFallback = true
-        let staleLoad = fetcher.load(manualSettings: nil)
+        let staleLoad = fetcher.load(
+            manualSettings: nil,
+            installFreshSettings: { installedSpaces.append($0.workspaceSpace ?? "") }
+        )
         let staleRefresh = await staleLoad.refresh()
         XCTAssertEqual(staleLoad.initial.workspaceSpace, "cached")
         XCTAssertEqual(staleRefresh?.workspaceSpace, "fresh")
+        XCTAssertEqual(installedSpaces, ["cached", "fresh"])
         XCTAssertEqual(paths, [
             "/script/workspace/mobile-settings",
             "/script/workspace/mobile-settings",

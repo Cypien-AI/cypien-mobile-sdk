@@ -32,6 +32,8 @@ CypienTestApp 2/
 *.xcodeproj/
 *.xcworkspace/
 *.xcuserstate
+!.github/native-smoke/ios/CypienBridgeSmoke.xcodeproj/
+!.github/native-smoke/ios/CypienBridgeSmoke.xcodeproj/project.pbxproj
 
 # ── iOS / Swift ───────────────────────────────────────────────────────────────
 ios/.build/
@@ -63,6 +65,14 @@ react-native/.expo/
 react-native/.expo-shared/
 react-native/coverage/
 react-native/.jest-cache/
+react-native/lib/
+
+# Native wrapper smoke-test outputs
+.github/native-smoke/ios/.xcode.env*
+.github/native-smoke/ios/Pods/
+.github/native-smoke/ios/CypienBridgeSmoke.xcworkspace/
+.github/native-smoke/ios/Podfile.lock
+.github/native-smoke/ios/PrivacyInfo.xcprivacy
 
 # ── Flutter ───────────────────────────────────────────────────────────────────
 flutter/.dart_tool/

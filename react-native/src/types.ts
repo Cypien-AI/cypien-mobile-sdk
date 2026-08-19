@@ -63,6 +63,7 @@ export interface CypienConversionRule {
 }
 
 export interface CypienWorkspacePageSettings {
+  excludePaths?: string[];
   pages: CypienPageRule[];
 }
 
@@ -80,7 +81,7 @@ export interface CypienWorkspaceSettings {
 
 // ── Config ─────────────────────────────────────────────────────────────────
 
-export type CypienEnvironment = 'production' | 'staging';
+export type CypienEnvironment = 'production';
 
 export interface CypienConfig {
   /** Workspace identifier — get from Cypien dashboard */

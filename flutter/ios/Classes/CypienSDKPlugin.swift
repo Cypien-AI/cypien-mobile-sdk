@@ -26,14 +26,14 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
         case "track":              onTrack(args, result)
         case "setUserId":          onSetUserId(args, result)
         case "setUserProperties":  onSetUserProperties(args, result)
-        case "resetUser":          CypienSDK.shared.resetUser(); result(nil)
-        case "forceNewSession":    CypienSDK.shared.startNewSession(); result(nil)
+        case "resetUser":          Cypien.shared.resetUser(); result(nil)
+        case "forceNewSession":    Cypien.shared.startNewSession(); result(nil)
         case "trackSearch":        onTrackSearch(args, result)
         case "handleDeepLink":     onHandleDeepLink(args, result)
         // MARK: GDPR
-        case "optOut":             CypienSDK.shared.optOut(); result(nil)
-        case "optIn":              CypienSDK.shared.optIn(); result(nil)
-        case "deleteUserData":     CypienSDK.shared.deleteUserData(); result(nil)
+        case "optOut":             Cypien.shared.optOut(); result(nil)
+        case "optIn":              Cypien.shared.optIn(); result(nil)
+        case "deleteUserData":     Cypien.shared.deleteUserData(); result(nil)
 
         // MARK: Form
         case "trackFormStart":     onTrackFormStart(args, result)
@@ -61,13 +61,13 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
     private func onInitialize(_ args: [String: Any], _ result: FlutterResult) {
         guard let config = CypienBridgeCodec.config(from: args)
         else { result(FlutterError(code: "INVALID_ARGS", message: "Missing required config fields", details: nil)); return }
-        CypienSDK.shared.initialize(config: config)
+        Cypien.shared.initialize(config: config)
         result(nil)
     }
 
     private func onTrackScreen(_ args: [String: Any], _ result: FlutterResult) {
         guard let name = args["screenName"] as? String else { result(nil); return }
-        CypienSDK.shared.trackScreen(name,
+        Cypien.shared.trackScreen(name,
                                      title: args["title"] as? String,
                                      params: args["params"] as? [String: Any])
         result(nil)
@@ -75,29 +75,29 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
 
     private func onTrack(_ args: [String: Any], _ result: FlutterResult) {
         guard let event = args["event"] as? String else { result(nil); return }
-        CypienSDK.shared.track(event: event, parameters: args["params"] as? [String: Any])
+        Cypien.shared.track(event: event, parameters: args["params"] as? [String: Any])
         result(nil)
     }
 
     private func onSetUserId(_ args: [String: Any], _ result: FlutterResult) {
-        if let uid = args["userId"] as? String { CypienSDK.shared.setUserId(uid) }
+        if let uid = args["userId"] as? String { Cypien.shared.setUserId(uid) }
         result(nil)
     }
 
     private func onSetUserProperties(_ args: [String: Any], _ result: FlutterResult) {
-        if let props = args["properties"] as? [String: Any] { CypienSDK.shared.setUserProperties(props) }
+        if let props = args["properties"] as? [String: Any] { Cypien.shared.setUserProperties(props) }
         result(nil)
     }
 
     private func onTrackSearch(_ args: [String: Any], _ result: FlutterResult) {
         guard let query = args["query"] as? String else { result(nil); return }
-        CypienSDK.shared.trackSearch(query, params: args["params"] as? [String: Any])
+        Cypien.shared.trackSearch(query, params: args["params"] as? [String: Any])
         result(nil)
     }
 
     private func onHandleDeepLink(_ args: [String: Any], _ result: FlutterResult) {
         if let urlStr = args["url"] as? String, let url = URL(string: urlStr) {
-            CypienSDK.shared.handleDeepLink(url)
+            Cypien.shared.handleDeepLink(url)
         }
         result(nil)
     }
@@ -106,13 +106,13 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
 
     private func onTrackFormStart(_ args: [String: Any], _ result: FlutterResult) {
         guard let formId = args["formId"] as? String else { result(nil); return }
-        CypienSDK.shared.trackFormStart(formId: formId, formName: args["formName"] as? String)
+        Cypien.shared.trackFormStart(formId: formId, formName: args["formName"] as? String)
         result(nil)
     }
 
     private func onTrackFormSubmit(_ args: [String: Any], _ result: FlutterResult) {
         guard let formId = args["formId"] as? String else { result(nil); return }
-        CypienSDK.shared.trackFormSubmit(formId: formId,
+        Cypien.shared.trackFormSubmit(formId: formId,
                                          formName: args["formName"] as? String,
                                          fields: args["fields"] as? [String: String])
         result(nil)
@@ -123,7 +123,7 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
     private func onTrackViewItem(_ args: [String: Any], _ result: FlutterResult) {
         guard let itemMap  = args["item"] as? [String: Any],
               let currency = args["currency"] as? String else { result(nil); return }
-        CypienSDK.shared.commerce.viewItem(
+        Cypien.shared.commerce.viewItem(
             item: CypienBridgeCodec.item(from: itemMap), currency: currency,
             value: args["value"] as? Double,
             extraParams: args["extraParams"] as? [String: Any])
@@ -134,41 +134,41 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
         let items    = CypienBridgeCodec.items(from: args["items"])
         let listName = args["listName"] as? String
         let listId   = args["listId"]   as? String
-        CypienSDK.shared.commerce.viewItemList(items: items, listName: listName, listId: listId)
+        Cypien.shared.commerce.viewItemList(items: items, listName: listName, listId: listId)
         result(nil)
     }
 
     private func onTrackSelectItem(_ args: [String: Any], _ result: FlutterResult) {
         guard let itemMap = args["item"] as? [String: Any] else { result(nil); return }
-        CypienSDK.shared.commerce.selectItem(item: CypienBridgeCodec.item(from: itemMap), listName: args["listName"] as? String)
+        Cypien.shared.commerce.selectItem(item: CypienBridgeCodec.item(from: itemMap), listName: args["listName"] as? String)
         result(nil)
     }
 
     private func onTrackAddToCart(_ args: [String: Any], _ result: FlutterResult) {
         guard let itemMap  = args["item"] as? [String: Any],
               let currency = args["currency"] as? String else { result(nil); return }
-        CypienSDK.shared.commerce.addToCart(item: CypienBridgeCodec.item(from: itemMap), currency: currency, value: args["value"] as? Double)
+        Cypien.shared.commerce.addToCart(item: CypienBridgeCodec.item(from: itemMap), currency: currency, value: args["value"] as? Double)
         result(nil)
     }
 
     private func onTrackRemoveFromCart(_ args: [String: Any], _ result: FlutterResult) {
         guard let itemMap  = args["item"] as? [String: Any],
               let currency = args["currency"] as? String else { result(nil); return }
-        CypienSDK.shared.commerce.removeFromCart(item: CypienBridgeCodec.item(from: itemMap), currency: currency, value: args["value"] as? Double)
+        Cypien.shared.commerce.removeFromCart(item: CypienBridgeCodec.item(from: itemMap), currency: currency, value: args["value"] as? Double)
         result(nil)
     }
 
     private func onTrackViewCart(_ args: [String: Any], _ result: FlutterResult) {
         guard let currency = args["currency"] as? String else { result(nil); return }
         let items = CypienBridgeCodec.items(from: args["items"])
-        CypienSDK.shared.commerce.viewCart(items: items, currency: currency, value: args["value"] as? Double)
+        Cypien.shared.commerce.viewCart(items: items, currency: currency, value: args["value"] as? Double)
         result(nil)
     }
 
     private func onTrackBeginCheckout(_ args: [String: Any], _ result: FlutterResult) {
         guard let currency = args["currency"] as? String else { result(nil); return }
         let items = CypienBridgeCodec.items(from: args["items"])
-        CypienSDK.shared.commerce.beginCheckout(items: items, currency: currency,
+        Cypien.shared.commerce.beginCheckout(items: items, currency: currency,
                                                 value: args["value"] as? Double,
                                                 coupon: args["coupon"] as? String)
         result(nil)
@@ -179,7 +179,7 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
               let currency = args["currency"]      as? String,
               let value    = args["value"]         as? Double else { result(nil); return }
         let items = CypienBridgeCodec.items(from: args["items"])
-        CypienSDK.shared.commerce.purchase(
+        Cypien.shared.commerce.purchase(
             transactionId: txId, items: items, currency: currency, value: value,
             tax:           args["tax"]           as? Double,
             shipping:      args["shipping"]      as? Double,
@@ -191,7 +191,7 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
     private func onTrackAddPaymentInfo(_ args: [String: Any], _ result: FlutterResult) {
         guard let currency = args["currency"] as? String else { result(nil); return }
         let items = CypienBridgeCodec.items(from: args["items"])
-        CypienSDK.shared.commerce.addPaymentInfo(items: items, currency: currency,
+        Cypien.shared.commerce.addPaymentInfo(items: items, currency: currency,
                                                  value: args["value"] as? Double,
                                                  paymentType: args["paymentType"] as? String)
         result(nil)
@@ -200,7 +200,7 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
     private func onTrackAddShippingInfo(_ args: [String: Any], _ result: FlutterResult) {
         guard let currency = args["currency"] as? String else { result(nil); return }
         let items = CypienBridgeCodec.items(from: args["items"])
-        CypienSDK.shared.commerce.addShippingInfo(items: items, currency: currency,
+        Cypien.shared.commerce.addShippingInfo(items: items, currency: currency,
                                                   value: args["value"] as? Double,
                                                   shippingTier: args["shippingTier"] as? String)
         result(nil)
