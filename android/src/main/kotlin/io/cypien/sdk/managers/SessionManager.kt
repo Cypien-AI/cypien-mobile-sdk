@@ -27,6 +27,7 @@ internal class SessionManager(
         get() = currentSession?.let { (System.currentTimeMillis() - it.sessionStart) / 1000.0 } ?: 0.0
 
     private var backgroundedAt: Long = 0L
+    private var hasEnteredForeground = false
     var onNewSession: (() -> Unit)? = null
 
     // MARK: - Start / Restore
@@ -35,6 +36,7 @@ internal class SessionManager(
         val saved = loadSession()
         if (saved != null && !isExpired(saved)) {
             currentSession = saved.copy(isNewSession = false)
+            saveSession(currentSession!!)
             log("Session resumed: ${saved.sessionId}")
         } else {
             createNewSession(detectSource())
@@ -103,8 +105,10 @@ internal class SessionManager(
 
     // MARK: - Lifecycle (called by AppLifecycleObserver)
 
-    fun onForeground() {
-        if (backgroundedAt == 0L) return
+    fun onForeground(): Boolean {
+        if (hasEnteredForeground && backgroundedAt == 0L) return false
+        hasEnteredForeground = true
+        if (backgroundedAt == 0L) return true
         val elapsed = System.currentTimeMillis() - backgroundedAt
         backgroundedAt = 0L
         if (elapsed >= SESSION_TIMEOUT_MS) {
@@ -113,11 +117,14 @@ internal class SessionManager(
         } else {
             updateEngagementTime()
         }
+        return true
     }
 
-    fun onBackground() {
+    fun onBackground(): Boolean {
+        if (!hasEnteredForeground || backgroundedAt != 0L) return false
         backgroundedAt = System.currentTimeMillis()
         currentSession?.let { saveSession(it.copy(lastActivityTime = backgroundedAt)) }
+        return true
     }
 
     // MARK: - Persistence (JSON via SharedPreferences)

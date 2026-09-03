@@ -26,6 +26,7 @@ class CollectV3EnvelopeTest {
             "occurred_at" to "2026-09-03T00:00:00.000Z",
             "session_id" to "session_123456",
             "anonymous_id" to "anon_123456",
+            "user_id" to "user_123456",
             "platform" to "android",
             "app_version" to "1.2.3",
             "app_build" to "42",
@@ -40,10 +41,11 @@ class CollectV3EnvelopeTest {
         assertEquals(
             setOf(
                 "event_id", "event_name", "occurred_at", "session_id", "anonymous_id",
-                "platform", "app_version", "app_build", "sdk_version", "properties"
+                "user_id", "platform", "app_version", "app_build", "sdk_version", "properties"
             ),
             event.keys().asSequence().toSet()
         )
         assertEquals("evt_123456", event.getString("event_id"))
+        assertEquals("user_123456", event.getString("user_id"))
     }
 }

@@ -1,0 +1,32 @@
+import XCTest
+@testable import CypienSDK
+
+final class LifecycleEventsTests: XCTestCase {
+    func testLifecycleCallbacksEmitOnlyForStateTransitions() {
+        let storage = StorageProvider(namespace: "io.cypien.sdk.lifecycle.\(UUID().uuidString)")
+        let manager = SessionManager(storage: storage)
+
+        XCTAssertTrue(manager.applicationDidBecomeActive())
+        XCTAssertFalse(manager.applicationDidBecomeActive())
+        XCTAssertTrue(manager.applicationDidEnterBackground())
+        XCTAssertFalse(manager.applicationDidEnterBackground())
+        XCTAssertTrue(manager.applicationDidBecomeActive())
+        XCTAssertFalse(manager.applicationDidBecomeActive())
+    }
+
+    func testAppFirstOpenMarkerIsWrittenOnce() {
+        let storage = StorageProvider(namespace: "io.cypien.sdk.first-open.\(UUID().uuidString)")
+
+        XCTAssertTrue(storage.markAppFirstOpenIfNeeded())
+        XCTAssertFalse(storage.markAppFirstOpenIfNeeded())
+    }
+
+    func testIdentifiedEventsKeepInstallationAnonymousId() {
+        let storage = StorageProvider(namespace: "io.cypien.sdk.identity.\(UUID().uuidString)")
+        storage.setUserId("customer-42")
+
+        XCTAssertEqual(storage.getUserId(), "customer-42")
+        XCTAssertNotEqual(storage.getOrCreateAnonymousId(), "customer-42")
+        XCTAssertEqual(storage.getOrCreateUserId(), "customer-42")
+    }
+}

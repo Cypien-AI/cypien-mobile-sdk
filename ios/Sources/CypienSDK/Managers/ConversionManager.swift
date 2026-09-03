@@ -116,20 +116,24 @@ internal final class ConversionManager {
 
     private func buildPayload(event: String, parameters: [String: Any]?) -> [String: Any] {
         let device = DeviceTracker.shared.payloadDict()
-        let userId = storage.getOrCreateUserId()
+        let anonymousId = storage.getOrCreateAnonymousId()
         var payload: [String: Any] = [
             "event": event,
             "event_id": UUID().uuidString,
             "event_name": event,
             "occurred_at": ISO8601DateFormatter().string(from: Date()),
             "session_id": sessionManager.currentSession?.sessionId ?? "",
-            "anonymous_id": userId,
+            "anonymous_id": anonymousId,
             "platform": "ios",
             "app_version": device["app_version"] as? String ?? "unknown",
             "app_build": device["build_number"] as? String ?? "unknown",
             "sdk_version": "1.0.0",
             "properties": parameters ?? [:],
         ]
+
+        if let userId = storage.getUserId() {
+            payload["user_id"] = userId
+        }
 
         if let session = sessionManager.currentSession {
             payload["session_number"] = session.sessionNumber

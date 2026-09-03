@@ -27,33 +27,53 @@ internal class StorageProvider(context: Context) {
 
     private object Keys {
         const val userId        = "cypien_user_id"
+        const val anonymousId   = "cypien_anonymous_id"
         const val sessionNumber = "cypien_session_number"
         const val userProps     = "cypien_user_properties"
         const val currentSession = "cypien_current_session"
+        const val appFirstOpen  = "cypien_app_first_open"
     }
+
+    private val identityLock = Any()
 
     // MARK: - User ID (EncryptedSharedPreferences — persists across reinstalls via backup)
 
     fun getUserId(): String? = encrypted.get(Keys.userId)
 
     fun setUserId(userId: String) {
-        encrypted.set(Keys.userId, userId)
+        synchronized(identityLock) {
+            if (encrypted.get(Keys.anonymousId) == null) {
+                encrypted.set(Keys.anonymousId, encrypted.get(Keys.userId) ?: java.util.UUID.randomUUID().toString())
+            }
+            encrypted.set(Keys.userId, userId)
+        }
         memory.set(Keys.userId, userId)
     }
 
+    fun getOrCreateAnonymousId(): String = synchronized(identityLock) {
+        encrypted.get(Keys.anonymousId)?.let { return@synchronized it }
+        val newId = encrypted.get(Keys.userId) ?: java.util.UUID.randomUUID().toString()
+        encrypted.set(Keys.anonymousId, newId)
+        newId
+    }
+
     fun getOrCreateUserId(): String {
-        return getUserId() ?: run {
-            val newId = java.util.UUID.randomUUID().toString()
-            setUserId(newId)
-            newId
-        }
+        return getUserId() ?: getOrCreateAnonymousId()
     }
 
     fun resetUser() {
-        val newId = java.util.UUID.randomUUID().toString()
-        encrypted.set(Keys.userId, newId)
-        memory.set(Keys.userId, newId)
+        synchronized(identityLock) {
+            encrypted.remove(Keys.userId)
+            encrypted.set(Keys.anonymousId, java.util.UUID.randomUUID().toString())
+        }
+        memory.remove(Keys.userId)
         prefs.remove(Keys.userProps)
+    }
+
+    fun markAppFirstOpenIfNeeded(): Boolean = synchronized(identityLock) {
+        if (prefs.getString(Keys.appFirstOpen) == "true") return@synchronized false
+        prefs.setStringAndWait(Keys.appFirstOpen, "true")
+        true
     }
 
     // MARK: - Session Number

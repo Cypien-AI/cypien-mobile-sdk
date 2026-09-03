@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// Main entry point for the Cypien Mobile SDK.
 /// All SDK functionality is accessed through the `shared` singleton.
@@ -47,6 +48,7 @@ public final class Cypien {
     /// Deep link URL stored when it arrives before workspace settings are fetched.
     /// Re-evaluated once overrides are available.
     private var pendingDeepLinkURL: URL?
+    private var lifecycleObservers: [NSObjectProtocol] = []
 
     // MARK: - Initialize
 
@@ -172,6 +174,12 @@ public final class Cypien {
         ProcessorManager.shared.start()
 
         isInitialized = true
+        if storage.markAppFirstOpenIfNeeded() {
+            conversionMgr.track(event: "app_first_open")
+        }
+        conversionMgr.track(event: "sdk_initialized")
+        observeApplicationLifecycle()
+        applicationDidBecomeActive()
         NotificationCenter.default.post(name: .cypienDidInitialize, object: self)
         log("✅ SDK initialized — workspaceId=\(config.workspaceId) env=\(Environment.description) emitInterval=\(config.emitInterval)s endpoint=\(config.endpointURL.absoluteString)")
 
@@ -360,17 +368,36 @@ public final class Cypien {
 
     // MARK: - Lifecycle hooks (call from AppDelegate / SceneDelegate)
 
+    private func observeApplicationLifecycle() {
+        guard lifecycleObservers.isEmpty else { return }
+        let center = NotificationCenter.default
+        lifecycleObservers = [
+            center.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in self?.applicationDidBecomeActive() },
+            center.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in self?.applicationDidEnterBackground() },
+        ]
+    }
+
     /// Call when app enters foreground.
     public func applicationDidBecomeActive() {
         guard isInitialized else { return }
-        sessionManager?.applicationDidBecomeActive()
+        guard sessionManager?.applicationDidBecomeActive() == true else { return }
+        conversionManager?.track(event: "app_foreground")
         emitter?.startPeriodicEmit()
     }
 
     /// Call when app enters background — flushes the emit buffer.
     public func applicationDidEnterBackground() {
         guard isInitialized else { return }
-        sessionManager?.applicationDidEnterBackground()
+        guard sessionManager?.applicationDidEnterBackground() == true else { return }
+        conversionManager?.track(event: "app_background")
         emitter?.flushBackground()
     }
 

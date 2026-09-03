@@ -299,7 +299,7 @@ internal final class Emitter {
             let properties = event["properties"] as? [String: Any]
         else { return nil }
 
-        return [
+        var canonical: [String: Any] = [
             "event_id": eventId,
             "event_name": eventName,
             "occurred_at": occurredAt,
@@ -311,6 +311,8 @@ internal final class Emitter {
             "sdk_version": sdkVersion,
             "properties": properties,
         ]
+        if let userId = event["user_id"] as? String { canonical["user_id"] = userId }
+        return canonical
     }
 
     private func log(_ msg: String) {

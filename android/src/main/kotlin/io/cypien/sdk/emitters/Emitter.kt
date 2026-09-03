@@ -265,7 +265,7 @@ internal class Emitter(
         val appBuild = event["app_build"] ?: device["build_number"] ?: return null
         val sdkVersion = event["sdk_version"] ?: return null
         val properties = event["properties"] ?: return null
-        return mapOf(
+        val canonical = mutableMapOf<String, Any>(
             "event_id" to eventId,
             "event_name" to eventName,
             "occurred_at" to occurredAt,
@@ -277,6 +277,8 @@ internal class Emitter(
             "sdk_version" to sdkVersion,
             "properties" to properties
         )
+        event["user_id"]?.let { canonical["user_id"] = it }
+        return canonical
     }
 
     private fun retryAfter(connection: HttpURLConnection): Long? {

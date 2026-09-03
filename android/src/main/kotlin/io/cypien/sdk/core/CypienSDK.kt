@@ -49,7 +49,7 @@ object CypienSDK {
 
     /** Optional log observer — receives all SDK debug log messages (like iOS logObserver). */
     var logObserver: ((String) -> Unit)? = null
-    @Volatile private var application: Application? = null
+    @Volatile internal var application: Application? = null
 
     @SuppressLint("StaticFieldLeak")
     internal var storage: StorageProvider? = null
@@ -167,7 +167,7 @@ object CypienSDK {
         emitter.startPeriodicEmit()
 
         // Lifecycle observer — foreground/background detection
-        AppLifecycleObserver.register(application)
+        AppLifecycleObserver.register()
 
         // Trackers
         TouchTracker.start()
@@ -180,6 +180,11 @@ object CypienSDK {
         ProcessorManager.start()
 
         isInitialized = true
+        if (storage.markAppFirstOpenIfNeeded()) {
+            conversionMgr.track("app_first_open")
+        }
+        conversionMgr.track("sdk_initialized")
+        onForeground()
         log("SDK initialized. workspaceId=${config.workspaceId}")
 
         // ── Background settings refresh ────────────────────────────────────────
@@ -332,14 +337,16 @@ object CypienSDK {
 
     internal fun onForeground() {
         if (!isInitialized) return
-        sessionManager?.onForeground()
+        if (sessionManager?.onForeground() != true) return
+        conversionManager?.track("app_foreground")
         emitter?.startPeriodicEmit()
         log("App foreground")
     }
 
     internal fun onBackground() {
         if (!isInitialized) return
-        sessionManager?.onBackground()
+        if (sessionManager?.onBackground() != true) return
+        conversionManager?.track("app_background")
         emitter?.flushBackground()
         log("App background")
     }

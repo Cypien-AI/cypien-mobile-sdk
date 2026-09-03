@@ -34,8 +34,6 @@ internal class ConversionManager(
     // MARK: - Core track
 
     fun track(event: String, parameters: Map<String, Any>? = null) {
-        val payload = buildPayload(event, parameters)
-
         val key = "$event:${parameters.hashCode()}"
         synchronized(lock) {
             if (sentKeys.contains(key)) { log("Dedupe: $event"); return }
@@ -48,6 +46,7 @@ internal class ConversionManager(
         sessionManager.updateEngagementTime()
         ProcessorManager.registerEvent(event)
         onEventRegistered()
+        val payload = buildPayload(event, parameters)
         routeToTier(event, payload)
     }
 
@@ -71,7 +70,8 @@ internal class ConversionManager(
     // MARK: - Payload builder
 
     private fun buildPayload(event: String, parameters: Map<String, Any>?): Map<String, Any> {
-        val userId = storage.getOrCreateUserId()
+        val anonymousId = storage.getOrCreateAnonymousId()
+        val device = CypienSDK.application?.let { io.cypien.sdk.trackers.DeviceTracker.payloadDict(it) } ?: emptyMap()
         val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
@@ -81,13 +81,15 @@ internal class ConversionManager(
             "event_name"   to event,
             "occurred_at"  to formatter.format(Date()),
             "session_id"   to (sessionManager.currentSession?.sessionId ?: ""),
-            "anonymous_id" to userId,
+            "anonymous_id" to anonymousId,
             "platform"     to "android",
-            "app_version"  to "unknown",
-            "app_build"    to "unknown",
+            "app_version"  to (device["app_version"] ?: "unknown"),
+            "app_build"    to (device["build_number"] ?: "unknown"),
             "sdk_version"  to "1.0.0",
             "properties"   to (parameters ?: emptyMap<String, Any>())
         )
+
+        storage.getUserId()?.let { payload["user_id"] = it }
 
         sessionManager.currentSession?.let { s ->
             payload["session_id"]            = s.sessionId
