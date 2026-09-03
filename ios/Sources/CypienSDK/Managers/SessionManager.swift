@@ -216,8 +216,7 @@ internal final class SessionManager {
         return .direct
     }
 
-    /// Fire session_start and optionally first_visit events via NotificationCenter
-    /// (ConversionManager listens for these to emit them through the 3-tier system)
+    /// Notify ConversionManager when a new session starts.
     private func fireSessionEvents(session: CypienUserSession, isNewUser: Bool) {
         NotificationCenter.default.post(
             name: .cypienSessionStarted,

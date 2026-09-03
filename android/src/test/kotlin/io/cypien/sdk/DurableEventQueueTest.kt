@@ -35,6 +35,20 @@ class DurableEventQueueTest {
     }
 
     @Test
+    fun queueInstancesKeepEachOthersEvents() {
+        val storage = StorageProvider(context)
+        val first = DurableEventQueue(storage.prefs)
+        val second = DurableEventQueue(storage.prefs)
+        first.clear()
+
+        first.append(listOf(event("evt-1")))
+        second.append(listOf(event("evt-2")))
+
+        assertEquals(setOf("evt-1", "evt-2"), second.events.map { it["event_id"] }.toSet())
+        first.clear()
+    }
+
+    @Test
     fun queueExpiresEntriesAndEvictsOldestAtCapacity() {
         val storage = StorageProvider(context)
         var current = 1_700_000_000_000L

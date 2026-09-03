@@ -36,6 +36,8 @@ internal final class ConversionManager {
     private let emitter: Emitter
     private let settingsProvider: () -> CypienWorkspaceSettings
     private let onEventRegistered: () -> Void
+    private let telemetryEnabled: () -> Bool
+    private var pendingSessionStart = false
 
     // MARK: - Init
 
@@ -45,7 +47,8 @@ internal final class ConversionManager {
         screenManager: ScreenManager,
         emitter: Emitter,
         settingsProvider: @escaping () -> CypienWorkspaceSettings,
-        onEventRegistered: @escaping () -> Void
+        onEventRegistered: @escaping () -> Void,
+        telemetryEnabled: @escaping () -> Bool = { true }
     ) {
         self.storage = storage
         self.sessionManager = sessionManager
@@ -53,6 +56,7 @@ internal final class ConversionManager {
         self.emitter = emitter
         self.settingsProvider = settingsProvider
         self.onEventRegistered = onEventRegistered
+        self.telemetryEnabled = telemetryEnabled
 
         // Wire back-reference into ScreenManager
         screenManager.setConversionManager(self)
@@ -75,7 +79,7 @@ internal final class ConversionManager {
     /// Route an arbitrary event through the 3-tier emit system.
     func track(event: String, parameters: [String: Any]? = nil) {
         let mobileSettings = settingsProvider().mobileSettings
-        guard mobileSettings.telemetryEnabled,
+        guard telemetryEnabled(), mobileSettings.telemetryEnabled,
               mobileSettings.isAutomaticEventEnabled(event) else { return }
         // Dedup check (thread-safe via serial queue)
         let dedupeKey = "\(event):\(stableHash(parameters))"
@@ -342,12 +346,17 @@ internal final class ConversionManager {
     @objc private func onSessionStarted(_ notification: Notification) {
         dedupeQueue.sync { sentEventKeys.removeAll() }
 
-        let isNewUser = notification.userInfo?["isNewUser"] as? Bool ?? false
-
-        track(event: "session_start", parameters: nil)
-        if isNewUser {
-            track(event: "first_visit", parameters: nil)
+        if telemetryEnabled() {
+            track(event: "session_start", parameters: nil)
+        } else {
+            pendingSessionStart = true
         }
+    }
+
+    func flushPendingSessionStart() {
+        guard pendingSessionStart, telemetryEnabled() else { return }
+        pendingSessionStart = false
+        track(event: "session_start", parameters: nil)
     }
 
     // MARK: - Helpers

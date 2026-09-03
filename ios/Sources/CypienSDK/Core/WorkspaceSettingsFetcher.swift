@@ -20,15 +20,18 @@ public final class WorkspaceSettingsFetcher {
 
     struct Load {
         let initial: CypienWorkspaceSettings
+        let telemetryResolved: Bool
         private let refreshOperation: (() async -> CypienWorkspaceSettings?)?
         private let installFreshSettings: (CypienWorkspaceSettings) async -> Void
 
         fileprivate init(
             initial: CypienWorkspaceSettings,
+            telemetryResolved: Bool,
             refreshOperation: (() async -> CypienWorkspaceSettings?)?,
             installFreshSettings: @escaping (CypienWorkspaceSettings) async -> Void
         ) {
             self.initial = initial
+            self.telemetryResolved = telemetryResolved
             self.refreshOperation = refreshOperation
             self.installFreshSettings = installFreshSettings
         }
@@ -107,6 +110,7 @@ public final class WorkspaceSettingsFetcher {
             sdkLog("📦 Using manually supplied workspace settings")
             return Load(
                 initial: manualSettings,
+                telemetryResolved: true,
                 refreshOperation: nil,
                 installFreshSettings: installFreshSettings
             )
@@ -118,6 +122,7 @@ public final class WorkspaceSettingsFetcher {
             sdkLog("📦 Using fresh cached workspace settings")
             return Load(
                 initial: initial,
+                telemetryResolved: true,
                 refreshOperation: nil,
                 installFreshSettings: installFreshSettings
             )
@@ -126,6 +131,7 @@ public final class WorkspaceSettingsFetcher {
         sdkLog("📡 Cache stale/empty — scheduling workspace settings refresh")
         return Load(
             initial: initial,
+            telemetryResolved: cached != nil,
             refreshOperation: { await self.fetch() },
             installFreshSettings: installFreshSettings
         )
@@ -291,7 +297,7 @@ public final class WorkspaceSettingsFetcher {
             let revision = mobile.revision, revision > 0,
             let checksumValue = mobile.checksum, !checksumValue.isEmpty,
             let expiresAt = mobile.expiresAt,
-            ISO8601DateFormatter().date(from: expiresAt) != nil,
+            Self.parseISO8601(expiresAt) != nil,
             let telemetryEnabled = mobile.telemetryEnabled,
             let locationEnabled = mobile.locationEnabled,
             automaticEventKeys.allSatisfy({ mobile.automaticEvents[$0] != nil }),
@@ -300,6 +306,12 @@ public final class WorkspaceSettingsFetcher {
             throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Incomplete mobile telemetry settings"))
         }
         _ = (revision, telemetryEnabled, locationEnabled)
+    }
+
+    fileprivate static func parseISO8601(_ value: String) -> Date? {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: value) ?? ISO8601DateFormatter().date(from: value)
     }
 
     /// Whether the cached value is still within TTL.
@@ -678,7 +690,7 @@ private struct WorkspaceSettingsDTO: Decodable {
             CypienMobileTelemetrySettings(
                 revision: settings.revision ?? 0,
                 checksum: settings.checksum ?? "",
-                expiresAt: settings.expiresAt.flatMap { ISO8601DateFormatter().date(from: $0) },
+                expiresAt: settings.expiresAt.flatMap(WorkspaceSettingsFetcher.parseISO8601),
                 telemetryEnabled: settings.telemetryEnabled ?? true,
                 locationEnabled: settings.locationEnabled ?? true,
                 automaticEvents: settings.automaticEvents

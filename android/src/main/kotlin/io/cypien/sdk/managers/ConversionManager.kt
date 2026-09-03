@@ -20,7 +20,8 @@ internal class ConversionManager(
     private val screenManager: ScreenManager,
     private val emitter: Emitter,
     private val onEventRegistered: () -> Unit,
-    private val settingsProvider: () -> CypienWorkspaceSettings = { CypienSDK.workspaceSettings }
+    private val settingsProvider: () -> CypienWorkspaceSettings = { CypienSDK.workspaceSettings },
+    private val telemetryEnabled: () -> Boolean = { true }
 ) {
     companion object {
         private val TIER1 = setOf("purchase", "begin_checkout", "add_to_cart")
@@ -36,7 +37,7 @@ internal class ConversionManager(
 
     fun track(event: String, parameters: Map<String, Any>? = null) {
         val mobileSettings = settingsProvider().mobileSettings
-        if (!mobileSettings.telemetryEnabled || !mobileSettings.isAutomaticEventEnabled(event)) return
+        if (!telemetryEnabled() || !mobileSettings.telemetryEnabled || !mobileSettings.isAutomaticEventEnabled(event)) return
         val key = "$event:${parameters.hashCode()}"
         synchronized(lock) {
             if (sentKeys.contains(key)) { log("Dedupe: $event"); return }

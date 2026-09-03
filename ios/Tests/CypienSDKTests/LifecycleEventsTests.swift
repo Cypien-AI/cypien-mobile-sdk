@@ -21,6 +21,33 @@ final class LifecycleEventsTests: XCTestCase {
         XCTAssertFalse(storage.markAppFirstOpenIfNeeded())
     }
 
+    func testNewSessionEmitsOnlyCanonicalSessionStart() {
+        let storage = StorageProvider(namespace: "io.cypien.sdk.session-events.\(UUID().uuidString)")
+        var events: [[String: Any]] = []
+        let sessionManager = SessionManager(storage: storage)
+        let conversionManager = ConversionManager(
+            storage: storage,
+            sessionManager: sessionManager,
+            screenManager: ScreenManager(settingsProvider: { .empty }),
+            emitter: Emitter(
+                config: CypienConfig(
+                    workspaceId: "session-events",
+                    endpointURL: URL(string: "https://example.test")!
+                ),
+                storage: storage,
+                enqueueObserver: { events.append($0) }
+            ),
+            settingsProvider: { .empty },
+            onEventRegistered: {}
+        )
+
+        withExtendedLifetime(conversionManager) {
+            sessionManager.startSession()
+        }
+
+        XCTAssertEqual(events.map { $0["event_name"] as? String }, ["session_start"])
+    }
+
     func testIdentifiedEventsKeepInstallationAnonymousId() {
         let storage = StorageProvider(namespace: "io.cypien.sdk.identity.\(UUID().uuidString)")
         storage.setUserId("customer-42")

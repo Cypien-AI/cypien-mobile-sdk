@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.util.Log
 import io.cypien.sdk.emitters.Emitter
+import io.cypien.sdk.emitters.EmitWorker
 import io.cypien.sdk.content.ContentManager
 import io.cypien.sdk.content.CypienContentResult
 import io.cypien.sdk.content.CypienDynamicAction
@@ -22,6 +23,7 @@ import io.cypien.sdk.processors.ProcessorManager
 import io.cypien.sdk.storage.StorageProvider
 import io.cypien.sdk.trackers.*
 import android.net.Uri
+import androidx.work.WorkManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -67,6 +69,8 @@ object CypienSDK {
 
     /** Resolved workspace settings — starts as provided or cached, refreshed in background. */
     @Volatile internal var workspaceSettings: CypienWorkspaceSettings = CypienWorkspaceSettings.empty
+    @Volatile private var telemetrySettingsResolved = false
+    private var startupEventsSent = false
 
     /** Deep link stored until workspace override rules are available. */
     private var pendingDeepLink: Uri? = null
@@ -110,6 +114,11 @@ object CypienSDK {
         }
         val initial = settingsLoad.initial
         workspaceSettings = initial
+        telemetrySettingsResolved = settingsLoad.telemetryResolved
+        ctx.getSharedPreferences("io.cypien.sdk", Context.MODE_PRIVATE).edit()
+            .putBoolean(WorkspaceSettingsFetcher.TELEMETRY_ENABLED_KEY, initial.mobileSettings.telemetryEnabled)
+            .putBoolean(WorkspaceSettingsFetcher.TELEMETRY_RESOLVED_KEY, settingsLoad.telemetryResolved)
+            .apply()
 
         val resolvedConfig = config.resolved(initial)
         this.config = resolvedConfig
@@ -117,9 +126,7 @@ object CypienSDK {
         val storage      = StorageProvider(ctx)
         val sessionMgr   = SessionManager(storage)
         val screenMgr    = ScreenManager(resolvedConfig)
-        val emitter      = Emitter(ctx, resolvedConfig) {
-            workspaceSettings.mobileSettings.telemetryEnabled
-        }
+        val emitter      = Emitter(ctx, resolvedConfig, telemetryEnabled = { isTelemetryEnabled })
         val triggerMgr    = TriggerManager()
         val conversionMgr = ConversionManager(
             storage,
@@ -127,7 +134,8 @@ object CypienSDK {
             screenMgr,
             emitter,
             onEventRegistered = triggerMgr::reevaluate,
-            settingsProvider = { workspaceSettings }
+            settingsProvider = { workspaceSettings },
+            telemetryEnabled = { isTelemetryEnabled }
         )
         val interestMgr   = InterestManager(storage, resolvedConfig)
         val contentMgr    = ContentManager(resolvedConfig)
@@ -153,7 +161,12 @@ object CypienSDK {
             contentManager = contentMgr,
             dynamicContentManager = dynContentMgr,
             triggerManager = triggerMgr,
-            installSettings = { workspaceSettings = it },
+            installSettings = {
+                workspaceSettings = it
+                telemetrySettingsResolved = true
+                applyTelemetryState()
+                emitStartupEventsIfReady()
+            },
             handleDeepLink = { uri, trackScreen -> DeepLinkManager.handle(uri, trackScreen) }
         )
         runtimeCoordinator = runtime
@@ -165,29 +178,14 @@ object CypienSDK {
         sessionMgr.onNewSession = { runtime.sessionDidStart() }
 
         runtime.settingsDidInstall(initial, pendingDeepLink = null)
+        telemetrySettingsResolved = settingsLoad.telemetryResolved
 
         sessionMgr.startSession()
-        emitter.startPeriodicEmit()
-
-        // Lifecycle observer — foreground/background detection
-        AppLifecycleObserver.register()
-
-        // Trackers
-        TouchTracker.start()
-        ScrollTracker.start()
-        FormTracker.start(application)
-        ErrorTracker.start(ctx)
-        if (config.autoInterceptNetwork) NetworkInterceptor.register()
-
-        // Processors
-        ProcessorManager.start()
 
         isInitialized = true
-        if (storage.markAppFirstOpenIfNeeded()) {
-            conversionMgr.track("app_first_open")
-        }
-        conversionMgr.track("sdk_initialized")
-        onForeground()
+        AppLifecycleObserver.register()
+        applyTelemetryState()
+        emitStartupEventsIfReady()
         log("SDK initialized. workspaceId=${config.workspaceId}")
 
         // ── Background settings refresh ────────────────────────────────────────
@@ -342,7 +340,7 @@ object CypienSDK {
         if (!isInitialized) return
         if (sessionManager?.onForeground() != true) return
         conversionManager?.track("app_foreground")
-        emitter?.startPeriodicEmit()
+        if (isTelemetryEnabled) emitter?.startPeriodicEmit()
         log("App foreground")
     }
 
@@ -350,7 +348,7 @@ object CypienSDK {
         if (!isInitialized) return
         if (sessionManager?.onBackground() != true) return
         conversionManager?.track("app_background")
-        emitter?.flushBackground()
+        if (isTelemetryEnabled) emitter?.flushBackground()
         log("App background")
     }
 
@@ -364,7 +362,8 @@ object CypienSDK {
 
     /** Whether remote telemetry collection and delivery are enabled. */
     val isTelemetryEnabled: Boolean
-        get() = workspaceSettings.mobileSettings.telemetryEnabled
+        get() = isInitialized && telemetrySettingsResolved &&
+            !isOptedOut && workspaceSettings.mobileSettings.telemetryEnabled
 
     /** Whether location work may be performed by host integrations. */
     val isLocationEnabled: Boolean
@@ -373,11 +372,7 @@ object CypienSDK {
     /** Stop all tracking immediately. Persists across app restarts. */
     fun optOut() {
         storage?.prefs?.setString(OPT_OUT_KEY, "true")
-        emitter?.stopPeriodicEmit()
-        TouchTracker.stop()
-        ScrollTracker.stop()
-        FormTracker.stop()
-        triggerManager?.stop()
+        applyTelemetryState()
         log("User opted out — tracking stopped.")
     }
 
@@ -385,11 +380,7 @@ object CypienSDK {
     fun optIn() {
         storage?.prefs?.setString(OPT_OUT_KEY, "false")
         if (!isInitialized) return
-        TouchTracker.start()
-        ScrollTracker.start()
-        application?.let { FormTracker.start(it) }
-        triggerManager?.start()
-        emitter?.startPeriodicEmit()
+        applyTelemetryState()
         log("User opted in — tracking resumed.")
     }
 
@@ -417,6 +408,42 @@ object CypienSDK {
     val debug: CypienDebugAPI get() = CypienDebugAPI
 
     // MARK: - Helpers
+
+    private fun applyTelemetryState() {
+        if (!isInitialized) return
+        val active = isTelemetryEnabled
+        val trackers = workspaceSettings.sdkSettings.enabledTrackers
+        if (active && trackers.touch) TouchTracker.start() else TouchTracker.stop()
+        if (active && trackers.scroll) ScrollTracker.start() else ScrollTracker.stop()
+        if (active && trackers.form) application?.let(FormTracker::start) else FormTracker.stop()
+        if (active && trackers.error) application?.let(ErrorTracker::start) else ErrorTracker.stop()
+
+        val networkActive = active && config?.autoInterceptNetwork == true &&
+            (workspaceSettings.mobileSettings.revision == 0 || trackers.network)
+        if (networkActive) NetworkInterceptor.register() else NetworkInterceptor.unregister()
+        if (active) ProcessorManager.start() else ProcessorManager.stop()
+        if (active) emitter?.startPeriodicEmit() else {
+            emitter?.stopPeriodicEmit()
+            application?.let {
+                WorkManager.getInstance(it).cancelUniqueWork(EmitWorker.UNIQUE_NAME)
+            }
+        }
+        if (active) triggerManager?.start() else triggerManager?.stop()
+    }
+
+    private fun emitStartupEventsIfReady() {
+        if (!isInitialized || !isTelemetryEnabled || startupEventsSent) return
+        sessionManager?.flushPendingSessionStart()
+        storage?.let { store ->
+            if (workspaceSettings.mobileSettings.isAutomaticEventEnabled("app_first_open") &&
+                store.markAppFirstOpenIfNeeded()) {
+                conversionManager?.track("app_first_open")
+            }
+        }
+        conversionManager?.track("sdk_initialized")
+        startupEventsSent = true
+        onForeground()
+    }
 
     private fun checkTracking(): Boolean {
         if (!isInitialized) {

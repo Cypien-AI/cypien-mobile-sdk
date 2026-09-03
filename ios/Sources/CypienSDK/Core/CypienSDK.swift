@@ -44,6 +44,8 @@ public final class Cypien {
     /// Resolved workspace settings — starts as provided value or cached, then
     /// refreshed from remote in the background (stale-while-revalidate).
     public internal(set) var workspaceSettings: CypienWorkspaceSettings = .empty
+    private var telemetrySettingsResolved = false
+    private var startupEventsSent = false
 
     /// Deep link URL stored when it arrives before workspace settings are fetched.
     /// Re-evaluated once overrides are available.
@@ -94,6 +96,7 @@ public final class Cypien {
         )
         let initial = settingsLoad.initial
         self.workspaceSettings = initial
+        self.telemetrySettingsResolved = settingsLoad.telemetryResolved
 
         // Build a resolved config with the initial settings for managers
         let resolvedConfig = config.resolved(with: initial)
@@ -108,7 +111,7 @@ public final class Cypien {
             config: resolvedConfig,
             storage: storage,
             telemetryEnabled: { [weak self] in
-                self?.workspaceSettings.mobileSettings.telemetryEnabled ?? true
+                self?.isTelemetryEnabled ?? false
             }
         )
         let conversionMgr = ConversionManager(
@@ -117,7 +120,8 @@ public final class Cypien {
             screenManager: screenMgr,
             emitter: emitter,
             settingsProvider: { [weak self] in self?.workspaceSettings ?? .empty },
-            onEventRegistered: { [weak self] in self?.triggerManager?.reevaluate() }
+            onEventRegistered: { [weak self] in self?.triggerManager?.reevaluate() },
+            telemetryEnabled: { [weak self] in self?.isTelemetryEnabled ?? false }
         )
 
         let interestMgr = InterestManager(
@@ -150,7 +154,13 @@ public final class Cypien {
             contentManager: contentMgr,
             dynamicContentManager: dynContentMgr,
             triggerManager: triggerMgr,
-            installSettings: { [weak self] in self?.workspaceSettings = $0 },
+            installSettings: { [weak self] settings in
+                guard let self else { return }
+                self.workspaceSettings = settings
+                self.telemetrySettingsResolved = true
+                self.applyTelemetryState()
+                self.emitStartupEventsIfReady()
+            },
             handleDeepLink: { DeepLinkManager.shared.handle(url: $0, trackScreen: $1) }
         )
         self.runtimeCoordinator = runtime
@@ -161,31 +171,14 @@ public final class Cypien {
         }
 
         runtime.settingsDidInstall(initial, pendingDeepLink: nil)
+        telemetrySettingsResolved = settingsLoad.telemetryResolved
 
         sessionMgr.startSession()
-        emitter.startPeriodicEmit()
-
-        // Start trackers
-        TouchTracker.shared.start()
-        ScrollTracker.shared.start()
-        FormTracker.shared.start()
-        ErrorTracker.shared.start()
-
-        // Network interceptor (opt-in only)
-        if resolvedConfig.autoInterceptNetwork {
-            NetworkInterceptor.register()
-        }
-
-        // Start processors
-        ProcessorManager.shared.start()
 
         isInitialized = true
-        if storage.markAppFirstOpenIfNeeded() {
-            conversionMgr.track(event: "app_first_open")
-        }
-        conversionMgr.track(event: "sdk_initialized")
         observeApplicationLifecycle()
-        applicationDidBecomeActive()
+        applyTelemetryState()
+        emitStartupEventsIfReady()
         NotificationCenter.default.post(name: .cypienDidInitialize, object: self)
         log("✅ SDK initialized — workspaceId=\(config.workspaceId) env=\(Environment.description) emitInterval=\(config.emitInterval)s endpoint=\(config.endpointURL.absoluteString)")
 
@@ -396,7 +389,7 @@ public final class Cypien {
         guard isInitialized else { return }
         guard sessionManager?.applicationDidBecomeActive() == true else { return }
         conversionManager?.track(event: "app_foreground")
-        emitter?.startPeriodicEmit()
+        if isTelemetryEnabled { emitter?.startPeriodicEmit() }
     }
 
     /// Call when app enters background — flushes the emit buffer.
@@ -404,7 +397,7 @@ public final class Cypien {
         guard isInitialized else { return }
         guard sessionManager?.applicationDidEnterBackground() == true else { return }
         conversionManager?.track(event: "app_background")
-        emitter?.flushBackground()
+        if isTelemetryEnabled { emitter?.flushBackground() }
     }
 
     /// Call on app termination — final flush.
@@ -424,7 +417,10 @@ public final class Cypien {
     }
 
     /// Whether remote telemetry collection and delivery are enabled.
-    public var isTelemetryEnabled: Bool { workspaceSettings.mobileSettings.telemetryEnabled }
+    public var isTelemetryEnabled: Bool {
+        isInitialized && telemetrySettingsResolved && !isOptedOut &&
+            workspaceSettings.mobileSettings.telemetryEnabled
+    }
 
     /// Whether location work may be performed by host integrations.
     public var isLocationEnabled: Bool { workspaceSettings.mobileSettings.locationEnabled }
@@ -433,12 +429,7 @@ public final class Cypien {
     /// Persists across app restarts — call `optIn()` to resume.
     public func optOut() {
         optOutDefaults?.set(true, forKey: Cypien.optOutKey)
-        emitter?.stopPeriodicEmit()
-        emitter?.flushBuffer()
-        TouchTracker.shared.stop()
-        ScrollTracker.shared.stop()
-        FormTracker.shared.stop()
-        triggerManager?.stop()
+        applyTelemetryState()
         log("User opted out — tracking stopped.")
     }
 
@@ -446,11 +437,7 @@ public final class Cypien {
     public func optIn() {
         optOutDefaults?.set(false, forKey: Cypien.optOutKey)
         guard isInitialized else { return }
-        TouchTracker.shared.start()
-        ScrollTracker.shared.start()
-        FormTracker.shared.start()
-        triggerManager?.start()
-        emitter?.startPeriodicEmit()
+        applyTelemetryState()
         log("User opted in — tracking resumed.")
     }
 
@@ -500,6 +487,35 @@ public final class Cypien {
     }
 
     // MARK: - Private helpers
+
+    private func applyTelemetryState() {
+        guard isInitialized else { return }
+        let active = isTelemetryEnabled
+        let trackers = workspaceSettings.sdkSettings.enabledTrackers
+        if active && trackers.touch { TouchTracker.shared.start() } else { TouchTracker.shared.stop() }
+        if active && trackers.scroll { ScrollTracker.shared.start() } else { ScrollTracker.shared.stop() }
+        if active && trackers.form { FormTracker.shared.start() } else { FormTracker.shared.stop() }
+        if active && trackers.error { ErrorTracker.shared.start() } else { ErrorTracker.shared.stop() }
+
+        let networkActive = active && config?.autoInterceptNetwork == true &&
+            (workspaceSettings.mobileSettings.revision == 0 || trackers.network)
+        if networkActive { NetworkInterceptor.register() } else { NetworkInterceptor.unregister() }
+        if active { ProcessorManager.shared.start() } else { ProcessorManager.shared.stop() }
+        if active { emitter?.startPeriodicEmit() } else { emitter?.stopPeriodicEmit() }
+        if active { triggerManager?.start() } else { triggerManager?.stop() }
+    }
+
+    private func emitStartupEventsIfReady() {
+        guard isInitialized, isTelemetryEnabled, !startupEventsSent else { return }
+        conversionManager?.flushPendingSessionStart()
+        if workspaceSettings.mobileSettings.isAutomaticEventEnabled("app_first_open"),
+           storage?.markAppFirstOpenIfNeeded() == true {
+            conversionManager?.track(event: "app_first_open")
+        }
+        conversionManager?.track(event: "sdk_initialized")
+        startupEventsSent = true
+        applicationDidBecomeActive()
+    }
 
     @discardableResult
     private func checkTracking() -> Bool {

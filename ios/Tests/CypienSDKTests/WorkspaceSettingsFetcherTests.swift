@@ -135,6 +135,22 @@ final class WorkspaceSettingsFetcherTests: XCTestCase {
         XCTAssertThrowsError(try WorkspaceSettingsFetcher.decode(data))
     }
 
+    func testPropertySanitizerDropsSensitiveAndUnsupportedValues() {
+        let result = PropertySanitizer.sanitize([
+            "plan": "pro",
+            "password": "secret",
+            "accessToken": "secret",
+            "date": Date(),
+            "nested": ["ok": true]
+        ])
+
+        XCTAssertEqual(result["plan"] as? String, "pro")
+        XCTAssertNil(result["password"])
+        XCTAssertNil(result["accessToken"])
+        XCTAssertNil(result["date"])
+        XCTAssertEqual((result["nested"] as? [String: Any])?["ok"] as? Bool, true)
+    }
+
     func testStaleOrExpiredRevisionsKeepLastKnownGoodSettings() async throws {
         let suite = "io.cypien.sdk.workspace-telemetry-revisions.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

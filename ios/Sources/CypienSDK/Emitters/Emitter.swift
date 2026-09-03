@@ -309,7 +309,7 @@ internal final class Emitter {
             let appVersion = event["app_version"] as? String,
             let appBuild = event["app_build"] as? String,
             let sdkVersion = event["sdk_version"] as? String,
-            let properties = event["properties"] as? [String: Any]
+            let properties = (event["properties"] as? [String: Any]).map(PropertySanitizer.sanitize)
         else { return nil }
 
         var canonical: [String: Any] = [

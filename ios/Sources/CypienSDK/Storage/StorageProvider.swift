@@ -103,7 +103,7 @@ internal final class StorageProvider {
 
     func setUserProperties(_ props: [String: Any]) {
         var existing = getUserProperties() ?? [:]
-        props.forEach { existing[$0.key] = $0.value }
+        PropertySanitizer.sanitize(props).forEach { existing[$0.key] = $0.value }
         defaults.setDict(key: Keys.userProps, value: existing)
     }
 

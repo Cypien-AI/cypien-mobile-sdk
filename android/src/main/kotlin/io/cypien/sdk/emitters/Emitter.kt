@@ -10,6 +10,7 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import io.cypien.sdk.core.CypienConfig
+import io.cypien.sdk.core.PropertySanitizer
 import io.cypien.sdk.core.WorkspaceSettingsFetcher
 import io.cypien.sdk.storage.StorageProvider
 import org.json.JSONArray
@@ -271,7 +272,7 @@ internal class Emitter(
         val appVersion = event["app_version"] ?: device["app_version"] ?: return null
         val appBuild = event["app_build"] ?: device["build_number"] ?: return null
         val sdkVersion = event["sdk_version"] ?: return null
-        val properties = event["properties"] ?: return null
+        val properties = (event["properties"] as? Map<*, *>)?.let(PropertySanitizer::sanitize) ?: return null
         val canonical = mutableMapOf<String, Any>(
             "event_id" to eventId,
             "event_name" to eventName,
@@ -341,8 +342,11 @@ internal class EmitWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, 
             CypienConfig(workspaceId = "background", apiKey = apiKey, endpointURL = URL(url)),
             retryAttemptStart = attempt,
             telemetryEnabled = {
-                applicationContext.getSharedPreferences("io.cypien.sdk", Context.MODE_PRIVATE)
-                    .getBoolean(WorkspaceSettingsFetcher.TELEMETRY_ENABLED_KEY, true)
+                applicationContext.getSharedPreferences("io.cypien.sdk", Context.MODE_PRIVATE).let {
+                    it.getBoolean(WorkspaceSettingsFetcher.TELEMETRY_RESOLVED_KEY, false) &&
+                        it.getBoolean(WorkspaceSettingsFetcher.TELEMETRY_ENABLED_KEY, false) &&
+                        it.getString("cypien_opted_out", "false") != "true"
+                }
             }
         )
         return when (val result = emitter.flushNow()) {
@@ -359,7 +363,11 @@ internal class EmitWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, 
                         .setRequiredNetworkType(NetworkType.CONNECTED)
                         .build())
                     .build()
-                WorkManager.getInstance(applicationContext).enqueue(request)
+                WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+                    UNIQUE_NAME,
+                    ExistingWorkPolicy.REPLACE,
+                    request
+                )
                 Result.success()
             }
         }

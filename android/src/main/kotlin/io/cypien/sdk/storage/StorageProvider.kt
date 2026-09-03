@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import io.cypien.sdk.core.PropertySanitizer
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
@@ -95,7 +97,7 @@ internal class StorageProvider(context: Context) {
 
     fun setUserProperties(props: Map<String, Any>) {
         val existing = getUserProperties()?.toMutableMap() ?: mutableMapOf()
-        existing.putAll(props)
+        existing.putAll(PropertySanitizer.sanitize(props))
         prefs.setString(Keys.userProps, mapToJson(existing).toString())
     }
 
@@ -109,14 +111,34 @@ internal class StorageProvider(context: Context) {
 
     private fun jsonToMap(json: JSONObject): Map<String, Any> {
         val map = mutableMapOf<String, Any>()
-        for (key in json.keys()) map[key] = json.get(key)
+        for (key in json.keys()) {
+            when (val value = json.get(key)) {
+                is JSONObject -> map[key] = jsonToMap(value)
+                is JSONArray -> map[key] = (0 until value.length()).mapNotNull { index ->
+                    value.opt(index)?.let { nested ->
+                        if (nested is JSONObject) jsonToMap(nested) else nested
+                    }
+                }
+                else -> map[key] = value
+            }
+        }
         return map
     }
 
     private fun mapToJson(map: Map<String, Any>): JSONObject {
         val json = JSONObject()
-        map.forEach { json.put(it.key, it.value) }
+        map.forEach { (key, value) -> json.put(key, jsonValue(value)) }
         return json
+    }
+
+    private fun jsonValue(value: Any?): Any? = when (value) {
+        is Map<*, *> -> mapToJson(value.entries.mapNotNull { entry ->
+            val key = entry.key as? String
+            val nested = entry.value
+            if (key == null || nested == null) null else key to nested
+        }.toMap())
+        is Iterable<*> -> JSONArray().apply { value.forEach { put(jsonValue(it)) } }
+        else -> value
     }
 }
 

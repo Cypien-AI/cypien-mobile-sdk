@@ -14,6 +14,8 @@ internal class DurableEventQueue(
         const val MAX_BYTES = 10 * 1024 * 1024
         const val MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
         private const val STORAGE_KEY = "cypien_collect_v3_event_queue"
+        // ponytail: one process-wide lock; split by workspace only if throughput matters.
+        private val processLock = Any()
 
         fun key(event: Map<String, Any>): String =
             "${event["event_id"] ?: ""}|${event["occurred_at"] ?: ""}"
@@ -21,13 +23,13 @@ internal class DurableEventQueue(
 
     private data class Entry(val queuedAt: Long, val event: Map<String, Any>)
 
-    private val lock = Any()
-    private var entries = load()
+    private var entries: List<Entry> = emptyList()
     var evictionCount: Int = 0
         private set
 
     init {
-        synchronized(lock) {
+        synchronized(processLock) {
+            reloadLocked()
             pruneLocked()
             enforceLimitsLocked()
             persistLocked()
@@ -35,20 +37,23 @@ internal class DurableEventQueue(
     }
 
     val count: Int
-        get() = synchronized(lock) {
+        get() = synchronized(processLock) {
+            reloadLocked()
             pruneLocked()
             persistLocked()
             entries.size
         }
 
     val events: List<Map<String, Any>>
-        get() = synchronized(lock) {
+        get() = synchronized(processLock) {
+            reloadLocked()
             pruneLocked()
             persistLocked()
             entries.map { it.event }
         }
 
-    fun append(events: List<Map<String, Any>>): Int = synchronized(lock) {
+    fun append(events: List<Map<String, Any>>): Int = synchronized(processLock) {
+        reloadLocked()
         pruneLocked()
         val before = evictionCount
         val timestamp = now()
@@ -62,8 +67,10 @@ internal class DurableEventQueue(
         maxEvents: Int = 50,
         maxBytes: Int = 256 * 1024,
         bodyBytes: (List<Map<String, Any>>) -> Int?
-    ): List<Map<String, Any>> = synchronized(lock) {
+    ): List<Map<String, Any>> = synchronized(processLock) {
+        reloadLocked()
         pruneLocked()
+        persistLocked()
         val result = mutableListOf<Map<String, Any>>()
         for (entry in entries) {
             if (result.size >= maxEvents) break
@@ -75,15 +82,20 @@ internal class DurableEventQueue(
         result
     }
 
-    fun remove(events: List<Map<String, Any>>) = synchronized(lock) {
+    fun remove(events: List<Map<String, Any>>) = synchronized(processLock) {
+        reloadLocked()
         val keys = events.map(::key).toSet()
         entries = entries.filterNot { keys.contains(key(it.event)) }
         persistLocked()
     }
 
-    fun clear() = synchronized(lock) {
+    fun clear() = synchronized(processLock) {
         entries = emptyList()
         storage.remove(STORAGE_KEY)
+    }
+
+    private fun reloadLocked() {
+        entries = load()
     }
 
     private fun pruneLocked() {
@@ -94,7 +106,7 @@ internal class DurableEventQueue(
     }
 
     private fun enforceLimitsLocked() {
-        while (entries.size > MAX_EVENTS || encodedDataLocked().size > MAX_BYTES) {
+        while (entries.size > MAX_EVENTS || encodedDataLocked().toString().toByteArray(Charsets.UTF_8).size > MAX_BYTES) {
             if (entries.isEmpty()) break
             entries = entries.drop(1)
             evictionCount++

@@ -35,6 +35,7 @@ internal class WorkspaceSettingsFetcher(
         private const val CACHE_TTL_KEY  = "cypien_ws_settings_ttl_v4_"
         private const val CACHE_TTL_MS   = 3600_000L // 1 hour
         internal const val TELEMETRY_ENABLED_KEY = "cypien_mobile_telemetry_enabled"
+        internal const val TELEMETRY_RESOLVED_KEY = "cypien_mobile_telemetry_resolved"
         private val AUTOMATIC_EVENTS = listOf(
             "app_first_open", "session_start", "app_foreground",
             "app_background", "screen_view", "sdk_initialized"
@@ -46,6 +47,7 @@ internal class WorkspaceSettingsFetcher(
 
     internal class Load(
         val initial: CypienWorkspaceSettings,
+        val telemetryResolved: Boolean,
         private val refreshOperation: (suspend () -> CypienWorkspaceSettings?)?,
         private val installFreshSettings: (CypienWorkspaceSettings) -> Unit
     ) {
@@ -77,18 +79,18 @@ internal class WorkspaceSettingsFetcher(
     ): Load {
         if (manualSettings != null) {
             CypienSDK.log("[WorkspaceSettingsFetcher] Using manually supplied workspace settings")
-            return Load(manualSettings, null, installFreshSettings)
+            return Load(manualSettings, true, null, installFreshSettings)
         }
 
         val cached = cachedSettings()
         val initial = cached ?: CypienWorkspaceSettings.empty
         if (cached != null && isCacheFresh && !isExpired(cached)) {
             CypienSDK.log("[WorkspaceSettingsFetcher] Using fresh cached workspace settings")
-            return Load(initial, null, installFreshSettings)
+            return Load(initial, true, null, installFreshSettings)
         }
 
         CypienSDK.log("[WorkspaceSettingsFetcher] Cache stale/empty — scheduling refresh")
-        return Load(initial, { fetch() }, installFreshSettings)
+        return Load(initial, cached != null, { fetch() }, installFreshSettings)
     }
 
     // ── Cached (synchronous, instant) ─────────────────────────────────────────
@@ -169,6 +171,7 @@ internal class WorkspaceSettingsFetcher(
             .putString(cacheDataKey, result.raw)
             .putLong(cacheTTLKey, now())
             .putBoolean(TELEMETRY_ENABLED_KEY, result.settings.mobileSettings.telemetryEnabled)
+            .putBoolean(TELEMETRY_RESOLVED_KEY, true)
             .apply()
         return result.settings
     }
@@ -232,7 +235,8 @@ internal class WorkspaceSettingsFetcher(
         val position = ParsePosition(0)
         SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
             .parse(value, position)
-            ?.takeIf { position.index == value.length }
+          ?.time
+          ?.takeIf { position.index == value.length }
     }.firstOrNull()
 
     private fun parseDTO(root: JSONObject): CypienWorkspaceSettings {

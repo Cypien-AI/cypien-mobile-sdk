@@ -28,6 +28,7 @@ internal class SessionManager(
 
     private var backgroundedAt: Long = 0L
     private var hasEnteredForeground = false
+    private var pendingSessionStart = false
     var onNewSession: (() -> Unit)? = null
 
     // MARK: - Start / Restore
@@ -66,7 +67,7 @@ internal class SessionManager(
         onNewSession?.invoke()
         log("New session: ${session.sessionId} source=${source.name} #$number")
 
-        fireSessionEvents(isNewUser = number == 1)
+        fireSessionEvents()
     }
 
     fun forceNewSession() {
@@ -183,9 +184,18 @@ internal class SessionManager(
         return CypienSessionSource.DIRECT
     }
 
-    private fun fireSessionEvents(isNewUser: Boolean) {
+    fun flushPendingSessionStart() {
+        if (!pendingSessionStart || !CypienSDK.isTelemetryEnabled) return
+        pendingSessionStart = false
         CypienSDK.conversionManager?.track("session_start")
-        if (isNewUser) CypienSDK.conversionManager?.track("first_visit")
+    }
+
+    private fun fireSessionEvents() {
+        if (CypienSDK.isTelemetryEnabled) {
+            CypienSDK.conversionManager?.track("session_start")
+        } else {
+            pendingSessionStart = true
+        }
     }
 
     private fun log(msg: String) = io.cypien.sdk.core.CypienSDK.log("[SessionManager] $msg")
