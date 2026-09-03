@@ -46,7 +46,7 @@ class CypienBridgeCodecTest {
 
         val defaulted = CypienBridgeCodec.config(mapOf("workspaceId" to "42"))!!
         assertEquals("", defaulted.apiKey)
-        assertEquals("client-watch.cypien.ai", defaulted.endpointURL.host)
+        assertEquals("gateway.cypien.ai", defaulted.endpointURL.host)
         assertNull(CypienBridgeCodec.config(mapOf("workspaceId" to "42", "endpointURL" to "relative")))
 
         val items = CypienBridgeCodec.items(listOf(mapOf(

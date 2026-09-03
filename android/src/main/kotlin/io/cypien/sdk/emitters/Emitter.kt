@@ -3,8 +3,6 @@ package io.cypien.sdk.emitters
 import android.content.Context
 import androidx.work.*
 import io.cypien.sdk.core.CypienConfig
-import io.cypien.sdk.core.CypienSDK
-import io.cypien.sdk.storage.StorageProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStreamWriter
@@ -22,8 +20,7 @@ import java.util.concurrent.TimeUnit
  */
 internal class Emitter(
     private val ctx: Context,
-    private val config: CypienConfig,
-    private val storage: StorageProvider
+    private val config: CypienConfig
 ) {
     private val buffer = CopyOnWriteArrayList<Map<String, Any>>()
     private val executor = Executors.newSingleThreadScheduledExecutor()
@@ -105,6 +102,7 @@ internal class Emitter(
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("X-Cypien-Api-Key", config.apiKey)
+                setRequestProperty("X-Cypien-Client", "mobile_sdk")
                 setRequestProperty("User-Agent", "CypienSDK-Android/1.0")
                 doOutput = true
                 connectTimeout = 10_000
@@ -130,76 +128,45 @@ internal class Emitter(
         onComplete?.invoke()
     }
 
-    private fun buildBodyJson(events: List<Map<String, Any>>): JSONObject {
+    internal fun buildBodyJson(events: List<Map<String, Any>>): JSONObject {
+        val device = io.cypien.sdk.trackers.DeviceTracker.payloadDict(ctx)
         val eventsArray = JSONArray()
-        events.forEach { eventsArray.put(mapToJson(it)) }
-
-        val sdk = io.cypien.sdk.core.CypienSDK
-        val processor = io.cypien.sdk.processors.ProcessorManager
-
-        val body = JSONObject().apply {
-            put("events",       eventsArray)
-            put("sent_at",      System.currentTimeMillis())
-            put("workspace_id", config.workspaceId)
-            put("api_key",      config.apiKey)
-            put("device",       mapToJson(io.cypien.sdk.trackers.DeviceTracker.payloadDict(ctx)))
-            put("mobile",       true)
-            put("platform",     "android")
-            // TrackEventDto required fields
-            put("temp_uid",     java.util.UUID.randomUUID().toString())
-            put("userId",       storage.getUserId() ?: "")
-            put("sessionId",    sdk.sessionManager?.currentSession?.sessionId ?: "")
+        events.forEach { event ->
+            canonicalEvent(event, device)?.let { eventsArray.put(mapToJson(it)) }
         }
-
-        // Session payload (TrackEventDto.session)
-        sdk.sessionManager?.currentSession?.let { session ->
-            body.put("session", JSONObject().apply {
-                put("session_id",     session.sessionId)
-                put("is_new_session", session.isNewSession)
-                put("session_source", session.sessionSource.name)
-                put("session_number", session.sessionNumber)
-            })
-            body.put("sessionMetrics", JSONObject().apply {
-                put("total_duration_ms",           session.engagementTimeMs)
-                put("engagement_time_ms",          session.engagementTimeMs)
-                put("engagement_event_count",      session.engagementEventCount)
-                put("session_start_time",          session.sessionStart)
-                put("session_last_activity_time",  session.lastActivityTime)
-            })
+        return JSONObject().apply {
+            put("protocolVersion", 3)
+            put("batchId", java.util.UUID.randomUUID().toString())
+            put("events", eventsArray)
         }
+    }
 
-        // Processor data (TrackEventDto.segmentScores, patternScores, etc.)
-        processor.segmentPayload()?.let { body.put("segmentScores", mapToJson(it)) }
-        processor.patternPayload()?.let { body.put("patternScores", mapToJson(it)) }
-        val analytics = processor.analyticsPayload()
-        body.put("bounceRisk",       analytics["bounce_risk"] ?: 0.0)
-        body.put("cartAbdomen",      analytics["cart_abdomen"] ?: 0.1)
-        body.put("conversionIntent", analytics["conversion_intent"] ?: 0.0)
-
-        // Search data
-        val searchData = io.cypien.sdk.managers.SearchManager.getSearchTracks()
-        if (searchData.isNotEmpty()) {
-            body.put("searchData", org.json.JSONArray(searchData.map { mapToJson(it) }))
-        }
-
-        // Interest (from InterestManager — FAZ 2)
-        CypienSDK.interestManager?.effectiveInterest?.let {
-            if (it.isNotEmpty()) body.put("interest", it)
-        }
-
-        // A/B test variant assignments and exposures (FAZ 3)
-        CypienSDK.abTestManager?.let { mgr ->
-            val assignments = mgr.variantAssignments
-            if (assignments.isNotEmpty()) {
-                body.put("cyVariant", org.json.JSONArray(assignments.map { mapToJson(it) }))
-            }
-            val exposures = mgr.exposures
-            if (exposures.isNotEmpty()) {
-                body.put("abTestExposures", org.json.JSONArray(exposures.map { mapToJson(it) }))
-            }
-        }
-
-        return body
+    private fun canonicalEvent(
+        event: Map<String, Any>,
+        device: Map<String, Any>
+    ): Map<String, Any>? {
+        val eventId = event["event_id"] ?: return null
+        val eventName = event["event_name"] ?: return null
+        val occurredAt = event["occurred_at"] ?: return null
+        val sessionId = event["session_id"] ?: return null
+        val anonymousId = event["anonymous_id"] ?: return null
+        val platform = event["platform"] ?: return null
+        val appVersion = event["app_version"] ?: device["app_version"] ?: return null
+        val appBuild = event["app_build"] ?: device["build_number"] ?: return null
+        val sdkVersion = event["sdk_version"] ?: return null
+        val properties = event["properties"] ?: return null
+        return mapOf(
+            "event_id" to eventId,
+            "event_name" to eventName,
+            "occurred_at" to occurredAt,
+            "session_id" to sessionId,
+            "anonymous_id" to anonymousId,
+            "platform" to platform,
+            "app_version" to appVersion,
+            "app_build" to appBuild,
+            "sdk_version" to sdkVersion,
+            "properties" to properties
+        )
     }
 
     private fun requeue(events: List<Map<String, Any>>) {
@@ -250,6 +217,7 @@ internal class EmitWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, 
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("X-Cypien-Api-Key", apiKey)
+                setRequestProperty("X-Cypien-Client", "mobile_sdk")
                 setRequestProperty("User-Agent", "CypienSDK-Android/1.0")
                 doOutput = true
             }

@@ -3,7 +3,7 @@ import Foundation
 /// SDK environment — determines which backend endpoints are used.
 /// Similar to web's build-time vs runtime: mobile always fetches config at runtime.
 public enum CypienEnvironment {
-    /// Production — https://client-watch.cypien.ai
+    /// Production — https://gateway.cypien.ai
     case production
     /// Custom endpoint — for local development or self-hosted backends
     case custom(URL)
@@ -12,15 +12,15 @@ public enum CypienEnvironment {
     public var baseURL: URL {
         switch self {
         case .production:
-            return URL(string: "https://client-watch.cypien.ai")!
+            return URL(string: "https://gateway.cypien.ai")!
         case .custom(let url):
             return url
         }
     }
 
-    /// Track/emit endpoint URL — mirrors web's defaultAddress.emit = "/user-watch/register"
+    /// Track/emit endpoint URL — the public gateway Collect V3 route.
     internal var trackURL: URL {
-        baseURL.appendingPathComponent("/user-watch/register")
+        baseURL.appendingPathComponent("script/collect")
     }
 
     /// Human-readable description.

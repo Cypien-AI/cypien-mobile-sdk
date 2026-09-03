@@ -117,10 +117,9 @@ object CypienSDK {
         val storage      = StorageProvider(ctx)
         val sessionMgr   = SessionManager(storage)
         val screenMgr    = ScreenManager(resolvedConfig)
-        val emitter      = Emitter(ctx, resolvedConfig, storage)
+        val emitter      = Emitter(ctx, resolvedConfig)
         val triggerMgr    = TriggerManager()
         val conversionMgr = ConversionManager(
-            resolvedConfig,
             storage,
             sessionMgr,
             screenMgr,

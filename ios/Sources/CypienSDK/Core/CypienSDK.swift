@@ -102,9 +102,8 @@ public final class Cypien {
         let screenMgr = ScreenManager(settingsProvider: { [weak self] in
             self?.workspaceSettings ?? .empty
         })
-        let emitter = Emitter(config: resolvedConfig, storage: storage)
+        let emitter = Emitter(config: resolvedConfig)
         let conversionMgr = ConversionManager(
-            config: resolvedConfig,
             storage: storage,
             sessionManager: sessionMgr,
             screenManager: screenMgr,

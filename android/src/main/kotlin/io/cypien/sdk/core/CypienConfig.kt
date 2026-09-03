@@ -7,10 +7,10 @@ import java.net.URL
  * Mobile always fetches config at runtime (unlike web's build-time prebuild).
  */
 enum class CypienEnvironment(val baseURL: String) {
-    /** Production — https://client-watch.cypien.ai */
-    PRODUCTION("https://client-watch.cypien.ai");
+    /** Production — https://gateway.cypien.ai */
+    PRODUCTION("https://gateway.cypien.ai");
 
-    val trackURL: URL get() = URL("$baseURL/v1/track")
+    val trackURL: URL get() = URL("$baseURL/script/collect")
 }
 
 /**

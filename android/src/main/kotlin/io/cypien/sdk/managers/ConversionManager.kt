@@ -4,13 +4,17 @@ import io.cypien.sdk.core.*
 import io.cypien.sdk.emitters.Emitter
 import io.cypien.sdk.processors.ProcessorManager
 import io.cypien.sdk.storage.StorageProvider
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
 
 /**
  * Builds event payloads and routes through the 3-tier emit strategy.
  * Android mirror of iOS `ConversionManager.swift` — identical tier logic and dedup.
  */
 internal class ConversionManager(
-    private val config: CypienConfig,
     private val storage: StorageProvider,
     private val sessionManager: SessionManager,
     private val screenManager: ScreenManager,
@@ -67,11 +71,22 @@ internal class ConversionManager(
     // MARK: - Payload builder
 
     private fun buildPayload(event: String, parameters: Map<String, Any>?): Map<String, Any> {
+        val userId = storage.getOrCreateUserId()
+        val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
         val payload = mutableMapOf<String, Any>(
             "event"        to event,
-            "timestamp"    to System.currentTimeMillis(),
-            "workspace_id" to config.workspaceId,
-            "user_id"      to storage.getOrCreateUserId()
+            "event_id"     to UUID.randomUUID().toString(),
+            "event_name"   to event,
+            "occurred_at"  to formatter.format(Date()),
+            "session_id"   to (sessionManager.currentSession?.sessionId ?: ""),
+            "anonymous_id" to userId,
+            "platform"     to "android",
+            "app_version"  to "unknown",
+            "app_build"    to "unknown",
+            "sdk_version"  to "1.0.0",
+            "properties"   to (parameters ?: emptyMap<String, Any>())
         )
 
         sessionManager.currentSession?.let { s ->
@@ -90,7 +105,6 @@ internal class ConversionManager(
         // Segment / pattern / risk scores
         payload.putAll(ProcessorManager.analyticsPayload())
 
-        parameters?.let { payload.putAll(it) }
         return payload
     }
 

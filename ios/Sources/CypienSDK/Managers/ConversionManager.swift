@@ -30,7 +30,6 @@ internal final class ConversionManager {
 
     // MARK: - Dependencies
 
-    private let config: CypienConfig
     private let storage: StorageProvider
     private let sessionManager: SessionManager
     private let screenManager: ScreenManager
@@ -41,7 +40,6 @@ internal final class ConversionManager {
     // MARK: - Init
 
     init(
-        config: CypienConfig,
         storage: StorageProvider,
         sessionManager: SessionManager,
         screenManager: ScreenManager,
@@ -49,7 +47,6 @@ internal final class ConversionManager {
         settingsProvider: @escaping () -> CypienWorkspaceSettings,
         onEventRegistered: @escaping () -> Void
     ) {
-        self.config = config
         self.storage = storage
         self.sessionManager = sessionManager
         self.screenManager = screenManager
@@ -118,15 +115,23 @@ internal final class ConversionManager {
     // MARK: - Payload builder
 
     private func buildPayload(event: String, parameters: [String: Any]?) -> [String: Any] {
+        let device = DeviceTracker.shared.payloadDict()
+        let userId = storage.getOrCreateUserId()
         var payload: [String: Any] = [
             "event": event,
-            "timestamp": Date().timeIntervalSince1970 * 1000,
-            "workspace_id": config.workspaceId,
-            "user_id": storage.getOrCreateUserId(),
+            "event_id": UUID().uuidString,
+            "event_name": event,
+            "occurred_at": ISO8601DateFormatter().string(from: Date()),
+            "session_id": sessionManager.currentSession?.sessionId ?? "",
+            "anonymous_id": userId,
+            "platform": "ios",
+            "app_version": device["app_version"] as? String ?? "unknown",
+            "app_build": device["build_number"] as? String ?? "unknown",
+            "sdk_version": "1.0.0",
+            "properties": parameters ?? [:],
         ]
 
         if let session = sessionManager.currentSession {
-            payload["session_id"] = session.sessionId
             payload["session_number"] = session.sessionNumber
             payload["engagement_time_msec"] = session.engagementTimeMs
         }
@@ -143,8 +148,6 @@ internal final class ConversionManager {
         // Attach latest segment/pattern/risk scores
         let analytics = ProcessorManager.shared.analyticsPayload()
         analytics.forEach { payload[$0.key] = $0.value }
-
-        parameters?.forEach { payload[$0.key] = $0.value }
 
         return payload
     }

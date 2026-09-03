@@ -1,6 +1,5 @@
 package io.cypien.sdk
 
-import io.cypien.sdk.core.CypienConfig
 import io.cypien.sdk.emitters.Emitter
 import io.cypien.sdk.managers.ConversionManager
 import io.cypien.sdk.managers.ScreenManager
@@ -25,7 +24,6 @@ class ConversionManagerTest {
     fun eventRegistrationReevaluatesAfterEventIsVisible() {
         var reevaluatedAfterRegistration = false
         val manager = ConversionManager(
-            config = CypienConfig(workspaceId = "42"),
             storage = mockk<StorageProvider>(relaxed = true),
             sessionManager = mockk<SessionManager>(relaxed = true),
             screenManager = mockk<ScreenManager>(relaxed = true),

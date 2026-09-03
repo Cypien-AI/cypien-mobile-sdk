@@ -14,7 +14,6 @@ internal final class Emitter {
 
     private var timer: Timer?
     private let config: CypienConfig
-    private let storage: StorageProvider
     private let enqueueObserver: (([String: Any]) -> Void)?
 
     private lazy var session: URLSession = {
@@ -27,11 +26,9 @@ internal final class Emitter {
 
     init(
         config: CypienConfig,
-        storage: StorageProvider,
         enqueueObserver: (([String: Any]) -> Void)? = nil
     ) {
         self.config = config
-        self.storage = storage
         self.enqueueObserver = enqueueObserver
     }
 
@@ -126,10 +123,11 @@ internal final class Emitter {
     private func send(events: [[String: Any]], completion: (() -> Void)? = nil) {
         guard !events.isEmpty else { completion?(); return }
 
-        let eventNames = events.compactMap { $0["event"] as? String }.joined(separator: ", ")
+        let eventNames = events.compactMap { ($0["event_name"] ?? $0["event"]) as? String }.joined(separator: ", ")
         log("📤 Sending \(events.count) event(s) [\(eventNames)]")
 
         guard let request = buildRequest(events: events) else {
+            requeue(events: events)
             completion?()
             return
         }
@@ -141,7 +139,12 @@ internal final class Emitter {
                 self?.requeue(events: events)
             } else {
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                self?.log("✅ Backend response HTTP \(status) — \(events.count) event(s)")
+                if (200...299).contains(status) {
+                    self?.log("✅ Backend response HTTP \(status) — \(events.count) event(s)")
+                } else {
+                    self?.log("❌ Backend response HTTP \(status) — re-queuing")
+                    self?.requeue(events: events)
+                }
             }
             completion?()
         }
@@ -149,7 +152,10 @@ internal final class Emitter {
     }
 
     private func sendBackground(events: [[String: Any]]) {
-        guard let request = buildRequest(events: events) else { return }
+        guard let request = buildRequest(events: events) else {
+            requeue(events: events)
+            return
+        }
 
         let bgConfig = URLSessionConfiguration.background(
             withIdentifier: "io.cypien.sdk.bg.\(UUID().uuidString)"
@@ -162,89 +168,56 @@ internal final class Emitter {
         log("Background send: \(events.count) event(s)")
     }
 
-    private func buildRequest(events: [[String: Any]]) -> URLRequest? {
+    internal func buildRequest(events: [[String: Any]]) -> URLRequest? {
         guard !events.isEmpty else { return nil }
+        let canonicalEvents = events.compactMap(canonicalEvent)
+        guard canonicalEvents.count == events.count else { return nil }
 
-        let sdk = Cypien.shared
-        let processor = ProcessorManager.shared
-        let userId = storage.getUserId() ?? ""
-        let sessionId = sdk.sessionManager?.currentSession?.sessionId ?? ""
-
-        // Build one payload item per flush — mirrors web dataBuilderManager.buildData()
-        // Web sends: POST /user-watch/register with body = [{temp_uid, userId, session, conversionData, ...}]
-        var item: [String: Any] = [
-            "temp_uid":    UUID().uuidString,
-            "userId":      userId,
-            "sessionId":   sessionId,
-            // Mobile-specific fields so backend can identify platform
-            "workspace_id": config.workspaceId,
-            "mobile":      true,
-            "platform":    "ios",
-            "device":      DeviceTracker.shared.payloadDict(),
-            "sent_at":     Date().timeIntervalSince1970 * 1000,
-            // conversionData mirrors web's conversionData array
-            "conversionData": events,
+        let body: [String: Any] = [
+            "protocolVersion": 3,
+            "batchId": UUID().uuidString,
+            "events": canonicalEvents,
         ]
-
-        // session — mirrors web session object
-        if let session = sdk.sessionManager?.currentSession {
-            item["session"] = [
-                "session_id":     session.sessionId,
-                "is_new_session": session.isNewSession,
-                "session_source": session.sessionSource.rawValue,
-                "session_number": session.sessionNumber,
-                "session_start":  session.sessionStart,
-                "last_activity_time": session.lastActivityTime,
-                "engagement_time_ms": session.engagementTimeMs,
-                "engagement_event_count": session.engagementEventCount,
-            ]
-            item["sessionMetrics"] = [
-                "total_duration_ms":      session.engagementTimeMs,
-                "engagement_time_ms":     session.engagementTimeMs,
-                "engagement_event_count": session.engagementEventCount,
-                "session_start_time":     session.sessionStart,
-                "session_last_activity_time": session.lastActivityTime,
-            ]
-        }
-
-        // Processor scores — mirrors web segmentScores, patternScores, etc.
-        if let segmentScores = processor.segmentPayload() { item["segmentScores"] = segmentScores }
-        if let patternScores = processor.patternPayload() { item["patternScores"] = patternScores }
-        item["bounceRisk"]       = processor.latestBounceRisk
-        item["cartAbdomen"]      = processor.latestCartAbdomen
-        item["conversionIntent"] = processor.latestConversionIntent
-
-        // Search data — mirrors web searchData
-        if let searchData = sdk.searchManager?.getSearchTracks(), !searchData.isEmpty {
-            item["searchData"] = searchData
-        }
-
-        // Interest — mirrors web interest field
-        if let interest = sdk.interestManager?.effectiveInterest, !interest.isEmpty {
-            item["interest"] = interest
-        }
-
-        // A/B test variant data — mirrors web cyVariant / abTestExposures
-        if let assignments = sdk.abTestManager?.variantAssignments, !assignments.isEmpty {
-            item["cyVariant"] = assignments
-        }
-        if let exposures = sdk.abTestManager?.exposures, !exposures.isEmpty {
-            item["abTestExposures"] = exposures
-        }
-
-        // Wrap as array — web sends [{...}] to /user-watch/register
-        let body: [[String: Any]] = [item]
 
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
 
         var request = URLRequest(url: config.endpointURL)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("mobile_sdk", forHTTPHeaderField: "X-Cypien-Client")
         if !config.apiKey.isEmpty {
             request.setValue(config.apiKey, forHTTPHeaderField: "X-Cypien-Api-Key")
         }
         request.httpBody = data
         return request
+    }
+
+    private func canonicalEvent(_ event: [String: Any]) -> [String: Any]? {
+        guard
+            let eventId = event["event_id"] as? String,
+            let eventName = event["event_name"] as? String,
+            let occurredAt = event["occurred_at"] as? String,
+            let sessionId = event["session_id"] as? String,
+            let anonymousId = event["anonymous_id"] as? String,
+            let platform = event["platform"] as? String,
+            let appVersion = event["app_version"] as? String,
+            let appBuild = event["app_build"] as? String,
+            let sdkVersion = event["sdk_version"] as? String,
+            let properties = event["properties"] as? [String: Any]
+        else { return nil }
+
+        return [
+            "event_id": eventId,
+            "event_name": eventName,
+            "occurred_at": occurredAt,
+            "session_id": sessionId,
+            "anonymous_id": anonymousId,
+            "platform": platform,
+            "app_version": appVersion,
+            "app_build": appBuild,
+            "sdk_version": sdkVersion,
+            "properties": properties,
+        ]
     }
 
     private func requeue(events: [[String: Any]]) {
