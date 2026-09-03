@@ -43,10 +43,10 @@ internal final class StorageProvider {
 
     func setUserId(_ userId: String) {
         identityLock.lock()
+        defer { identityLock.unlock() }
         if keychain.get(key: Keys.anonymousId) == nil {
             keychain.set(key: Keys.anonymousId, value: keychain.get(key: Keys.userId) ?? UUID().uuidString)
         }
-        identityLock.unlock()
         keychain.set(key: Keys.userId, value: userId)
         // Also write to memory for fast access
         memory.set(key: Keys.userId, value: userId)
