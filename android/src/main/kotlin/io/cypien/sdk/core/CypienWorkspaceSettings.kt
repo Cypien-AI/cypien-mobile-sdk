@@ -25,7 +25,9 @@ data class CypienWorkspaceSettings(
     /** Product URLs with Cypien personalization — mirrors web's cypienProductUrls */
     val cypienProductUrls: List<String> = emptyList(),
     /** Workspace space identifier from backend (used by description endpoint resolution) */
-    val workspaceSpace: String? = null
+    val workspaceSpace: String? = null,
+    /** Versioned telemetry controls published by the workspace dashboard. */
+    val mobileSettings: CypienMobileTelemetrySettings = CypienMobileTelemetrySettings()
 ) {
     companion object {
         /** Empty settings — used as initial value while remote fetch is in flight. */
@@ -37,6 +39,30 @@ data class CypienWorkspaceSettings(
 
     /** Check if a feature module is enabled (defaults to false if not specified) */
     fun isModuleEnabled(module: String): Boolean = moduleSettings[module] ?: false
+}
+
+/** Versioned remote controls for collection and automatic lifecycle events. */
+data class CypienMobileTelemetrySettings(
+    val revision: Int = 0,
+    val checksum: String = "",
+    val expiresAt: Long? = null,
+    val telemetryEnabled: Boolean = true,
+    val locationEnabled: Boolean = true,
+    val automaticEvents: Map<String, Boolean> = defaultAutomaticEvents
+) {
+    companion object {
+        val defaultAutomaticEvents = linkedMapOf(
+            "app_first_open" to true,
+            "session_start" to true,
+            "app_foreground" to true,
+            "app_background" to true,
+            "screen_view" to true,
+            "sdk_initialized" to true
+        )
+    }
+
+    fun isAutomaticEventEnabled(event: String): Boolean =
+        automaticEvents[if (event == "first_visit") "app_first_open" else event] ?: true
 }
 
 // ── SDK Remote Settings (overridable from dashboard) ─────────────────────────

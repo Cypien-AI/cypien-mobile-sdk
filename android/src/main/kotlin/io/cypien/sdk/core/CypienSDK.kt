@@ -117,14 +117,17 @@ object CypienSDK {
         val storage      = StorageProvider(ctx)
         val sessionMgr   = SessionManager(storage)
         val screenMgr    = ScreenManager(resolvedConfig)
-        val emitter      = Emitter(ctx, resolvedConfig)
+        val emitter      = Emitter(ctx, resolvedConfig) {
+            workspaceSettings.mobileSettings.telemetryEnabled
+        }
         val triggerMgr    = TriggerManager()
         val conversionMgr = ConversionManager(
             storage,
             sessionMgr,
             screenMgr,
             emitter,
-            onEventRegistered = triggerMgr::reevaluate
+            onEventRegistered = triggerMgr::reevaluate,
+            settingsProvider = { workspaceSettings }
         )
         val interestMgr   = InterestManager(storage, resolvedConfig)
         val contentMgr    = ContentManager(resolvedConfig)
@@ -358,6 +361,14 @@ object CypienSDK {
     /** Whether the user has opted out of all tracking. */
     val isOptedOut: Boolean
         get() = storage?.prefs?.getString(OPT_OUT_KEY) == "true"
+
+    /** Whether remote telemetry collection and delivery are enabled. */
+    val isTelemetryEnabled: Boolean
+        get() = workspaceSettings.mobileSettings.telemetryEnabled
+
+    /** Whether location work may be performed by host integrations. */
+    val isLocationEnabled: Boolean
+        get() = workspaceSettings.mobileSettings.locationEnabled
 
     /** Stop all tracking immediately. Persists across app restarts. */
     fun optOut() {

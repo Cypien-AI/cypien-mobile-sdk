@@ -8,6 +8,8 @@ import io.cypien.sdk.core.WorkspaceSettingsFetcher
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -134,6 +136,66 @@ class WorkspaceSettingsFetcherTest {
         assertEquals("/products", listing.conditions?.screenEquals)
         assertEquals(listOf("42", "43"), listing.audience?.segmentIds)
     }
+
+    @Test
+    fun validatesVersionedTelemetrySettings() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val fetcher = WorkspaceSettingsFetcher(
+            "66",
+            "https://gateway.cypien.ai",
+            context.getSharedPreferences("workspace-telemetry-${UUID.randomUUID()}", 0)
+        )
+        val settings = fetcher.parseResponse(JSONObject("""
+            {"mobileSettings":{"revision":7,"checksum":"a1bd0e63da966556b84304f16d8d0d9d7306f1fae396da42463bb257dab6fb11","expiresAt":"2099-01-01T00:00:00.000Z","telemetryEnabled":false,"locationEnabled":true,"automaticEvents":{"app_first_open":true,"session_start":true,"app_foreground":true,"app_background":true,"screen_view":true,"sdk_initialized":true}}}
+        """))
+
+        assertFalse(settings.mobileSettings.telemetryEnabled)
+        assertTrue(settings.mobileSettings.locationEnabled)
+        assertTrue(settings.mobileSettings.isAutomaticEventEnabled("first_visit"))
+    }
+
+    @Test
+    fun rejectsPartialTelemetrySettings() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val fetcher = WorkspaceSettingsFetcher(
+            "66",
+            "https://gateway.cypien.ai",
+            context.getSharedPreferences("workspace-telemetry-invalid-${UUID.randomUUID()}", 0)
+        )
+
+        assertThrows(IllegalStateException::class.java) {
+            fetcher.parseResponse(JSONObject("""{"mobileSettings":{"revision":7,"checksum":"bad"}}"""))
+        }
+    }
+
+    @Test
+    fun keepsLastKnownGoodSettingsForStaleOrExpiredRevisions() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = context.getSharedPreferences("workspace-telemetry-revisions-${UUID.randomUUID()}", 0)
+        var raw = telemetryResponse(8)
+        lateinit var fetcher: WorkspaceSettingsFetcher
+        fetcher = WorkspaceSettingsFetcher(
+            "66",
+            "https://gateway.cypien.ai",
+            prefs,
+            endpointLoader = {
+                WorkspaceSettingsFetcher.EndpointResult.Success(
+                    fetcher.parseResponse(JSONObject(raw)), raw
+                )
+            }
+        )
+
+        assertEquals(8, fetcher.fetch()?.mobileSettings?.revision)
+        raw = telemetryResponse(7)
+        assertNull(fetcher.fetch())
+        assertEquals(8, fetcher.cachedSettings()?.mobileSettings?.revision)
+        raw = telemetryResponse(9, "2000-01-01T00:00:00.000Z")
+        assertNull(fetcher.fetch())
+        assertEquals(8, fetcher.cachedSettings()?.mobileSettings?.revision)
+    }
+
+    private fun telemetryResponse(revision: Int, expiresAt: String = "2099-01-01T00:00:00.000Z") =
+        """{"mobileSettings":{"revision":$revision,"checksum":"a1bd0e63da966556b84304f16d8d0d9d7306f1fae396da42463bb257dab6fb11","expiresAt":"$expiresAt","telemetryEnabled":false,"locationEnabled":true,"automaticEvents":{"app_first_open":true,"session_start":true,"app_foreground":true,"app_background":true,"screen_view":true,"sdk_initialized":true}}}"""
 
     private fun settings(space: String) = CypienWorkspaceSettings(
         pageSettings = CypienWorkspacePageSettings(pages = emptyList()),

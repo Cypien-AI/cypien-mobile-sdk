@@ -22,6 +22,9 @@ public struct CypienWorkspaceSettings {
     /// Remote-controlled SDK behavior settings — tunable from dashboard
     public let sdkSettings: CypienSDKSettings
 
+    /// Versioned telemetry controls published by the workspace dashboard.
+    public let mobileSettings: CypienMobileTelemetrySettings
+
     // MARK: - Phase 2: Content & Interest
 
     /// Content slot definitions and description settings
@@ -81,11 +84,13 @@ public struct CypienWorkspaceSettings {
         triggers: [CypienTriggerConfig] = [],
         moduleSettings: [String: Bool] = [:],
         cypienProductUrls: [String] = [],
-        workspaceSpace: String? = nil
+        workspaceSpace: String? = nil,
+        mobileSettings: CypienMobileTelemetrySettings = CypienMobileTelemetrySettings()
     ) {
         self.pageSettings = pageSettings
         self.conversionSettings = conversionSettings
         self.sdkSettings = sdkSettings
+        self.mobileSettings = mobileSettings
         self.contentSettings = contentSettings
         self.interestHierarchy = interestHierarchy
         self.interestDetectRules = interestDetectRules
@@ -109,6 +114,48 @@ public struct CypienWorkspaceSettings {
     /// Check if a feature module is enabled (defaults to false if not specified)
     public func isModuleEnabled(_ module: String) -> Bool {
         moduleSettings[module] ?? false
+    }
+}
+
+/// Versioned remote controls for collection and automatic lifecycle events.
+public struct CypienMobileTelemetrySettings {
+    public let revision: Int
+    public let checksum: String
+    public let expiresAt: Date?
+    public let telemetryEnabled: Bool
+    public let locationEnabled: Bool
+    public let automaticEvents: [String: Bool]
+
+    public init(
+        revision: Int = 0,
+        checksum: String = "",
+        expiresAt: Date? = nil,
+        telemetryEnabled: Bool = true,
+        locationEnabled: Bool = true,
+        automaticEvents: [String: Bool] = Self.defaultAutomaticEvents
+    ) {
+        self.revision = revision
+        self.checksum = checksum
+        self.expiresAt = expiresAt
+        self.telemetryEnabled = telemetryEnabled
+        self.locationEnabled = locationEnabled
+        self.automaticEvents = automaticEvents
+    }
+
+    public static let defaultAutomaticEvents: [String: Bool] = [
+        "app_first_open": true,
+        "session_start": true,
+        "app_foreground": true,
+        "app_background": true,
+        "screen_view": true,
+        "sdk_initialized": true,
+    ]
+
+    public func isAutomaticEventEnabled(_ event: String) -> Bool {
+        if event == "first_visit" {
+            return automaticEvents["app_first_open"] ?? true
+        }
+        return automaticEvents[event] ?? true
     }
 }
 

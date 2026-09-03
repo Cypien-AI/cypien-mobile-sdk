@@ -104,7 +104,13 @@ public final class Cypien {
         let screenMgr = ScreenManager(settingsProvider: { [weak self] in
             self?.workspaceSettings ?? .empty
         })
-        let emitter = Emitter(config: resolvedConfig, storage: storage)
+        let emitter = Emitter(
+            config: resolvedConfig,
+            storage: storage,
+            telemetryEnabled: { [weak self] in
+                self?.workspaceSettings.mobileSettings.telemetryEnabled ?? true
+            }
+        )
         let conversionMgr = ConversionManager(
             storage: storage,
             sessionManager: sessionMgr,
@@ -416,6 +422,12 @@ public final class Cypien {
     public var isOptedOut: Bool {
         optOutDefaults?.bool(forKey: Cypien.optOutKey) ?? false
     }
+
+    /// Whether remote telemetry collection and delivery are enabled.
+    public var isTelemetryEnabled: Bool { workspaceSettings.mobileSettings.telemetryEnabled }
+
+    /// Whether location work may be performed by host integrations.
+    public var isLocationEnabled: Bool { workspaceSettings.mobileSettings.locationEnabled }
 
     /// Stop all tracking and data collection immediately.
     /// Persists across app restarts — call `optIn()` to resume.

@@ -18,6 +18,7 @@ internal final class Emitter {
     private var timer: Timer?
     private let config: CypienConfig
     private let enqueueObserver: (([String: Any]) -> Void)?
+    private let telemetryEnabled: () -> Bool
 
     private lazy var session: URLSession = {
         let cfg = URLSessionConfiguration.default
@@ -30,11 +31,13 @@ internal final class Emitter {
     init(
         config: CypienConfig,
         storage: StorageProvider = StorageProvider(),
-        enqueueObserver: (([String: Any]) -> Void)? = nil
+        enqueueObserver: (([String: Any]) -> Void)? = nil,
+        telemetryEnabled: @escaping () -> Bool = { true }
     ) {
         self.config = config
         self.queue = DurableEventQueue(storage: storage.defaults)
         self.enqueueObserver = enqueueObserver
+        self.telemetryEnabled = telemetryEnabled
         if queue.evictionCount > 0 { log("Evicted \(queue.evictionCount) expired/capacity event(s) while loading") }
     }
 
@@ -63,6 +66,7 @@ internal final class Emitter {
     // MARK: - Enqueue
 
     func enqueue(_ event: [String: Any], tier: Tier) {
+        guard telemetryEnabled() else { return }
         guard let canonical = canonicalEvent(event) else {
             log("Dropped invalid event before persistence")
             return
@@ -75,6 +79,7 @@ internal final class Emitter {
     // MARK: - Tier 1: Immediate
 
     func emitImmediate(events: [[String: Any]]) {
+        guard telemetryEnabled() else { return }
         let canonical = events.compactMap(canonicalEvent)
         let evicted = queue.append(canonical)
         if evicted > 0 { log("Evicted \(evicted) queued event(s)") }
@@ -84,6 +89,10 @@ internal final class Emitter {
     // MARK: - Tier 2/3: Periodic flush
 
     func flushBuffer(completion: (() -> Void)? = nil) {
+        guard telemetryEnabled() else {
+            completion?()
+            return
+        }
         startSend(completion: completion)
     }
 
@@ -106,6 +115,10 @@ internal final class Emitter {
     // MARK: - HTTP Send
 
     private func startSend(completion: (() -> Void)? = nil) {
+        guard telemetryEnabled() else {
+            completion?()
+            return
+        }
         sendLock.lock()
         guard !sendInProgress else {
             sendLock.unlock()

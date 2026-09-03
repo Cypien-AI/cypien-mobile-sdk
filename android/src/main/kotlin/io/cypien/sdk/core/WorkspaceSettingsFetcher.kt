@@ -7,6 +7,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 /**
  * Fetches and caches [CypienWorkspaceSettings] from the Cypien backend.
@@ -27,9 +31,14 @@ internal class WorkspaceSettingsFetcher(
     private val endpointLoader: (suspend (String) -> EndpointResult)? = null
 ) {
     companion object {
-        private const val CACHE_DATA_KEY = "cypien_ws_settings_v3_"
-        private const val CACHE_TTL_KEY  = "cypien_ws_settings_ttl_v3_"
+        private const val CACHE_DATA_KEY = "cypien_ws_settings_v4_"
+        private const val CACHE_TTL_KEY  = "cypien_ws_settings_ttl_v4_"
         private const val CACHE_TTL_MS   = 3600_000L // 1 hour
+        internal const val TELEMETRY_ENABLED_KEY = "cypien_mobile_telemetry_enabled"
+        private val AUTOMATIC_EVENTS = listOf(
+            "app_first_open", "session_start", "app_foreground",
+            "app_background", "screen_view", "sdk_initialized"
+        )
     }
 
     private val cacheDataKey = CACHE_DATA_KEY + workspaceId
@@ -73,7 +82,7 @@ internal class WorkspaceSettingsFetcher(
 
         val cached = cachedSettings()
         val initial = cached ?: CypienWorkspaceSettings.empty
-        if (cached != null && isCacheFresh) {
+        if (cached != null && isCacheFresh && !isExpired(cached)) {
             CypienSDK.log("[WorkspaceSettingsFetcher] Using fresh cached workspace settings")
             return Load(initial, null, installFreshSettings)
         }
@@ -103,13 +112,16 @@ internal class WorkspaceSettingsFetcher(
      * First tries the unified mobile-settings endpoint, then falls back to conversion-settings. */
     suspend fun fetch(): CypienWorkspaceSettings? = withContext(Dispatchers.IO) {
         when (val mobile = loadEndpoint("/script/workspace/mobile-settings")) {
-            is EndpointResult.Success -> return@withContext persist(mobile)
+            is EndpointResult.Success -> {
+                if (!accepts(mobile.settings)) return@withContext null
+                return@withContext persist(mobile)
+            }
             EndpointResult.Unauthorized -> return@withContext null
             EndpointResult.Unavailable -> Unit
         }
 
         when (val fallback = loadEndpoint("/script/workspace/conversion-settings")) {
-            is EndpointResult.Success -> persist(fallback)
+            is EndpointResult.Success -> if (accepts(fallback.settings)) persist(fallback) else null
             EndpointResult.Unauthorized, EndpointResult.Unavailable -> null
         }
     }
@@ -156,8 +168,24 @@ internal class WorkspaceSettingsFetcher(
         prefs.edit()
             .putString(cacheDataKey, result.raw)
             .putLong(cacheTTLKey, now())
+            .putBoolean(TELEMETRY_ENABLED_KEY, result.settings.mobileSettings.telemetryEnabled)
             .apply()
         return result.settings
+    }
+
+    private fun isExpired(settings: CypienWorkspaceSettings): Boolean =
+        settings.mobileSettings.expiresAt?.let { it <= now() } ?: false
+
+    private fun accepts(settings: CypienWorkspaceSettings): Boolean {
+        val incoming = settings.mobileSettings
+        if (incoming.revision == 0) {
+            return (cachedSettings()?.mobileSettings?.revision ?: 0) == 0
+        }
+        if (incoming.expiresAt == null || isExpired(settings)) return false
+        val active = cachedSettings()?.mobileSettings ?: return true
+        if (active.revision == 0) return true
+        if (incoming.revision < active.revision) return false
+        return incoming.revision != active.revision || incoming.checksum == active.checksum
     }
 
     // ── DTO parser — mirrors IScriptConstants (prebuild/interface.ts) ─────────
@@ -169,8 +197,43 @@ internal class WorkspaceSettingsFetcher(
             status.isNotEmpty() -> error("Mobile settings response was not successful")
             else -> response
         }
+        root.optJSONObject("mobileSettings")?.let(::validateMobileSettings)
         return parseDTO(root)
     }
+
+    private fun validateMobileSettings(settings: JSONObject) {
+        val revision = settings.optInt("revision", 0)
+        val checksum = settings.optString("checksum")
+        val expiresAt = settings.optString("expiresAt")
+        if (
+            revision <= 0 || checksum.isEmpty() || parseExpiry(expiresAt) == null ||
+            !settings.has("telemetryEnabled") || settings.get("telemetryEnabled") !is Boolean ||
+            !settings.has("locationEnabled") || settings.get("locationEnabled") !is Boolean
+        ) error("Incomplete mobile telemetry settings")
+        val events = settings.optJSONObject("automaticEvents") ?: error("Incomplete mobile telemetry settings")
+        if (AUTOMATIC_EVENTS.any { !events.has(it) || events.get(it) !is Boolean }) {
+            error("Incomplete mobile telemetry settings")
+        }
+        if (checksum != checksum(settings)) error("Invalid mobile telemetry checksum")
+    }
+
+    private fun checksum(settings: JSONObject): String {
+        val events = settings.getJSONObject("automaticEvents")
+        val canonical = "{\"telemetryEnabled\":${settings.getBoolean("telemetryEnabled")},\"locationEnabled\":${settings.getBoolean("locationEnabled")},\"automaticEvents\":{${AUTOMATIC_EVENTS.joinToString(",") { "\"$it\":${events.getBoolean(it)}" }}}}"
+        return MessageDigest.getInstance("SHA-256")
+            .digest(canonical.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    private fun parseExpiry(value: String): Long? = listOf(
+        "yyyy-MM-dd'T'HH:mm:ss.SSSX",
+        "yyyy-MM-dd'T'HH:mm:ssX"
+    ).asSequence().mapNotNull { pattern ->
+        val position = ParsePosition(0)
+        SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
+            .parse(value, position)
+            ?.takeIf { position.index == value.length }
+    }.firstOrNull()
 
     private fun parseDTO(root: JSONObject): CypienWorkspaceSettings {
         val ps   = root.optJSONObject("pageSettings")
@@ -234,6 +297,19 @@ internal class WorkspaceSettingsFetcher(
         // sdkSettings (remote-controlled behavior)
         val sdk = root.optJSONObject("sdkSettings")
         val sdkSettings = if (sdk != null) parseSdkSettings(sdk) else CypienSDKSettings()
+
+        val mobile = root.optJSONObject("mobileSettings")
+        val mobileSettings = mobile?.let {
+            val events = it.getJSONObject("automaticEvents")
+            CypienMobileTelemetrySettings(
+                revision = it.getInt("revision"),
+                checksum = it.getString("checksum"),
+                expiresAt = parseExpiry(it.getString("expiresAt")),
+                telemetryEnabled = it.getBoolean("telemetryEnabled"),
+                locationEnabled = it.getBoolean("locationEnabled"),
+                automaticEvents = AUTOMATIC_EVENTS.associateWith { event -> events.getBoolean(event) }
+            )
+        } ?: CypienMobileTelemetrySettings()
 
         // ── contentSettings (Phase 2) ────────────────────────────────────────
         val cs2 = root.optJSONObject("contentSettings")
@@ -429,6 +505,7 @@ internal class WorkspaceSettingsFetcher(
                 screens = screens, elements = elements, forms = forms, networkPatterns = networkPatterns
             ),
             sdkSettings = sdkSettings,
+            mobileSettings = mobileSettings,
             contentSettings = mobileContent,
             interestHierarchy = hierarchy,
             interestDetectRules = detectRules,

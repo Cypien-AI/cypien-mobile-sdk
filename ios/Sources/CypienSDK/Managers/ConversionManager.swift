@@ -74,6 +74,9 @@ internal final class ConversionManager {
 
     /// Route an arbitrary event through the 3-tier emit system.
     func track(event: String, parameters: [String: Any]? = nil) {
+        let mobileSettings = settingsProvider().mobileSettings
+        guard mobileSettings.telemetryEnabled,
+              mobileSettings.isAutomaticEventEnabled(event) else { return }
         // Dedup check (thread-safe via serial queue)
         let dedupeKey = "\(event):\(stableHash(parameters))"
         let isDuplicate = dedupeQueue.sync { () -> Bool in

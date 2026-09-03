@@ -10,6 +10,7 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import io.cypien.sdk.core.CypienConfig
+import io.cypien.sdk.core.WorkspaceSettingsFetcher
 import io.cypien.sdk.storage.StorageProvider
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,7 +28,8 @@ internal class Emitter(
     private val ctx: Context,
     private val config: CypienConfig,
     queueOverride: DurableEventQueue? = null,
-    retryAttemptStart: Int = 0
+    retryAttemptStart: Int = 0,
+    private val telemetryEnabled: () -> Boolean = { true }
 ) {
     private val queue = queueOverride ?: DurableEventQueue(StorageProvider(ctx).prefs)
     private val executor = Executors.newSingleThreadScheduledExecutor()
@@ -56,6 +58,7 @@ internal class Emitter(
     }
 
     fun enqueue(event: Map<String, Any>) {
+        if (!telemetryEnabled()) return
         val canonical = canonicalEvent(event, io.cypien.sdk.trackers.DeviceTracker.payloadDict(ctx))
         if (canonical == null) {
             log("Dropped invalid event before persistence")
@@ -67,6 +70,7 @@ internal class Emitter(
     }
 
     fun emitImmediate(events: List<Map<String, Any>>) {
+        if (!telemetryEnabled()) return
         val device = io.cypien.sdk.trackers.DeviceTracker.payloadDict(ctx)
         val canonical = events.mapNotNull { canonicalEvent(it, device) }
         val evicted = queue.append(canonical)
@@ -75,11 +79,13 @@ internal class Emitter(
     }
 
     fun flushBuffer() {
+        if (!telemetryEnabled()) return
         executor.submit { sendQueued() }
     }
 
     /** Enqueues a process-safe worker; the worker reloads this same persisted queue. */
     fun flushBackground() {
+        if (!telemetryEnabled()) return
         if (queue.count == 0) return
         val data = workDataOf(
             EmitWorker.KEY_URL to config.endpointURL.toString(),
@@ -104,6 +110,7 @@ internal class Emitter(
 
     /** Synchronous worker entry point; one call drains batches until a retry is needed. */
     internal fun flushNow(): FlushResult {
+        if (!telemetryEnabled()) return FlushResult.Empty
         var sentAny = false
         while (true) {
             val events = nextBatch() ?: run {
@@ -332,7 +339,11 @@ internal class EmitWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, 
         val emitter = Emitter(
             applicationContext,
             CypienConfig(workspaceId = "background", apiKey = apiKey, endpointURL = URL(url)),
-            retryAttemptStart = attempt
+            retryAttemptStart = attempt,
+            telemetryEnabled = {
+                applicationContext.getSharedPreferences("io.cypien.sdk", Context.MODE_PRIVATE)
+                    .getBoolean(WorkspaceSettingsFetcher.TELEMETRY_ENABLED_KEY, true)
+            }
         )
         return when (val result = emitter.flushNow()) {
             Emitter.FlushResult.Empty, Emitter.FlushResult.Sent -> Result.success()

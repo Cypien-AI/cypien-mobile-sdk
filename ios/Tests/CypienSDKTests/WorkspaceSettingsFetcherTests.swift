@@ -118,4 +118,54 @@ final class WorkspaceSettingsFetcherTests: XCTestCase {
         XCTAssertThrowsError(try WorkspaceSettingsFetcher.decode(data))
     }
 
+    func testVersionedTelemetrySettingsValidateAndExposeControls() throws {
+        let data = Data(#"{"mobileSettings":{"revision":7,"checksum":"a1bd0e63da966556b84304f16d8d0d9d7306f1fae396da42463bb257dab6fb11","expiresAt":"2099-01-01T00:00:00.000Z","telemetryEnabled":false,"locationEnabled":true,"automaticEvents":{"app_first_open":true,"session_start":true,"app_foreground":true,"app_background":true,"screen_view":true,"sdk_initialized":true}}}"#.utf8)
+
+        let settings = try WorkspaceSettingsFetcher.decode(data)
+
+        XCTAssertEqual(settings.mobileSettings.revision, 7)
+        XCTAssertFalse(settings.mobileSettings.telemetryEnabled)
+        XCTAssertTrue(settings.mobileSettings.locationEnabled)
+        XCTAssertTrue(settings.mobileSettings.isAutomaticEventEnabled("app_first_open"))
+        XCTAssertTrue(settings.mobileSettings.isAutomaticEventEnabled("first_visit"))
+    }
+
+    func testPartialTelemetrySettingsAreRejected() {
+        let data = Data(#"{"mobileSettings":{"revision":7,"checksum":"bad"}}"#.utf8)
+        XCTAssertThrowsError(try WorkspaceSettingsFetcher.decode(data))
+    }
+
+    func testStaleOrExpiredRevisionsKeepLastKnownGoodSettings() async throws {
+        let suite = "io.cypien.sdk.workspace-telemetry-revisions.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let activeData = telemetryData(revision: 8)
+        defaults.set(activeData, forKey: WorkspaceSettingsFetcher.cacheDataKey(for: "66"))
+        defaults.set(1_000.0, forKey: WorkspaceSettingsFetcher.cacheTTLKey(for: "66"))
+        var remoteData = telemetryData(revision: 7)
+        var remote = try WorkspaceSettingsFetcher.decode(remoteData)
+        let fetcher = WorkspaceSettingsFetcher(
+            workspaceId: "66",
+            baseURL: URL(string: "https://example.test")!,
+            defaults: defaults,
+            now: { 10_000 },
+            endpointLoader: { _ in .success(remote, remoteData) }
+        )
+
+        let staleResult = await fetcher.fetch()
+        XCTAssertNil(staleResult)
+        XCTAssertEqual(fetcher.cachedSettings()?.mobileSettings.revision, 8)
+
+        remoteData = telemetryData(revision: 9, expiresAt: "2000-01-01T00:00:00.000Z")
+        remote = try WorkspaceSettingsFetcher.decode(remoteData)
+        let expiredResult = await fetcher.fetch()
+        XCTAssertNil(expiredResult)
+        XCTAssertEqual(fetcher.cachedSettings()?.mobileSettings.revision, 8)
+    }
+
+    private func telemetryData(revision: Int, expiresAt: String = "2099-01-01T00:00:00.000Z") -> Data {
+        Data(#"{"mobileSettings":{"revision":\#(revision),"checksum":"a1bd0e63da966556b84304f16d8d0d9d7306f1fae396da42463bb257dab6fb11","expiresAt":"\#(expiresAt)","telemetryEnabled":false,"locationEnabled":true,"automaticEvents":{"app_first_open":true,"session_start":true,"app_foreground":true,"app_background":true,"screen_view":true,"sdk_initialized":true}}}"#.utf8)
+    }
+
 }
