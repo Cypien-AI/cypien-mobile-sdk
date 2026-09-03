@@ -381,6 +381,7 @@ object CypienSDK {
      */
     fun deleteUserData() {
         optOut()
+        emitter?.clearQueue()
         storage?.resetUser()
         storage?.clearSession()
         interestManager?.reset()

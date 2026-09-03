@@ -102,7 +102,7 @@ public final class Cypien {
         let screenMgr = ScreenManager(settingsProvider: { [weak self] in
             self?.workspaceSettings ?? .empty
         })
-        let emitter = Emitter(config: resolvedConfig)
+        let emitter = Emitter(config: resolvedConfig, storage: storage)
         let conversionMgr = ConversionManager(
             storage: storage,
             sessionManager: sessionMgr,
@@ -419,6 +419,7 @@ public final class Cypien {
     /// Also calls `optOut()` to halt further collection.
     public func deleteUserData() {
         optOut()
+        emitter?.clearQueue()
         storage?.resetUser()
         storage?.clearSession()
         interestManager?.reset()

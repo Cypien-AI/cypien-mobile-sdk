@@ -142,6 +142,7 @@ internal class PrefsStorage(context: Context) {
         context.getSharedPreferences("io.cypien.sdk.prefs", Context.MODE_PRIVATE)
 
     fun setString(key: String, value: String) = prefs.edit().putString(key, value).apply()
+    fun setStringAndWait(key: String, value: String) = prefs.edit().putString(key, value).commit()
     fun getString(key: String): String?        = prefs.getString(key, null)
 
     fun setInt(key: String, value: Int)  = prefs.edit().putInt(key, value).apply()
