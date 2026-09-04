@@ -2,6 +2,13 @@ import Foundation
 import UIKit
 import CoreLocation
 
+/// Effective OS-provided location precision. The SDK never upgrades this value.
+public enum CypienLocationPrecision: String {
+    case fine
+    case coarse
+    case unavailable
+}
+
 /// Main entry point for the Cypien Mobile SDK.
 /// All SDK functionality is accessed through the `shared` singleton.
 ///
@@ -436,6 +443,11 @@ public final class Cypien {
             Self.hasLocationAuthorization
     }
 
+    /// Effective OS location precision, respecting the user's reduced-accuracy choice.
+    public var locationPrecision: CypienLocationPrecision {
+        Self.locationPrecision
+    }
+
     /// Pass the host application's tracking consent to the SDK.
     public func setTrackingConsent(_ granted: Bool) {
         trackingConsentGranted = granted
@@ -568,6 +580,14 @@ public final class Cypien {
         @unknown default:
             return false
         }
+    }
+
+    private static var locationPrecision: CypienLocationPrecision {
+        guard hasLocationAuthorization else { return .unavailable }
+        if #available(iOS 14.0, *) {
+            return CLLocationManager().accuracyAuthorization == .reducedAccuracy ? .coarse : .fine
+        }
+        return .fine
     }
 
     internal func log(_ message: String) {

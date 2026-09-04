@@ -33,6 +33,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.net.URL
 
+/** Effective OS-provided location precision. The SDK never upgrades this value. */
+enum class CypienLocationPrecision {
+    FINE,
+    COARSE,
+    UNAVAILABLE
+}
+
 /**
  * Main entry point for the Cypien Android SDK.
  * Android equivalent of iOS `CypienSDK`.
@@ -379,6 +386,14 @@ object CypienSDK {
         get() = isInitialized && isTelemetryEnabled && isLocationEnabled &&
             trackingConsentGranted && locationConsentGranted && hasLocationPermission()
 
+    /** Effective OS location precision, respecting the user's approximate choice. */
+    val locationPrecision: CypienLocationPrecision
+        get() = when {
+            hasFineLocationPermission() -> CypienLocationPrecision.FINE
+            hasCoarseLocationPermission() -> CypienLocationPrecision.COARSE
+            else -> CypienLocationPrecision.UNAVAILABLE
+        }
+
     /** Pass the host application's tracking consent to the SDK. */
     fun setTrackingConsent(granted: Boolean) {
         trackingConsentGranted = granted
@@ -484,12 +499,20 @@ object CypienSDK {
     }
 
     private fun hasLocationPermission(): Boolean {
+        return hasCoarseLocationPermission() || hasFineLocationPermission()
+    }
+
+    private fun hasCoarseLocationPermission(): Boolean = hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+
+    private fun hasFineLocationPermission(): Boolean = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+
+    private fun hasPermission(permission: String): Boolean {
         val app = application ?: return false
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
-        return app.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED ||
-            app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            app.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+        } else {
+            app.packageManager.checkPermission(permission, app.packageName) == PackageManager.PERMISSION_GRANTED
+        }
     }
 
     internal fun log(msg: String) {

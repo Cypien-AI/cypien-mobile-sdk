@@ -1,6 +1,7 @@
 package io.cypien.sdk
 
 import androidx.test.core.app.ApplicationProvider
+import io.cypien.sdk.core.CypienLocationPrecision
 import io.cypien.sdk.core.CypienSDK
 import io.cypien.sdk.managers.SessionManager
 import io.cypien.sdk.storage.StorageProvider
@@ -56,5 +57,10 @@ class LifecycleEventsTest {
 
         CypienSDK.setTrackingConsent(false)
         CypienSDK.setLocationConsent(false)
+    }
+
+    @Test
+    fun locationPrecisionIsUnavailableWithoutAnOSPermission() {
+        assertTrue(CypienSDK.locationPrecision == CypienLocationPrecision.UNAVAILABLE)
     }
 }

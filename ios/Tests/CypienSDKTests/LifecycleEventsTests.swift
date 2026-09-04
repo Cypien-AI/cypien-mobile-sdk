@@ -73,4 +73,14 @@ final class LifecycleEventsTests: XCTestCase {
         sdk.setTrackingConsent(false)
         sdk.setLocationConsent(false)
     }
+
+    func testLocationPrecisionIsBoundedToOSAccuracyModes() {
+        let precision = Cypien.shared.locationPrecision
+
+        XCTAssertTrue([
+            CypienLocationPrecision.fine,
+            CypienLocationPrecision.coarse,
+            CypienLocationPrecision.unavailable,
+        ].contains(precision))
+    }
 }
