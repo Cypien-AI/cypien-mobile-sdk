@@ -33,6 +33,7 @@ internal final class CypienLocationController {
     private let locationEnabled: () -> Bool
     private let authorizationGranted: () -> Bool
     private let precisionProvider: () -> CypienLocationPrecision
+    private let onAuthorizationChanged: () -> Void
     private var generation = 0
     private var requestInFlight = false
 
@@ -45,7 +46,8 @@ internal final class CypienLocationController {
         telemetryEnabled: @escaping () -> Bool,
         locationEnabled: @escaping () -> Bool,
         authorizationGranted: @escaping () -> Bool = { CypienLocationAuthorization.isGranted },
-        precisionProvider: @escaping () -> CypienLocationPrecision = { CypienLocationAuthorization.precision }
+        precisionProvider: @escaping () -> CypienLocationPrecision = { CypienLocationAuthorization.precision },
+        onAuthorizationChanged: @escaping () -> Void = {}
     ) {
         self.provider = provider
         self.policy = policy
@@ -53,7 +55,12 @@ internal final class CypienLocationController {
         self.locationEnabled = locationEnabled
         self.authorizationGranted = authorizationGranted
         self.precisionProvider = precisionProvider
-        provider.authorizationDidChange = { [weak self] in self?.reconcile() }
+        self.onAuthorizationChanged = onAuthorizationChanged
+        provider.authorizationDidChange = { [weak self] in
+            guard let self else { return }
+            self.reconcile()
+            self.onAuthorizationChanged()
+        }
     }
 
     var canUseLocation: Bool {
@@ -141,9 +148,12 @@ internal enum CypienTelemetryPolicy {
         settingsResolved: Bool,
         optedOut: Bool,
         remoteEnabled: Bool,
-        trackingConsentGranted: Bool
+        trackingConsentGranted: Bool,
+        locationPermissionGranted: Bool = true,
+        requireLocationPermissionForTracking: Bool = false
     ) -> Bool {
-        initialized && settingsResolved && !optedOut && remoteEnabled && trackingConsentGranted
+        initialized && settingsResolved && !optedOut && remoteEnabled && trackingConsentGranted &&
+            (!requireLocationPermissionForTracking || locationPermissionGranted)
     }
 }
 

@@ -11,6 +11,7 @@ public enum CypienBridgeCodec {
         let debugMode = map["debugMode"] as? Bool ?? false
         let emitInterval = (map["emitInterval"] as? NSNumber)?.doubleValue ?? 15
         let autoInterceptNetwork = map["autoInterceptNetwork"] as? Bool ?? false
+        let requireLocationPermissionForTracking = map["requireLocationPermissionForTracking"] as? Bool ?? false
 
         guard let endpoint = map["endpointURL"] else {
             return CypienConfig(
@@ -19,7 +20,8 @@ public enum CypienBridgeCodec {
                 workspaceSettings: settings,
                 debugMode: debugMode,
                 emitInterval: emitInterval,
-                autoInterceptNetwork: autoInterceptNetwork
+                autoInterceptNetwork: autoInterceptNetwork,
+                requireLocationPermissionForTracking: requireLocationPermissionForTracking
             )
         }
         guard let endpoint = endpoint as? String,
@@ -34,7 +36,8 @@ public enum CypienBridgeCodec {
             workspaceSettings: settings,
             debugMode: debugMode,
             emitInterval: emitInterval,
-            autoInterceptNetwork: autoInterceptNetwork
+            autoInterceptNetwork: autoInterceptNetwork,
+            requireLocationPermissionForTracking: requireLocationPermissionForTracking
         )
     }
 

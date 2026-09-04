@@ -17,6 +17,19 @@ class CypienLocationControllerTest {
     fun telemetryPolicyRequiresTrackingConsent() {
         assertTrue(CypienTelemetryPolicy.allows(true, true, false, true, true))
         assertFalse(CypienTelemetryPolicy.allows(true, true, false, true, false))
+        assertFalse(
+            CypienTelemetryPolicy.allows(
+                true, true, false, true, true,
+                locationPermissionGranted = false,
+                requireLocationPermissionForTracking = true
+            )
+        )
+        assertTrue(
+            CypienTelemetryPolicy.allows(
+                true, true, false, true, true,
+                locationPermissionGranted = false
+            )
+        )
     }
 
     @Test
@@ -81,6 +94,30 @@ class CypienLocationControllerTest {
 
         provider.complete(snapshot())
         controller.setLocationConsent(true)
+        assertNull(controller.currentSnapshot())
+    }
+
+    @Test
+    fun osAuthorizationRevocationCancelsAndClearsLocation() {
+        val provider = FakeLocationProvider()
+        var authorized = true
+        val controller = CypienLocationController(
+            provider = provider,
+            telemetryEnabled = { true },
+            locationEnabled = { true },
+            authorizationGranted = { authorized },
+            precisionProvider = { CypienLocationPrecision.FINE }
+        )
+        controller.setTrackingConsent(true)
+        controller.setLocationConsent(true)
+        controller.captureForegroundSnapshot()
+
+        authorized = false
+        controller.reconcile()
+        assertTrue(provider.cancelCount >= 1)
+
+        provider.complete(snapshot())
+        authorized = true
         assertNull(controller.currentSnapshot())
     }
 

@@ -14,7 +14,9 @@ object CypienBridgeCodec {
                 workspaceSettings = dictionary(map["workspaceSettings"])?.let(::workspaceSettings),
                 debugMode = map["debugMode"] as? Boolean ?: false,
                 emitInterval = (map["emitInterval"] as? Number)?.toLong() ?: 15L,
-                autoInterceptNetwork = map["autoInterceptNetwork"] as? Boolean ?: false
+                autoInterceptNetwork = map["autoInterceptNetwork"] as? Boolean ?: false,
+                requireLocationPermissionForTracking =
+                    map["requireLocationPermissionForTracking"] as? Boolean ?: false
             )
             val endpoint = map["endpointURL"] ?: return@runCatching common
             val endpointURL = URL(endpoint as? String ?: return null)

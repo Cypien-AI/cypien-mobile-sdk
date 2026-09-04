@@ -63,7 +63,10 @@ data class CypienConfig(
     val emitInterval: Long = 15L,
 
     /** Enable network request interception. Default: false */
-    val autoInterceptNetwork: Boolean = false
+    val autoInterceptNetwork: Boolean = false,
+
+    /** Require OS location permission before any telemetry starts. Default: false */
+    val requireLocationPermissionForTracking: Boolean = false
 ) {
     /** Backwards-compatible constructor with explicit endpointURL (String). */
     constructor(
@@ -73,7 +76,8 @@ data class CypienConfig(
         workspaceSettings: CypienWorkspaceSettings? = null,
         debugMode: Boolean = false,
         emitInterval: Long = 15L,
-        autoInterceptNetwork: Boolean = false
+        autoInterceptNetwork: Boolean = false,
+        requireLocationPermissionForTracking: Boolean = false
     ) : this(
         workspaceId = workspaceId,
         apiKey = apiKey,
@@ -82,7 +86,8 @@ data class CypienConfig(
         workspaceSettings = workspaceSettings,
         debugMode = debugMode,
         emitInterval = emitInterval,
-        autoInterceptNetwork = autoInterceptNetwork
+        autoInterceptNetwork = autoInterceptNetwork,
+        requireLocationPermissionForTracking = requireLocationPermissionForTracking
     )
 
     /** Returns a copy with the given settings applied (used internally after remote fetch). */

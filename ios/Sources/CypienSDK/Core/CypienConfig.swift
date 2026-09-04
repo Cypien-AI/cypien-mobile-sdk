@@ -87,6 +87,9 @@ public struct CypienConfig {
     /// Enable automatic network request interception. Default: false
     public var autoInterceptNetwork: Bool
 
+    /// Require OS location permission before any telemetry starts. Default: false
+    public var requireLocationPermissionForTracking: Bool
+
     /// Optional separate base URL for workspace settings (mobile-settings endpoint).
     /// When set, the SDK fetches WorkspaceSettings from this URL instead of deriving
     /// it from endpointURL. Useful when the settings API is on a different host
@@ -107,7 +110,8 @@ public struct CypienConfig {
         debugMode: Bool = false,
         emitInterval: TimeInterval = 15.0,
         autoInterceptNetwork: Bool = false,
-        workspaceBaseURL: URL? = nil
+        workspaceBaseURL: URL? = nil,
+        requireLocationPermissionForTracking: Bool = false
     ) {
         self.workspaceId = workspaceId
         self.apiKey = apiKey
@@ -118,6 +122,7 @@ public struct CypienConfig {
         self.emitInterval = emitInterval
         self.autoInterceptNetwork = autoInterceptNetwork
         self.workspaceBaseURL = workspaceBaseURL
+        self.requireLocationPermissionForTracking = requireLocationPermissionForTracking
     }
 
     /// Initialize with explicit endpoint URL (backwards compatible).
@@ -129,7 +134,8 @@ public struct CypienConfig {
         debugMode: Bool = false,
         emitInterval: TimeInterval = 15.0,
         autoInterceptNetwork: Bool = false,
-        workspaceBaseURL: URL? = nil
+        workspaceBaseURL: URL? = nil,
+        requireLocationPermissionForTracking: Bool = false
     ) {
         self.workspaceId = workspaceId
         self.apiKey = apiKey
@@ -140,6 +146,7 @@ public struct CypienConfig {
         self.emitInterval = emitInterval
         self.autoInterceptNetwork = autoInterceptNetwork
         self.workspaceBaseURL = workspaceBaseURL
+        self.requireLocationPermissionForTracking = requireLocationPermissionForTracking
     }
 
     /// Returns a copy with the given settings applied (used internally after remote fetch).
@@ -152,7 +159,8 @@ public struct CypienConfig {
             debugMode: debugMode,
             emitInterval: emitInterval,
             autoInterceptNetwork: autoInterceptNetwork,
-            workspaceBaseURL: workspaceBaseURL
+            workspaceBaseURL: workspaceBaseURL,
+            requireLocationPermissionForTracking: requireLocationPermissionForTracking
         )
         return config
     }

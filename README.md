@@ -903,7 +903,7 @@ CypienSDK.debug.forceEmit()
 
 ## Privacy / GDPR
 
-Tracking is fail-closed: after initialization, pass the host application's current consent before telemetry starts. Location additionally requires location consent and an OS-granted location permission; the SDK never requests that permission.
+Tracking is fail-closed: after initialization, pass the host application's current consent before telemetry starts. Location additionally requires location consent and an OS-granted location permission; the SDK never requests that permission. Set `requireLocationPermissionForTracking: true` in `CypienConfig` when OS location permission must also gate all telemetry; revocation stops new collection and clears active location state.
 
 ```swift
 // iOS

@@ -17,6 +17,23 @@ final class CypienLocationControllerTests: XCTestCase {
             remoteEnabled: true,
             trackingConsentGranted: false
         ))
+        XCTAssertFalse(CypienTelemetryPolicy.allows(
+            initialized: true,
+            settingsResolved: true,
+            optedOut: false,
+            remoteEnabled: true,
+            trackingConsentGranted: true,
+            locationPermissionGranted: false,
+            requireLocationPermissionForTracking: true
+        ))
+        XCTAssertTrue(CypienTelemetryPolicy.allows(
+            initialized: true,
+            settingsResolved: true,
+            optedOut: false,
+            remoteEnabled: true,
+            trackingConsentGranted: true,
+            locationPermissionGranted: false
+        ))
     }
 
     func testRequiresEveryGateAndPreservesReducedPrecision() {
@@ -78,6 +95,29 @@ final class CypienLocationControllerTests: XCTestCase {
 
         provider.complete(snapshot())
         controller.setLocationConsent(true)
+        XCTAssertNil(controller.currentSnapshot())
+    }
+
+    func testOSAuthorizationRevocationCancelsAndClearsLocation() {
+        let provider = FakeLocationProvider()
+        var authorized = true
+        let controller = CypienLocationController(
+            provider: provider,
+            telemetryEnabled: { true },
+            locationEnabled: { true },
+            authorizationGranted: { authorized },
+            precisionProvider: { .fine }
+        )
+        controller.setTrackingConsent(true)
+        controller.setLocationConsent(true)
+        controller.captureForegroundSnapshot()
+
+        authorized = false
+        provider.authorizationDidChange?()
+        XCTAssertGreaterThanOrEqual(provider.cancelCount, 1)
+
+        provider.complete(snapshot())
+        authorized = true
         XCTAssertNil(controller.currentSnapshot())
     }
 

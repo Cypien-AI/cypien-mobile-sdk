@@ -49,7 +49,8 @@ public final class Cypien {
     internal lazy var locationController = CypienLocationController(
         provider: CypienLocationProvider(),
         telemetryEnabled: { [weak self] in self?.isTelemetryEnabled ?? false },
-        locationEnabled: { [weak self] in self?.workspaceSettings.mobileSettings.locationEnabled ?? false }
+        locationEnabled: { [weak self] in self?.workspaceSettings.mobileSettings.locationEnabled ?? false },
+        onAuthorizationChanged: { [weak self] in self?.applyTelemetryState() }
     )
 
     /// Deep link URL stored when it arrives before workspace settings are fetched.
@@ -391,6 +392,8 @@ public final class Cypien {
     /// Call when app enters foreground.
     public func applicationDidBecomeActive() {
         guard isInitialized else { return }
+        locationController.reconcile()
+        if config?.requireLocationPermissionForTracking == true { applyTelemetryState() }
         guard sessionManager?.applicationDidBecomeActive() == true else { return }
         conversionManager?.track(event: "app_foreground")
         if isTelemetryEnabled { emitter?.startPeriodicEmit() }
@@ -428,7 +431,9 @@ public final class Cypien {
             settingsResolved: telemetrySettingsResolved,
             optedOut: isOptedOut,
             remoteEnabled: workspaceSettings.mobileSettings.telemetryEnabled,
-            trackingConsentGranted: locationController.trackingConsentGranted
+            trackingConsentGranted: locationController.trackingConsentGranted,
+            locationPermissionGranted: CypienLocationAuthorization.isGranted,
+            requireLocationPermissionForTracking: config?.requireLocationPermissionForTracking == true
         )
     }
 

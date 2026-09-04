@@ -348,6 +348,8 @@ object CypienSDK {
 
     internal fun onForeground() {
         if (!isInitialized) return
+        locationController.reconcile()
+        if (config?.requireLocationPermissionForTracking == true) applyTelemetryState()
         if (sessionManager?.onForeground() != true) return
         conversionManager?.track("app_foreground")
         if (isTelemetryEnabled) emitter?.startPeriodicEmit()
@@ -381,7 +383,9 @@ object CypienSDK {
             settingsResolved = telemetrySettingsResolved,
             optedOut = isOptedOut,
             remoteEnabled = workspaceSettings.mobileSettings.telemetryEnabled,
-            trackingConsentGranted = locationController.trackingConsentGranted
+            trackingConsentGranted = locationController.trackingConsentGranted,
+            locationPermissionGranted = CypienLocationAuthorization.isGranted(application),
+            requireLocationPermissionForTracking = config?.requireLocationPermissionForTracking == true
         )
 
     /** Whether location work may be performed by host integrations. */
@@ -529,8 +533,11 @@ internal object CypienTelemetryPolicy {
         settingsResolved: Boolean,
         optedOut: Boolean,
         remoteEnabled: Boolean,
-        trackingConsentGranted: Boolean
-    ) = initialized && settingsResolved && !optedOut && remoteEnabled && trackingConsentGranted
+        trackingConsentGranted: Boolean,
+        locationPermissionGranted: Boolean = true,
+        requireLocationPermissionForTracking: Boolean = false
+    ) = initialized && settingsResolved && !optedOut && remoteEnabled && trackingConsentGranted &&
+        (!requireLocationPermissionForTracking || locationPermissionGranted)
 }
 
 // MARK: - Content API
