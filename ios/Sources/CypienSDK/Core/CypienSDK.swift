@@ -56,6 +56,7 @@ public final class Cypien {
     private var startupEventsSent = false
     private var trackingConsentGranted = false
     private var locationConsentGranted = false
+    private var locationProvider: CypienLocationProvider?
 
     /// Deep link URL stored when it arrives before workspace settings are fetched.
     /// Re-evaluated once overrides are available.
@@ -156,6 +157,7 @@ public final class Cypien {
         self.dynamicContentManager = dynContentMgr
         self.triggerManager = triggerMgr
         self.emitter = emitter
+        self.locationProvider = CypienLocationProvider()
 
         let runtime = RuntimeCoordinator(
             screenManager: screenMgr,
@@ -400,6 +402,7 @@ public final class Cypien {
         guard sessionManager?.applicationDidBecomeActive() == true else { return }
         conversionManager?.track(event: "app_foreground")
         if isTelemetryEnabled { emitter?.startPeriodicEmit() }
+        captureForegroundLocation()
     }
 
     /// Call when app enters background — flushes the emit buffer.
@@ -448,6 +451,13 @@ public final class Cypien {
         Self.locationPrecision
     }
 
+    /// Most recent valid foreground snapshot. It is available only while the
+    /// location consent and OS authorization gates remain active.
+    public var locationSnapshot: CypienLocationSnapshot? {
+        guard canUseLocation else { return nil }
+        return locationProvider?.currentSnapshot(maxAge: Self.locationCacheTTL)
+    }
+
     /// Pass the host application's tracking consent to the SDK.
     public func setTrackingConsent(_ granted: Bool) {
         trackingConsentGranted = granted
@@ -463,6 +473,7 @@ public final class Cypien {
     public func optOut() {
         trackingConsentGranted = false
         locationConsentGranted = false
+        locationProvider?.clearCachedSnapshot()
         optOutDefaults?.set(true, forKey: Cypien.optOutKey)
         applyTelemetryState()
         log("User opted out — tracking stopped.")
@@ -588,6 +599,29 @@ public final class Cypien {
             return CLLocationManager().accuracyAuthorization == .reducedAccuracy ? .coarse : .fine
         }
         return .fine
+    }
+
+    private static let locationCacheTTL: TimeInterval = 15 * 60
+
+    private func captureForegroundLocation() {
+        guard canUseLocation else {
+            locationProvider?.clearCachedSnapshot()
+            return
+        }
+        let precision = locationPrecision
+        guard precision != .unavailable else {
+            locationProvider?.clearCachedSnapshot()
+            return
+        }
+        locationProvider?.captureForegroundSnapshot(
+            precision: precision,
+            maxAge: Self.locationCacheTTL
+        ) { [weak self] _ in
+            guard let self, self.canUseLocation else {
+                self?.locationProvider?.clearCachedSnapshot()
+                return
+            }
+        }
     }
 
     internal func log(_ message: String) {

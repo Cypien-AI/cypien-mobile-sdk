@@ -83,6 +83,7 @@ object CypienSDK {
     private var startupEventsSent = false
     @Volatile private var trackingConsentGranted = false
     @Volatile private var locationConsentGranted = false
+    @Volatile private var locationProvider: CypienLocationProvider? = null
 
     /** Deep link stored until workspace override rules are available. */
     private var pendingDeepLink: Uri? = null
@@ -164,6 +165,7 @@ object CypienSDK {
         this.dynamicContentManager = dynContentMgr
         this.triggerManager        = triggerMgr
         this.emitter               = emitter
+        this.locationProvider      = CypienLocationProvider(ctx)
 
         val runtime = RuntimeCoordinator(
             scope = sdkScope,
@@ -353,6 +355,7 @@ object CypienSDK {
         if (sessionManager?.onForeground() != true) return
         conversionManager?.track("app_foreground")
         if (isTelemetryEnabled) emitter?.startPeriodicEmit()
+        captureForegroundLocation()
         log("App foreground")
     }
 
@@ -367,6 +370,7 @@ object CypienSDK {
     // MARK: - GDPR / Privacy
 
     private const val OPT_OUT_KEY = "cypien_opted_out"
+    private const val LOCATION_CACHE_TTL_MS = 15 * 60 * 1000L
 
     /** Whether the user has opted out of all tracking. */
     val isOptedOut: Boolean
@@ -394,6 +398,14 @@ object CypienSDK {
             else -> CypienLocationPrecision.UNAVAILABLE
         }
 
+    /** Most recent valid foreground snapshot while consent and OS permission are active. */
+    val locationSnapshot: CypienLocationSnapshot?
+        get() = if (canUseLocation) {
+            locationProvider?.currentSnapshot(maxAgeMillis = LOCATION_CACHE_TTL_MS)
+        } else {
+            null
+        }
+
     /** Pass the host application's tracking consent to the SDK. */
     fun setTrackingConsent(granted: Boolean) {
         trackingConsentGranted = granted
@@ -408,6 +420,7 @@ object CypienSDK {
     fun optOut() {
         trackingConsentGranted = false
         locationConsentGranted = false
+        locationProvider?.clearCachedSnapshot()
         storage?.prefs?.setString(OPT_OUT_KEY, "true")
         applyTelemetryState()
         log("User opted out — tracking stopped.")
@@ -512,6 +525,22 @@ object CypienSDK {
             app.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
         } else {
             app.packageManager.checkPermission(permission, app.packageName) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun captureForegroundLocation() {
+        val provider = locationProvider ?: return
+        if (!canUseLocation) {
+            provider.clearCachedSnapshot()
+            return
+        }
+        val precision = locationPrecision
+        if (precision == CypienLocationPrecision.UNAVAILABLE) {
+            provider.clearCachedSnapshot()
+            return
+        }
+        provider.captureForegroundSnapshot(precision, LOCATION_CACHE_TTL_MS) {
+            if (!canUseLocation) provider.clearCachedSnapshot()
         }
     }
 

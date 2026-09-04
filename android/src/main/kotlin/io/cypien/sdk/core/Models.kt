@@ -1,5 +1,23 @@
 package io.cypien.sdk.core
 
+/** A foreground location snapshot retained in memory and never emitted automatically. */
+data class CypienLocationSnapshot(
+    val latitude: Double,
+    val longitude: Double,
+    val accuracyMeters: Double,
+    val capturedAt: Long,
+    val precision: CypienLocationPrecision
+) {
+    internal fun isValid(now: Long, maxAgeMillis: Long): Boolean {
+        val age = now - capturedAt
+        return latitude.isFinite() && latitude in -90.0..90.0 &&
+            longitude.isFinite() && longitude in -180.0..180.0 &&
+            accuracyMeters.isFinite() && accuracyMeters >= 0.0 &&
+            precision != CypienLocationPrecision.UNAVAILABLE &&
+            maxAgeMillis >= 0 && age in 0..maxAgeMillis
+    }
+}
+
 // ── Screen Track ──────────────────────────────────────────────────────────────
 
 data class CypienScreenTrack(

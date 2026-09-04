@@ -2,6 +2,7 @@ package io.cypien.sdk
 
 import androidx.test.core.app.ApplicationProvider
 import io.cypien.sdk.core.CypienLocationPrecision
+import io.cypien.sdk.core.CypienLocationSnapshot
 import io.cypien.sdk.core.CypienSDK
 import io.cypien.sdk.managers.SessionManager
 import io.cypien.sdk.storage.StorageProvider
@@ -62,5 +63,20 @@ class LifecycleEventsTest {
     @Test
     fun locationPrecisionIsUnavailableWithoutAnOSPermission() {
         assertTrue(CypienSDK.locationPrecision == CypienLocationPrecision.UNAVAILABLE)
+    }
+
+    @Test
+    fun locationSnapshotCacheRequiresValidAndFreshSnapshot() {
+        val now = 1_000_000L
+        val snapshot = CypienLocationSnapshot(
+            latitude = 41.0082,
+            longitude = 28.9784,
+            accuracyMeters = 80.0,
+            capturedAt = now - 60_000L,
+            precision = CypienLocationPrecision.COARSE
+        )
+
+        assertTrue(snapshot.isValid(now, 900_000L))
+        assertFalse(snapshot.isValid(now, 30_000L))
     }
 }

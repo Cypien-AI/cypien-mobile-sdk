@@ -83,4 +83,18 @@ final class LifecycleEventsTests: XCTestCase {
             CypienLocationPrecision.unavailable,
         ].contains(precision))
     }
+
+    func testLocationSnapshotCacheRequiresValidAndFreshSnapshot() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let snapshot = CypienLocationSnapshot(
+            latitude: 41.0082,
+            longitude: 28.9784,
+            accuracyMeters: 80,
+            capturedAt: now.addingTimeInterval(-60),
+            precision: .coarse
+        )
+
+        XCTAssertTrue(snapshot.isValid(at: now, maxAge: 900))
+        XCTAssertFalse(snapshot.isValid(at: now, maxAge: 30))
+    }
 }
