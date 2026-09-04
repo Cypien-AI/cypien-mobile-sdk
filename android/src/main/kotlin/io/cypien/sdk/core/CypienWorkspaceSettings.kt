@@ -27,7 +27,9 @@ data class CypienWorkspaceSettings(
     /** Workspace space identifier from backend (used by description endpoint resolution) */
     val workspaceSpace: String? = null,
     /** Versioned telemetry controls published by the workspace dashboard. */
-    val mobileSettings: CypienMobileTelemetrySettings = CypienMobileTelemetrySettings()
+    val mobileSettings: CypienMobileTelemetrySettings = CypienMobileTelemetrySettings(),
+    /** Geo-zones published by the workspace dashboard for location context. */
+    val geoZones: List<CypienGeoZone> = emptyList()
 ) {
     companion object {
         /** Empty settings — used as initial value while remote fetch is in flight. */
@@ -40,6 +42,19 @@ data class CypienWorkspaceSettings(
     /** Check if a feature module is enabled (defaults to false if not specified) */
     fun isModuleEnabled(module: String): Boolean = moduleSettings[module] ?: false
 }
+
+/** A geo-zone delivered by remote workspace settings. */
+data class CypienGeoZone(
+    val zoneId: String,
+    val name: String,
+    val type: String,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val radiusMeters: Double? = null,
+    val priority: Int = 0,
+    val triggers: List<String> = emptyList(),
+    val enabled: Boolean = true
+)
 
 /** Versioned remote controls for collection and automatic lifecycle events. */
 data class CypienMobileTelemetrySettings(

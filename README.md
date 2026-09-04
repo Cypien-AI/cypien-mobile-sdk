@@ -936,7 +936,7 @@ deleteUserData()
 
 ```
 1. SDK Init
-   └─ Fetches workspace settings: trigger rules, content slots, interest hierarchy
+   └─ Fetches workspace settings: trigger rules, content slots, interest hierarchy, geo-zones
 
 2. Behavioral Data Collection
    └─ trackScreen(), commerce.viewItem(), addToCart(), trackSearch() ...
@@ -1012,6 +1012,11 @@ CypienConfig(
 | `optOut()` | Stop all tracking |
 | `optIn()` | Resume tracking |
 | `deleteUserData()` | Erase all user data |
+
+Dashboard geo-zones are available after settings fetch through
+`Cypien.shared.workspaceSettings.geoZones` (iOS) or
+`CypienSDK.workspaceSettings.geoZones` (Android). Ticket 12 delivers the
+remote configuration; native geofence behavior is handled separately.
 
 ### Commerce (`commerce`)
 

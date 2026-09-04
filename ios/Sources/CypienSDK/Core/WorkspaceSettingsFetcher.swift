@@ -340,6 +340,30 @@ private struct WorkspaceSettingsDTO: Decodable {
         let automaticEvents: [String: Bool]
     }
 
+    struct GeoZoneDTO: Decodable {
+        let zoneId: String
+        let name: String
+        let type: String
+        let latitude: Double?
+        let longitude: Double?
+        let radiusMeters: Double?
+        let priority: Int?
+        let triggers: [String]?
+        let enabled: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case zoneId = "zone_id"
+            case name
+            case type
+            case latitude
+            case longitude
+            case radiusMeters = "radius_m"
+            case priority
+            case triggers
+            case enabled
+        }
+    }
+
     struct PageSettings: Decodable {
         let excludePaths: String?
         let pages: [PageRule]?
@@ -541,6 +565,8 @@ private struct WorkspaceSettingsDTO: Decodable {
     let cypienProductUrls:    [String]?
     let productUrls:          [String]?
     let mobileSettings:       MobileTelemetrySettingsDTO?
+    let geoZones:             [GeoZoneDTO]?
+    let zones:                [GeoZoneDTO]?
 
     func toSettings() -> CypienWorkspaceSettings {
         // ── pageSettings ──────────────────────────────────────────────────────
@@ -697,6 +723,21 @@ private struct WorkspaceSettingsDTO: Decodable {
             )
         } ?? CypienMobileTelemetrySettings()
 
+        let remoteGeoZones = (geoZones ?? zones ?? []).compactMap { zone -> CypienGeoZone? in
+            guard !zone.zoneId.isEmpty, !zone.name.isEmpty, !zone.type.isEmpty else { return nil }
+            return CypienGeoZone(
+                zoneId: zone.zoneId,
+                name: zone.name,
+                type: zone.type,
+                latitude: zone.latitude,
+                longitude: zone.longitude,
+                radiusMeters: zone.radiusMeters,
+                priority: zone.priority ?? 0,
+                triggers: zone.triggers ?? [],
+                enabled: zone.enabled ?? true
+            )
+        }
+
         return CypienWorkspaceSettings(
             pageSettings: CypienWorkspacePageSettings(excludePaths: excludeList, pages: pages),
             conversionSettings: CypienWorkspaceConversionSettings(
@@ -714,7 +755,8 @@ private struct WorkspaceSettingsDTO: Decodable {
             moduleSettings: moduleSettings ?? [:],
             cypienProductUrls: cypienProductUrls ?? productUrls ?? [],
             workspaceSpace: space ?? workspaceSpace,
-            mobileSettings: mobileTelemetry
+            mobileSettings: mobileTelemetry,
+            geoZones: remoteGeoZones
         )
     }
 }

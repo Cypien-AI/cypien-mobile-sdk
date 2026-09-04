@@ -105,6 +105,22 @@ final class WorkspaceSettingsFetcherTests: XCTestCase {
         )
     }
 
+    func testRemoteGeoZonesDecodeFromDashboardSettings() throws {
+        let data = Data(#"{"geoZones":[{"zone_id":"IST_AIRPORT","name":"İstanbul Havalimanı","type":"circle","latitude":41.2753,"longitude":28.7519,"radius_m":500,"priority":100,"triggers":["enter","exit","dwell"],"enabled":true}]}"#.utf8)
+
+        let zone = try XCTUnwrap(WorkspaceSettingsFetcher.decode(data).geoZones.first)
+
+        XCTAssertEqual(zone.zoneId, "IST_AIRPORT")
+        XCTAssertEqual(zone.name, "İstanbul Havalimanı")
+        XCTAssertEqual(zone.type, "circle")
+        XCTAssertEqual(zone.latitude, 41.2753)
+        XCTAssertEqual(zone.longitude, 28.7519)
+        XCTAssertEqual(zone.radiusMeters, 500)
+        XCTAssertEqual(zone.priority, 100)
+        XCTAssertEqual(zone.triggers, ["enter", "exit", "dwell"])
+        XCTAssertTrue(zone.enabled)
+    }
+
     func testProductionContentUsesGateway() {
         XCTAssertEqual(
             ContentManager.contentBaseURL(for: CypienConfig(workspaceId: "66")).host,

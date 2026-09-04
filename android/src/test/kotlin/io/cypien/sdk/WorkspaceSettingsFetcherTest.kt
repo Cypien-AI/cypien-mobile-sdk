@@ -138,6 +138,32 @@ class WorkspaceSettingsFetcherTest {
     }
 
     @Test
+    fun parsesRemoteGeoZones() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val fetcher = WorkspaceSettingsFetcher(
+            "66",
+            "https://gateway.cypien.ai",
+            context.getSharedPreferences("workspace-geo-zones-${UUID.randomUUID()}", 0)
+        )
+        val settings = fetcher.parseResponse(JSONObject("""
+            {"geoZones":[{"zone_id":"IST_AIRPORT","name":"İstanbul Havalimanı","type":"circle",
+              "latitude":41.2753,"longitude":28.7519,"radius_m":500,"priority":100,
+              "triggers":["enter","exit","dwell"],"enabled":true}]}
+        """))
+
+        val zone = settings.geoZones.single()
+        assertEquals("IST_AIRPORT", zone.zoneId)
+        assertEquals("İstanbul Havalimanı", zone.name)
+        assertEquals("circle", zone.type)
+        assertEquals(41.2753, zone.latitude!!, 0.0001)
+        assertEquals(28.7519, zone.longitude!!, 0.0001)
+        assertEquals(500.0, zone.radiusMeters!!, 0.0001)
+        assertEquals(100, zone.priority)
+        assertEquals(listOf("enter", "exit", "dwell"), zone.triggers)
+        assertTrue(zone.enabled)
+    }
+
+    @Test
     fun validatesVersionedTelemetrySettings() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val fetcher = WorkspaceSettingsFetcher(

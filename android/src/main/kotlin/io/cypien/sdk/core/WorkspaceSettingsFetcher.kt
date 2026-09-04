@@ -315,6 +315,30 @@ internal class WorkspaceSettingsFetcher(
             )
         } ?: CypienMobileTelemetrySettings()
 
+        val geoZones = (root.optJSONArray("geoZones") ?: root.optJSONArray("zones"))
+            .toList()
+            .mapNotNull { zone ->
+                val zoneId = zone.optString("zone_id").ifEmpty { zone.optString("zoneId") }
+                    .takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                val name = zone.optString("name").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                val type = zone.optString("type").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                CypienGeoZone(
+                    zoneId = zoneId,
+                    name = name,
+                    type = type,
+                    latitude = zone.optionalDouble("latitude"),
+                    longitude = zone.optionalDouble("longitude"),
+                    radiusMeters = zone.optionalDouble("radius_m"),
+                    priority = zone.optInt("priority", 0),
+                    triggers = zone.optJSONArray("triggers")?.let { triggers ->
+                        (0 until triggers.length()).mapNotNull { index ->
+                            triggers.optString(index).takeIf(String::isNotEmpty)
+                        }
+                    } ?: emptyList(),
+                    enabled = if (zone.has("enabled")) zone.optBoolean("enabled") else true
+                )
+            }
+
         // ── contentSettings (Phase 2) ────────────────────────────────────────
         val cs2 = root.optJSONObject("contentSettings")
         val mobileContent = CypienMobileContentSettings(
@@ -521,7 +545,8 @@ internal class WorkspaceSettingsFetcher(
             triggers = triggerConfigs,
             moduleSettings = modSettings,
             cypienProductUrls = cypienProductUrls,
-            workspaceSpace = root.optString("workspaceSpace").takeIf { it.isNotEmpty() && it != "null" }
+            workspaceSpace = root.optString("workspaceSpace").takeIf { it.isNotEmpty() && it != "null" },
+            geoZones = geoZones
         )
     }
 
@@ -577,6 +602,9 @@ internal class WorkspaceSettingsFetcher(
         if (this == null) return emptyList()
         return (0 until length()).mapNotNull { optJSONObject(it) }
     }
+
+    private fun JSONObject.optionalDouble(key: String): Double? =
+        if (!has(key) || isNull(key)) null else optDouble(key).takeUnless(Double::isNaN)
 
     private inline fun <reified T : Enum<T>> enumByValueOrNull(value: String): T? =
         enumValues<T>().firstOrNull {

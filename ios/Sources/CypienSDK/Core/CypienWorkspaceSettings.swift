@@ -25,6 +25,9 @@ public struct CypienWorkspaceSettings {
     /// Versioned telemetry controls published by the workspace dashboard.
     public let mobileSettings: CypienMobileTelemetrySettings
 
+    /// Geo-zones published by the workspace dashboard for location context.
+    public let geoZones: [CypienGeoZone]
+
     // MARK: - Phase 2: Content & Interest
 
     /// Content slot definitions and description settings
@@ -85,12 +88,14 @@ public struct CypienWorkspaceSettings {
         moduleSettings: [String: Bool] = [:],
         cypienProductUrls: [String] = [],
         workspaceSpace: String? = nil,
-        mobileSettings: CypienMobileTelemetrySettings = CypienMobileTelemetrySettings()
+        mobileSettings: CypienMobileTelemetrySettings = CypienMobileTelemetrySettings(),
+        geoZones: [CypienGeoZone] = []
     ) {
         self.pageSettings = pageSettings
         self.conversionSettings = conversionSettings
         self.sdkSettings = sdkSettings
         self.mobileSettings = mobileSettings
+        self.geoZones = geoZones
         self.contentSettings = contentSettings
         self.interestHierarchy = interestHierarchy
         self.interestDetectRules = interestDetectRules
@@ -114,6 +119,56 @@ public struct CypienWorkspaceSettings {
     /// Check if a feature module is enabled (defaults to false if not specified)
     public func isModuleEnabled(_ module: String) -> Bool {
         moduleSettings[module] ?? false
+    }
+}
+
+/// A geo-zone delivered by remote workspace settings.
+///
+/// Coordinates and radius are optional so the settings can carry polygon
+/// definitions until native polygon handling is added.
+public struct CypienGeoZone: Codable {
+    public let zoneId: String
+    public let name: String
+    public let type: String
+    public let latitude: Double?
+    public let longitude: Double?
+    public let radiusMeters: Double?
+    public let priority: Int
+    public let triggers: [String]
+    public let enabled: Bool
+
+    public init(
+        zoneId: String,
+        name: String,
+        type: String,
+        latitude: Double? = nil,
+        longitude: Double? = nil,
+        radiusMeters: Double? = nil,
+        priority: Int = 0,
+        triggers: [String] = [],
+        enabled: Bool = true
+    ) {
+        self.zoneId = zoneId
+        self.name = name
+        self.type = type
+        self.latitude = latitude
+        self.longitude = longitude
+        self.radiusMeters = radiusMeters
+        self.priority = priority
+        self.triggers = triggers
+        self.enabled = enabled
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case zoneId = "zone_id"
+        case name
+        case type
+        case latitude
+        case longitude
+        case radiusMeters = "radius_m"
+        case priority
+        case triggers
+        case enabled
     }
 }
 
