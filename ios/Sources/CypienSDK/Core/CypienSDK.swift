@@ -455,7 +455,10 @@ public final class Cypien {
     /// location consent and OS authorization gates remain active.
     public var locationSnapshot: CypienLocationSnapshot? {
         guard canUseLocation else { return nil }
-        return locationProvider?.currentSnapshot(maxAge: Self.locationCacheTTL)
+        return locationProvider?.currentSnapshot(
+            maxAge: Self.locationCacheTTL,
+            maxAccuracyMeters: Self.maxLocationAccuracyMeters
+        )
     }
 
     /// Pass the host application's tracking consent to the SDK.
@@ -602,6 +605,7 @@ public final class Cypien {
     }
 
     private static let locationCacheTTL: TimeInterval = 15 * 60
+    private static let maxLocationAccuracyMeters = 500.0
 
     private func captureForegroundLocation() {
         guard canUseLocation else {
@@ -615,7 +619,8 @@ public final class Cypien {
         }
         locationProvider?.captureForegroundSnapshot(
             precision: precision,
-            maxAge: Self.locationCacheTTL
+            maxAge: Self.locationCacheTTL,
+            maxAccuracyMeters: Self.maxLocationAccuracyMeters
         ) { [weak self] _ in
             guard let self, self.canUseLocation else {
                 self?.locationProvider?.clearCachedSnapshot()

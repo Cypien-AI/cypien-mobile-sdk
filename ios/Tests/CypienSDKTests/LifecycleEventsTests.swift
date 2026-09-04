@@ -96,5 +96,15 @@ final class LifecycleEventsTests: XCTestCase {
 
         XCTAssertTrue(snapshot.isValid(at: now, maxAge: 900))
         XCTAssertFalse(snapshot.isValid(at: now, maxAge: 30))
+        XCTAssertTrue(snapshot.isValid(at: now, maxAge: 900, maxAccuracyMeters: 500))
+
+        let inaccurateSnapshot = CypienLocationSnapshot(
+            latitude: snapshot.latitude,
+            longitude: snapshot.longitude,
+            accuracyMeters: 501,
+            capturedAt: snapshot.capturedAt,
+            precision: snapshot.precision
+        )
+        XCTAssertFalse(inaccurateSnapshot.isValid(at: now, maxAge: 900, maxAccuracyMeters: 500))
     }
 }

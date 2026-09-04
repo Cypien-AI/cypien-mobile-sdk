@@ -9,12 +9,18 @@ public struct CypienLocationSnapshot: Equatable {
     public let capturedAt: Date
     public let precision: CypienLocationPrecision
 
-    internal func isValid(at now: Date, maxAge: TimeInterval) -> Bool {
+    internal func isValid(
+        at now: Date,
+        maxAge: TimeInterval,
+        maxAccuracyMeters: Double = Double.greatestFiniteMagnitude
+    ) -> Bool {
         guard latitude.isFinite, (-90...90).contains(latitude),
               longitude.isFinite, (-180...180).contains(longitude),
               accuracyMeters.isFinite, accuracyMeters >= 0,
               precision != .unavailable,
-              maxAge >= 0 else { return false }
+              maxAge >= 0,
+              maxAccuracyMeters.isFinite, maxAccuracyMeters >= 0,
+              accuracyMeters <= maxAccuracyMeters else { return false }
         let age = now.timeIntervalSince(capturedAt)
         return age >= 0 && age <= maxAge
     }

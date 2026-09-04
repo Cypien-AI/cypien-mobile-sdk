@@ -5,6 +5,8 @@ import Foundation
 internal final class CypienLocationProvider: NSObject, CLLocationManagerDelegate {
     private let manager: CLLocationManager
     private var pendingCompletion: ((CypienLocationSnapshot?) -> Void)?
+    private var pendingMaxAge: TimeInterval = 0
+    private var pendingMaxAccuracyMeters = 0.0
     private var cached: CypienLocationSnapshot?
 
     init(manager: CLLocationManager = CLLocationManager()) {
@@ -13,25 +15,32 @@ internal final class CypienLocationProvider: NSObject, CLLocationManagerDelegate
         manager.delegate = self
     }
 
-    func currentSnapshot(maxAge: TimeInterval, now: Date = Date()) -> CypienLocationSnapshot? {
-        guard let cached, cached.isValid(at: now, maxAge: maxAge) else { return nil }
+    func currentSnapshot(
+        maxAge: TimeInterval,
+        maxAccuracyMeters: Double = Double.greatestFiniteMagnitude,
+        now: Date = Date()
+    ) -> CypienLocationSnapshot? {
+        guard let cached,
+              cached.isValid(at: now, maxAge: maxAge, maxAccuracyMeters: maxAccuracyMeters)
+        else { return nil }
         return cached
     }
 
     func captureForegroundSnapshot(
         precision: CypienLocationPrecision,
         maxAge: TimeInterval,
+        maxAccuracyMeters: Double,
         completion: @escaping (CypienLocationSnapshot?) -> Void
     ) {
         guard pendingCompletion == nil else { return }
 
-        if let snapshot = currentSnapshot(maxAge: maxAge) {
+        if let snapshot = currentSnapshot(maxAge: maxAge, maxAccuracyMeters: maxAccuracyMeters) {
             completion(snapshot)
             return
         }
 
         if let snapshot = snapshot(from: manager.location, precision: precision),
-           snapshot.isValid(at: Date(), maxAge: maxAge) {
+           snapshot.isValid(at: Date(), maxAge: maxAge, maxAccuracyMeters: maxAccuracyMeters) {
             cached = snapshot
             completion(snapshot)
             return
@@ -42,6 +51,8 @@ internal final class CypienLocationProvider: NSObject, CLLocationManagerDelegate
             completion(nil)
             return
         }
+        pendingMaxAge = maxAge
+        pendingMaxAccuracyMeters = maxAccuracyMeters
         pendingCompletion = completion
         manager.desiredAccuracy = precision == .coarse
             ? kCLLocationAccuracyHundredMeters
@@ -82,7 +93,12 @@ internal final class CypienLocationProvider: NSObject, CLLocationManagerDelegate
     }
 
     private func finish(_ snapshot: CypienLocationSnapshot?) {
-        if let snapshot, snapshot.isValid(at: Date(), maxAge: .greatestFiniteMagnitude) {
+        if let snapshot,
+           snapshot.isValid(
+               at: Date(),
+               maxAge: pendingMaxAge,
+               maxAccuracyMeters: pendingMaxAccuracyMeters
+           ) {
             cached = snapshot
         } else {
             cached = nil

@@ -371,6 +371,7 @@ object CypienSDK {
 
     private const val OPT_OUT_KEY = "cypien_opted_out"
     private const val LOCATION_CACHE_TTL_MS = 15 * 60 * 1000L
+    private const val MAX_LOCATION_ACCURACY_METERS = 500.0
 
     /** Whether the user has opted out of all tracking. */
     val isOptedOut: Boolean
@@ -401,7 +402,10 @@ object CypienSDK {
     /** Most recent valid foreground snapshot while consent and OS permission are active. */
     val locationSnapshot: CypienLocationSnapshot?
         get() = if (canUseLocation) {
-            locationProvider?.currentSnapshot(maxAgeMillis = LOCATION_CACHE_TTL_MS)
+            locationProvider?.currentSnapshot(
+                maxAgeMillis = LOCATION_CACHE_TTL_MS,
+                maxAccuracyMeters = MAX_LOCATION_ACCURACY_METERS
+            )
         } else {
             null
         }
@@ -539,7 +543,11 @@ object CypienSDK {
             provider.clearCachedSnapshot()
             return
         }
-        provider.captureForegroundSnapshot(precision, LOCATION_CACHE_TTL_MS) {
+        provider.captureForegroundSnapshot(
+            precision,
+            LOCATION_CACHE_TTL_MS,
+            MAX_LOCATION_ACCURACY_METERS
+        ) {
             if (!canUseLocation) provider.clearCachedSnapshot()
         }
     }

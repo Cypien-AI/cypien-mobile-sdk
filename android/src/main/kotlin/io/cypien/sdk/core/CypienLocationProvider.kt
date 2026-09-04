@@ -17,28 +17,35 @@ internal class CypienLocationProvider(context: Context) {
     private var pendingCompletion: ((CypienLocationSnapshot?) -> Unit)? = null
     private var activeListener: LocationListener? = null
     private var timeout: Runnable? = null
+    private var pendingMaxAgeMillis = 0L
+    private var pendingMaxAccuracyMeters = 0.0
     private var cached: CypienLocationSnapshot? = null
 
-    fun currentSnapshot(now: Long = System.currentTimeMillis(), maxAgeMillis: Long): CypienLocationSnapshot? {
+    fun currentSnapshot(
+        now: Long = System.currentTimeMillis(),
+        maxAgeMillis: Long,
+        maxAccuracyMeters: Double = Double.MAX_VALUE
+    ): CypienLocationSnapshot? {
         val snapshot = cached ?: return null
-        return snapshot.takeIf { it.isValid(now, maxAgeMillis) }
+        return snapshot.takeIf { it.isValid(now, maxAgeMillis, maxAccuracyMeters) }
     }
 
     fun captureForegroundSnapshot(
         precision: CypienLocationPrecision,
         maxAgeMillis: Long,
+        maxAccuracyMeters: Double,
         completion: (CypienLocationSnapshot?) -> Unit
     ) {
         if (pendingCompletion != null) return
 
-        currentSnapshot(maxAgeMillis = maxAgeMillis)?.let {
+        currentSnapshot(maxAgeMillis = maxAgeMillis, maxAccuracyMeters = maxAccuracyMeters)?.let {
             completion(it)
             return
         }
 
         val lastKnown = findLastKnownLocation(precision)
             ?.let { snapshot(it, precision) }
-            ?.takeIf { it.isValid(System.currentTimeMillis(), maxAgeMillis) }
+            ?.takeIf { it.isValid(System.currentTimeMillis(), maxAgeMillis, maxAccuracyMeters) }
         if (lastKnown != null) {
             cached = lastKnown
             completion(lastKnown)
@@ -62,6 +69,8 @@ internal class CypienLocationProvider(context: Context) {
             @Suppress("DEPRECATION")
             override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
         }
+        pendingMaxAgeMillis = maxAgeMillis
+        pendingMaxAccuracyMeters = maxAccuracyMeters
         pendingCompletion = completion
         activeListener = listener
         timeout = Runnable { finish(null) }.also { handler.postDelayed(it, REQUEST_TIMEOUT_MS) }
@@ -128,10 +137,12 @@ internal class CypienLocationProvider(context: Context) {
         timeout?.let(handler::removeCallbacks)
         timeout = null
         activeListener = null
-        cached = snapshot
+        cached = snapshot?.takeIf {
+            it.isValid(System.currentTimeMillis(), pendingMaxAgeMillis, pendingMaxAccuracyMeters)
+        }
         val completion = pendingCompletion
         pendingCompletion = null
-        completion?.invoke(snapshot)
+        completion?.invoke(cached)
     }
 
     private companion object {

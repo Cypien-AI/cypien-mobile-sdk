@@ -78,5 +78,9 @@ class LifecycleEventsTest {
 
         assertTrue(snapshot.isValid(now, 900_000L))
         assertFalse(snapshot.isValid(now, 30_000L))
+        assertTrue(snapshot.isValid(now, 900_000L, 500.0))
+
+        val inaccurateSnapshot = snapshot.copy(accuracyMeters = 501.0)
+        assertFalse(inaccurateSnapshot.isValid(now, 900_000L, 500.0))
     }
 }

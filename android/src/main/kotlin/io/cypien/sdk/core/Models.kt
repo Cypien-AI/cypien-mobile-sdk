@@ -8,13 +8,19 @@ data class CypienLocationSnapshot(
     val capturedAt: Long,
     val precision: CypienLocationPrecision
 ) {
-    internal fun isValid(now: Long, maxAgeMillis: Long): Boolean {
+    internal fun isValid(
+        now: Long,
+        maxAgeMillis: Long,
+        maxAccuracyMeters: Double = Double.MAX_VALUE
+    ): Boolean {
         val age = now - capturedAt
         return latitude.isFinite() && latitude in -90.0..90.0 &&
             longitude.isFinite() && longitude in -180.0..180.0 &&
             accuracyMeters.isFinite() && accuracyMeters >= 0.0 &&
             precision != CypienLocationPrecision.UNAVAILABLE &&
-            maxAgeMillis >= 0 && age in 0..maxAgeMillis
+            maxAgeMillis >= 0 && age in 0..maxAgeMillis &&
+            maxAccuracyMeters.isFinite() && maxAccuracyMeters >= 0.0 &&
+            accuracyMeters <= maxAccuracyMeters
     }
 }
 
