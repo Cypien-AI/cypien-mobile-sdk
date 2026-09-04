@@ -1,6 +1,7 @@
 package io.cypien.sdk
 
 import androidx.test.core.app.ApplicationProvider
+import io.cypien.sdk.core.CypienSDK
 import io.cypien.sdk.managers.SessionManager
 import io.cypien.sdk.storage.StorageProvider
 import org.junit.Assert.assertFalse
@@ -44,5 +45,16 @@ class LifecycleEventsTest {
 
         assertNotEquals("customer-42", storage.getOrCreateAnonymousId())
         assertTrue(storage.getOrCreateUserId() == "customer-42")
+    }
+
+    @Test
+    fun locationIsDeniedUntilSdkIsInitializedWithBothHostConsents() {
+        CypienSDK.setTrackingConsent(true)
+        CypienSDK.setLocationConsent(true)
+
+        assertFalse(CypienSDK.canUseLocation)
+
+        CypienSDK.setTrackingConsent(false)
+        CypienSDK.setLocationConsent(false)
     }
 }

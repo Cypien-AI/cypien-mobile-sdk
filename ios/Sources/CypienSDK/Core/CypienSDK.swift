@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import CoreLocation
 
 /// Main entry point for the Cypien Mobile SDK.
 /// All SDK functionality is accessed through the `shared` singleton.
@@ -46,6 +47,8 @@ public final class Cypien {
     public internal(set) var workspaceSettings: CypienWorkspaceSettings = .empty
     private var telemetrySettingsResolved = false
     private var startupEventsSent = false
+    private var trackingConsentGranted = false
+    private var locationConsentGranted = false
 
     /// Deep link URL stored when it arrives before workspace settings are fetched.
     /// Re-evaluated once overrides are available.
@@ -425,9 +428,29 @@ public final class Cypien {
     /// Whether location work may be performed by host integrations.
     public var isLocationEnabled: Bool { workspaceSettings.mobileSettings.locationEnabled }
 
+    /// Whether a location provider may run. The SDK never requests permission.
+    /// Host consent and OS authorization must both be granted.
+    public var canUseLocation: Bool {
+        isInitialized && isTelemetryEnabled && isLocationEnabled &&
+            trackingConsentGranted && locationConsentGranted &&
+            Self.hasLocationAuthorization
+    }
+
+    /// Pass the host application's tracking consent to the SDK.
+    public func setTrackingConsent(_ granted: Bool) {
+        trackingConsentGranted = granted
+    }
+
+    /// Pass the host application's location consent to the SDK.
+    public func setLocationConsent(_ granted: Bool) {
+        locationConsentGranted = granted
+    }
+
     /// Stop all tracking and data collection immediately.
     /// Persists across app restarts — call `optIn()` to resume.
     public func optOut() {
+        trackingConsentGranted = false
+        locationConsentGranted = false
         optOutDefaults?.set(true, forKey: Cypien.optOutKey)
         applyTelemetryState()
         log("User opted out — tracking stopped.")
@@ -534,6 +557,17 @@ public final class Cypien {
             return false
         }
         return true
+    }
+
+    private static var hasLocationAuthorization: Bool {
+        switch CLLocationManager.authorizationStatus() {
+        case .authorizedAlways, .authorizedWhenInUse:
+            return true
+        case .notDetermined, .restricted, .denied:
+            return false
+        @unknown default:
+            return false
+        }
     }
 
     internal func log(_ message: String) {

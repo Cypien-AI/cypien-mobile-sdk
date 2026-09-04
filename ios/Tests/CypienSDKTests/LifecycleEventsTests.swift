@@ -56,4 +56,21 @@ final class LifecycleEventsTests: XCTestCase {
         XCTAssertNotEqual(storage.getOrCreateAnonymousId(), "customer-42")
         XCTAssertEqual(storage.getOrCreateUserId(), "customer-42")
     }
+
+    func testLocationIsDeniedUntilBothHostConsentsAndOSAuthorizationExist() {
+        let sdk = Cypien.shared
+        sdk.setTrackingConsent(false)
+        sdk.setLocationConsent(false)
+
+        XCTAssertFalse(sdk.canUseLocation)
+
+        sdk.setTrackingConsent(true)
+        XCTAssertFalse(sdk.canUseLocation)
+
+        sdk.setLocationConsent(true)
+        XCTAssertFalse(sdk.canUseLocation)
+
+        sdk.setTrackingConsent(false)
+        sdk.setLocationConsent(false)
+    }
 }

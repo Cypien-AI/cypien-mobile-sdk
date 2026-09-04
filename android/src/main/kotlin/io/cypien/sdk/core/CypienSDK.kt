@@ -3,6 +3,9 @@ package io.cypien.sdk.core
 import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
+import android.Manifest
+import android.os.Build
 import android.util.Log
 import io.cypien.sdk.emitters.Emitter
 import io.cypien.sdk.emitters.EmitWorker
@@ -71,6 +74,8 @@ object CypienSDK {
     @Volatile internal var workspaceSettings: CypienWorkspaceSettings = CypienWorkspaceSettings.empty
     @Volatile private var telemetrySettingsResolved = false
     private var startupEventsSent = false
+    @Volatile private var trackingConsentGranted = false
+    @Volatile private var locationConsentGranted = false
 
     /** Deep link stored until workspace override rules are available. */
     private var pendingDeepLink: Uri? = null
@@ -369,8 +374,25 @@ object CypienSDK {
     val isLocationEnabled: Boolean
         get() = workspaceSettings.mobileSettings.locationEnabled
 
+    /** Whether a location provider may run. The SDK never requests permission. */
+    val canUseLocation: Boolean
+        get() = isInitialized && isTelemetryEnabled && isLocationEnabled &&
+            trackingConsentGranted && locationConsentGranted && hasLocationPermission()
+
+    /** Pass the host application's tracking consent to the SDK. */
+    fun setTrackingConsent(granted: Boolean) {
+        trackingConsentGranted = granted
+    }
+
+    /** Pass the host application's location consent to the SDK. */
+    fun setLocationConsent(granted: Boolean) {
+        locationConsentGranted = granted
+    }
+
     /** Stop all tracking immediately. Persists across app restarts. */
     fun optOut() {
+        trackingConsentGranted = false
+        locationConsentGranted = false
         storage?.prefs?.setString(OPT_OUT_KEY, "true")
         applyTelemetryState()
         log("User opted out — tracking stopped.")
@@ -459,6 +481,15 @@ object CypienSDK {
             Log.w("CypienSDK", "SDK not initialized. Call CypienSDK.initialize() first.")
         }
         return isInitialized
+    }
+
+    private fun hasLocationPermission(): Boolean {
+        val app = application ?: return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        return app.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
     }
 
     internal fun log(msg: String) {
