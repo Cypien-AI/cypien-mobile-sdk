@@ -10,6 +10,7 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import io.cypien.sdk.core.CypienConfig
+import io.cypien.sdk.core.CypienSDK
 import io.cypien.sdk.core.PropertySanitizer
 import io.cypien.sdk.core.WorkspaceSettingsFetcher
 import io.cypien.sdk.storage.StorageProvider
@@ -21,6 +22,7 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.Random
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
@@ -32,11 +34,13 @@ internal class Emitter(
     retryAttemptStart: Int = 0,
     private val telemetryEnabled: () -> Boolean = { true }
 ) {
-    private val queue = queueOverride ?: DurableEventQueue(StorageProvider(ctx).prefs)
+    private val queue = queueOverride ?: DurableEventQueue.shared(StorageProvider(ctx).prefs)
     private val executor = Executors.newSingleThreadScheduledExecutor()
     private var timerFuture: ScheduledFuture<*>? = null
     private var retryAttempt = retryAttemptStart
     private var retryFuture: ScheduledFuture<*>? = null
+    @Volatile private var flushFuture: Future<*>? = null
+    @Volatile private var activeConnection: HttpURLConnection? = null
 
     init {
         if (queue.evictionCount > 0) log("Evicted ${queue.evictionCount} expired/capacity event(s) while loading")
@@ -56,6 +60,8 @@ internal class Emitter(
         timerFuture?.cancel(false)
         retryFuture?.cancel(false)
         retryFuture = null
+        flushFuture?.cancel(true)
+        activeConnection?.disconnect()
     }
 
     fun enqueue(event: Map<String, Any>) {
@@ -81,7 +87,7 @@ internal class Emitter(
 
     fun flushBuffer() {
         if (!telemetryEnabled()) return
-        executor.submit { sendQueued() }
+        flushFuture = executor.submit { sendQueued() }
     }
 
     /** Enqueues a process-safe worker; the worker reloads this same persisted queue. */
@@ -113,7 +119,7 @@ internal class Emitter(
     internal fun flushNow(): FlushResult {
         if (!telemetryEnabled()) return FlushResult.Empty
         var sentAny = false
-        while (true) {
+        while (telemetryEnabled()) {
             val events = nextBatch() ?: run {
                 val oversized = queue.events.firstOrNull()
                 if (oversized != null) {
@@ -138,6 +144,7 @@ internal class Emitter(
                 }
             }
         }
+        return if (sentAny) FlushResult.Sent else FlushResult.Empty
     }
 
     internal fun applyResponse(
@@ -190,9 +197,10 @@ internal class Emitter(
     internal fun queuedEventCount(): Int = queue.count
 
     private fun sendQueued() {
+        if (!telemetryEnabled()) return
         when (val result = flushNow()) {
             FlushResult.Empty, FlushResult.Sent -> Unit
-            is FlushResult.Retry -> scheduleRetry(result.delayMillis)
+            is FlushResult.Retry -> if (telemetryEnabled()) scheduleRetry(result.delayMillis)
         }
     }
 
@@ -225,8 +233,10 @@ internal class Emitter(
             log("Send setup error: ${error.message} — retaining queued events")
             return BatchResult.Retry(null)
         }
+        activeConnection = connection
 
         return try {
+            if (!telemetryEnabled()) return BatchResult.Retry(null)
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
             val responseBody = (if (code in 200..299) connection.inputStream else connection.errorStream)
@@ -239,10 +249,11 @@ internal class Emitter(
                 BatchResult.Retry(retryAfter(connection))
             }
         } catch (error: Exception) {
-            log("Send error: ${error.message} — retaining queued events")
+            if (telemetryEnabled()) log("Send error: ${error.message} — retaining queued events")
             BatchResult.Retry(null)
         } finally {
             connection.disconnect()
+            if (activeConnection === connection) activeConnection = null
         }
     }
 
@@ -342,11 +353,12 @@ internal class EmitWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, 
             CypienConfig(workspaceId = "background", apiKey = apiKey, endpointURL = URL(url)),
             retryAttemptStart = attempt,
             telemetryEnabled = {
-                applicationContext.getSharedPreferences("io.cypien.sdk", Context.MODE_PRIVATE).let {
-                    it.getBoolean(WorkspaceSettingsFetcher.TELEMETRY_RESOLVED_KEY, false) &&
-                        it.getBoolean(WorkspaceSettingsFetcher.TELEMETRY_ENABLED_KEY, false) &&
-                        it.getString("cypien_opted_out", "false") != "true"
-                }
+                val telemetry = applicationContext.getSharedPreferences(CypienSDK.TELEMETRY_PREFS_NAME, Context.MODE_PRIVATE)
+                val privacy = applicationContext.getSharedPreferences(CypienSDK.STORAGE_PREFS_NAME, Context.MODE_PRIVATE)
+                telemetry.getBoolean(WorkspaceSettingsFetcher.TELEMETRY_RESOLVED_KEY, false) &&
+                    telemetry.getBoolean(WorkspaceSettingsFetcher.TELEMETRY_ENABLED_KEY, false) &&
+                    telemetry.getBoolean(CypienSDK.TRACKING_CONSENT_KEY, false) &&
+                    privacy.getString(CypienSDK.OPT_OUT_KEY, "false") != "true"
             }
         )
         return when (val result = emitter.flushNow()) {

@@ -2,8 +2,9 @@ import CoreLocation
 import Foundation
 
 /// One-shot foreground location provider. Authorization is owned by the host app.
-internal final class CypienLocationProvider: NSObject, CLLocationManagerDelegate {
+internal final class CypienLocationProvider: NSObject, CLLocationManagerDelegate, CypienLocationProviding {
     private let manager: CLLocationManager
+    var authorizationDidChange: (() -> Void)?
     private var pendingCompletion: ((CypienLocationSnapshot?) -> Void)?
     private var pendingMaxAge: TimeInterval = 0
     private var pendingMaxAccuracyMeters = 0.0
@@ -15,32 +16,30 @@ internal final class CypienLocationProvider: NSObject, CLLocationManagerDelegate
         manager.delegate = self
     }
 
-    func currentSnapshot(
-        maxAge: TimeInterval,
-        maxAccuracyMeters: Double = Double.greatestFiniteMagnitude,
-        now: Date = Date()
-    ) -> CypienLocationSnapshot? {
+    func currentSnapshot(policy: CypienLocationPolicy) -> CypienLocationSnapshot? {
         guard let cached,
-              cached.isValid(at: now, maxAge: maxAge, maxAccuracyMeters: maxAccuracyMeters)
-        else { return nil }
+              cached.isValid(at: Date(), maxAge: policy.maxAge, maxAccuracyMeters: policy.maxAccuracyMeters)
+        else {
+            cached = nil
+            return nil
+        }
         return cached
     }
 
     func captureForegroundSnapshot(
         precision: CypienLocationPrecision,
-        maxAge: TimeInterval,
-        maxAccuracyMeters: Double,
+        policy: CypienLocationPolicy,
         completion: @escaping (CypienLocationSnapshot?) -> Void
     ) {
         guard pendingCompletion == nil else { return }
 
-        if let snapshot = currentSnapshot(maxAge: maxAge, maxAccuracyMeters: maxAccuracyMeters) {
+        if let snapshot = currentSnapshot(policy: policy) {
             completion(snapshot)
             return
         }
 
         if let snapshot = snapshot(from: manager.location, precision: precision),
-           snapshot.isValid(at: Date(), maxAge: maxAge, maxAccuracyMeters: maxAccuracyMeters) {
+           snapshot.isValid(at: Date(), maxAge: policy.maxAge, maxAccuracyMeters: policy.maxAccuracyMeters) {
             cached = snapshot
             completion(snapshot)
             return
@@ -51,8 +50,8 @@ internal final class CypienLocationProvider: NSObject, CLLocationManagerDelegate
             completion(nil)
             return
         }
-        pendingMaxAge = maxAge
-        pendingMaxAccuracyMeters = maxAccuracyMeters
+        pendingMaxAge = policy.maxAge
+        pendingMaxAccuracyMeters = policy.maxAccuracyMeters
         pendingCompletion = completion
         manager.desiredAccuracy = precision == .coarse
             ? kCLLocationAccuracyHundredMeters
@@ -60,10 +59,18 @@ internal final class CypienLocationProvider: NSObject, CLLocationManagerDelegate
         manager.requestLocation()
     }
 
-    func clearCachedSnapshot() {
+    func cancelAndClear() {
         cached = nil
         pendingCompletion = nil
         manager.stopUpdatingLocation()
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        authorizationDidChange?()
+    }
+
+    func locationManager(_ manager: CLLocationManager, didChangeAuthorization status: CLAuthorizationStatus) {
+        authorizationDidChange?()
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
@@ -93,6 +100,7 @@ internal final class CypienLocationProvider: NSObject, CLLocationManagerDelegate
     }
 
     private func finish(_ snapshot: CypienLocationSnapshot?) {
+        guard let completion = pendingCompletion else { return }
         if let snapshot,
            snapshot.isValid(
                at: Date(),
@@ -103,8 +111,7 @@ internal final class CypienLocationProvider: NSObject, CLLocationManagerDelegate
         } else {
             cached = nil
         }
-        let completion = pendingCompletion
         pendingCompletion = nil
-        completion?(cached)
+        completion(cached)
     }
 }

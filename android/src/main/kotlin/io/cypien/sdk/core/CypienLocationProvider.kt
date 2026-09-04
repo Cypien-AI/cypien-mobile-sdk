@@ -11,7 +11,7 @@ import android.os.Handler
 import android.os.Looper
 
 /** One-shot foreground location provider. Authorization is owned by the host app. */
-internal class CypienLocationProvider(context: Context) {
+internal class CypienLocationProvider(context: Context) : CypienLocationProviding {
     private val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
     private val handler = Handler(Looper.getMainLooper())
     private var pendingCompletion: ((CypienLocationSnapshot?) -> Unit)? = null
@@ -21,31 +21,33 @@ internal class CypienLocationProvider(context: Context) {
     private var pendingMaxAccuracyMeters = 0.0
     private var cached: CypienLocationSnapshot? = null
 
-    fun currentSnapshot(
-        now: Long = System.currentTimeMillis(),
-        maxAgeMillis: Long,
-        maxAccuracyMeters: Double = Double.MAX_VALUE
-    ): CypienLocationSnapshot? {
+    @Synchronized
+    override fun currentSnapshot(policy: CypienLocationPolicy): CypienLocationSnapshot? {
         val snapshot = cached ?: return null
-        return snapshot.takeIf { it.isValid(now, maxAgeMillis, maxAccuracyMeters) }
+        return snapshot.takeIf {
+            it.isValid(System.currentTimeMillis(), policy.maxAgeMillis, policy.maxAccuracyMeters)
+        } ?: run {
+            cached = null
+            null
+        }
     }
 
-    fun captureForegroundSnapshot(
+    @Synchronized
+    override fun captureForegroundSnapshot(
         precision: CypienLocationPrecision,
-        maxAgeMillis: Long,
-        maxAccuracyMeters: Double,
+        policy: CypienLocationPolicy,
         completion: (CypienLocationSnapshot?) -> Unit
     ) {
         if (pendingCompletion != null) return
 
-        currentSnapshot(maxAgeMillis = maxAgeMillis, maxAccuracyMeters = maxAccuracyMeters)?.let {
+        currentSnapshot(policy)?.let {
             completion(it)
             return
         }
 
         val lastKnown = findLastKnownLocation(precision)
             ?.let { snapshot(it, precision) }
-            ?.takeIf { it.isValid(System.currentTimeMillis(), maxAgeMillis, maxAccuracyMeters) }
+            ?.takeIf { it.isValid(System.currentTimeMillis(), policy.maxAgeMillis, policy.maxAccuracyMeters) }
         if (lastKnown != null) {
             cached = lastKnown
             completion(lastKnown)
@@ -59,33 +61,37 @@ internal class CypienLocationProvider(context: Context) {
             return
         }
 
+        val requestGeneration = ++generation
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
-                finish(snapshot(location, precision))
+                finish(requestGeneration, snapshot(location, precision))
             }
 
             override fun onProviderEnabled(provider: String) = Unit
-            override fun onProviderDisabled(provider: String) { finish(null) }
+            override fun onProviderDisabled(provider: String) { finish(requestGeneration, null) }
             @Suppress("DEPRECATION")
             override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
         }
-        pendingMaxAgeMillis = maxAgeMillis
-        pendingMaxAccuracyMeters = maxAccuracyMeters
+        pendingMaxAgeMillis = policy.maxAgeMillis
+        pendingMaxAccuracyMeters = policy.maxAccuracyMeters
         pendingCompletion = completion
         activeListener = listener
-        timeout = Runnable { finish(null) }.also { handler.postDelayed(it, REQUEST_TIMEOUT_MS) }
+        timeout = Runnable { finish(requestGeneration, null) }.also { handler.postDelayed(it, REQUEST_TIMEOUT_MS) }
 
         try {
-            requestSingleUpdate(provider, listener)
+            if (!requestSingleUpdate(provider, listener)) finish(requestGeneration, null)
         } catch (_: SecurityException) {
-            finish(null)
+            finish(requestGeneration, null)
         } catch (_: IllegalArgumentException) {
-            finish(null)
+            finish(requestGeneration, null)
         }
     }
 
-    fun clearCachedSnapshot() {
-        finish(null)
+    @Synchronized
+    override fun cancelAndClear() {
+        generation++
+        cancelActiveRequest()
+        pendingCompletion = null
         cached = null
     }
 
@@ -114,9 +120,10 @@ internal class CypienLocationProvider(context: Context) {
 
     @Suppress("DEPRECATION")
     @SuppressLint("MissingPermission")
-    private fun requestSingleUpdate(provider: String, listener: LocationListener) {
-        locationManager?.requestSingleUpdate(provider, listener, Looper.getMainLooper())
-            ?: finish(null)
+    private fun requestSingleUpdate(provider: String, listener: LocationListener): Boolean {
+        val manager = locationManager ?: return false
+        manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+        return true
     }
 
     private fun snapshot(location: Location, precision: CypienLocationPrecision): CypienLocationSnapshot? {
@@ -130,22 +137,30 @@ internal class CypienLocationProvider(context: Context) {
         )
     }
 
-    private fun finish(snapshot: CypienLocationSnapshot?) {
+    @Synchronized
+    private fun finish(requestGeneration: Long, snapshot: CypienLocationSnapshot?) {
+        if (requestGeneration != generation) return
+        val completion = pendingCompletion ?: return
+        cancelActiveRequest()
+        pendingCompletion = null
+        cached = snapshot?.takeIf {
+            it.isValid(System.currentTimeMillis(), pendingMaxAgeMillis, pendingMaxAccuracyMeters)
+        }
+        completion(cached)
+    }
+
+    private fun cancelActiveRequest() {
         activeListener?.let { listener ->
             try { locationManager?.removeUpdates(listener) } catch (_: SecurityException) { }
         }
         timeout?.let(handler::removeCallbacks)
         timeout = null
         activeListener = null
-        cached = snapshot?.takeIf {
-            it.isValid(System.currentTimeMillis(), pendingMaxAgeMillis, pendingMaxAccuracyMeters)
-        }
-        val completion = pendingCompletion
-        pendingCompletion = null
-        completion?.invoke(cached)
     }
 
     private companion object {
         const val REQUEST_TIMEOUT_MS = 10_000L
     }
+
+    private var generation = 0L
 }

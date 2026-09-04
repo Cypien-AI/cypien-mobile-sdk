@@ -3,9 +3,6 @@ package io.cypien.sdk.core
 import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
-import android.content.pm.PackageManager
-import android.Manifest
-import android.os.Build
 import android.util.Log
 import io.cypien.sdk.emitters.Emitter
 import io.cypien.sdk.emitters.EmitWorker
@@ -32,13 +29,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.net.URL
-
-/** Effective OS-provided location precision. The SDK never upgrades this value. */
-enum class CypienLocationPrecision {
-    FINE,
-    COARSE,
-    UNAVAILABLE
-}
 
 /**
  * Main entry point for the Cypien Android SDK.
@@ -81,9 +71,12 @@ object CypienSDK {
     @Volatile internal var workspaceSettings: CypienWorkspaceSettings = CypienWorkspaceSettings.empty
     @Volatile private var telemetrySettingsResolved = false
     private var startupEventsSent = false
-    @Volatile private var trackingConsentGranted = false
-    @Volatile private var locationConsentGranted = false
-    @Volatile private var locationProvider: CypienLocationProvider? = null
+    private val locationController = CypienLocationController(
+        telemetryEnabled = { isTelemetryEnabled },
+        locationEnabled = { workspaceSettings.mobileSettings.locationEnabled },
+        authorizationGranted = { CypienLocationAuthorization.isGranted(application) },
+        precisionProvider = { CypienLocationAuthorization.precision(application) }
+    )
 
     /** Deep link stored until workspace override rules are available. */
     private var pendingDeepLink: Uri? = null
@@ -165,7 +158,10 @@ object CypienSDK {
         this.dynamicContentManager = dynContentMgr
         this.triggerManager        = triggerMgr
         this.emitter               = emitter
-        this.locationProvider      = CypienLocationProvider(ctx)
+        this.locationController.installProvider(CypienLocationProvider(ctx))
+        telemetryPreferences(ctx).edit()
+            .putBoolean(TRACKING_CONSENT_KEY, locationController.trackingConsentGranted)
+            .apply()
 
         val runtime = RuntimeCoordinator(
             scope = sdkScope,
@@ -369,9 +365,10 @@ object CypienSDK {
 
     // MARK: - GDPR / Privacy
 
-    private const val OPT_OUT_KEY = "cypien_opted_out"
-    private const val LOCATION_CACHE_TTL_MS = 15 * 60 * 1000L
-    private const val MAX_LOCATION_ACCURACY_METERS = 500.0
+    internal const val TRACKING_CONSENT_KEY = "cypien_tracking_consent_granted"
+    internal const val OPT_OUT_KEY = "cypien_opted_out"
+    internal const val TELEMETRY_PREFS_NAME = "io.cypien.sdk"
+    internal const val STORAGE_PREFS_NAME = "io.cypien.sdk.prefs"
 
     /** Whether the user has opted out of all tracking. */
     val isOptedOut: Boolean
@@ -379,8 +376,13 @@ object CypienSDK {
 
     /** Whether remote telemetry collection and delivery are enabled. */
     val isTelemetryEnabled: Boolean
-        get() = isInitialized && telemetrySettingsResolved &&
-            !isOptedOut && workspaceSettings.mobileSettings.telemetryEnabled
+        get() = CypienTelemetryPolicy.allows(
+            initialized = isInitialized,
+            settingsResolved = telemetrySettingsResolved,
+            optedOut = isOptedOut,
+            remoteEnabled = workspaceSettings.mobileSettings.telemetryEnabled,
+            trackingConsentGranted = locationController.trackingConsentGranted
+        )
 
     /** Whether location work may be performed by host integrations. */
     val isLocationEnabled: Boolean
@@ -388,43 +390,34 @@ object CypienSDK {
 
     /** Whether a location provider may run. The SDK never requests permission. */
     val canUseLocation: Boolean
-        get() = isInitialized && isTelemetryEnabled && isLocationEnabled &&
-            trackingConsentGranted && locationConsentGranted && hasLocationPermission()
+        get() = locationController.canUseLocation
 
     /** Effective OS location precision, respecting the user's approximate choice. */
     val locationPrecision: CypienLocationPrecision
-        get() = when {
-            hasFineLocationPermission() -> CypienLocationPrecision.FINE
-            hasCoarseLocationPermission() -> CypienLocationPrecision.COARSE
-            else -> CypienLocationPrecision.UNAVAILABLE
-        }
+        get() = locationController.precision
 
     /** Most recent valid foreground snapshot while consent and OS permission are active. */
     val locationSnapshot: CypienLocationSnapshot?
-        get() = if (canUseLocation) {
-            locationProvider?.currentSnapshot(
-                maxAgeMillis = LOCATION_CACHE_TTL_MS,
-                maxAccuracyMeters = MAX_LOCATION_ACCURACY_METERS
-            )
-        } else {
-            null
-        }
+        get() = locationController.currentSnapshot()
 
     /** Pass the host application's tracking consent to the SDK. */
     fun setTrackingConsent(granted: Boolean) {
-        trackingConsentGranted = granted
+        locationController.setTrackingConsent(granted)
+        application?.let { telemetryPreferences(it).edit().putBoolean(TRACKING_CONSENT_KEY, granted).apply() }
+        applyTelemetryState()
+        if (granted) emitStartupEventsIfReady()
     }
 
     /** Pass the host application's location consent to the SDK. */
     fun setLocationConsent(granted: Boolean) {
-        locationConsentGranted = granted
+        locationController.setLocationConsent(granted)
     }
 
     /** Stop all tracking immediately. Persists across app restarts. */
     fun optOut() {
-        trackingConsentGranted = false
-        locationConsentGranted = false
-        locationProvider?.clearCachedSnapshot()
+        locationController.setTrackingConsent(false)
+        locationController.setLocationConsent(false)
+        application?.let { telemetryPreferences(it).edit().putBoolean(TRACKING_CONSENT_KEY, false).apply() }
         storage?.prefs?.setString(OPT_OUT_KEY, "true")
         applyTelemetryState()
         log("User opted out — tracking stopped.")
@@ -465,6 +458,7 @@ object CypienSDK {
 
     private fun applyTelemetryState() {
         if (!isInitialized) return
+        locationController.reconcile()
         val active = isTelemetryEnabled
         val trackers = workspaceSettings.sdkSettings.enabledTrackers
         if (active && trackers.touch) TouchTracker.start() else TouchTracker.stop()
@@ -504,8 +498,7 @@ object CypienSDK {
             Log.w("CypienSDK", "SDK not initialized. Call CypienSDK.initialize() first.")
             return false
         }
-        if (isOptedOut) return false
-        return true
+        return isTelemetryEnabled
     }
 
     private fun checkInit(): Boolean {
@@ -515,42 +508,12 @@ object CypienSDK {
         return isInitialized
     }
 
-    private fun hasLocationPermission(): Boolean {
-        return hasCoarseLocationPermission() || hasFineLocationPermission()
-    }
-
-    private fun hasCoarseLocationPermission(): Boolean = hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
-
-    private fun hasFineLocationPermission(): Boolean = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-
-    private fun hasPermission(permission: String): Boolean {
-        val app = application ?: return false
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            app.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
-        } else {
-            app.packageManager.checkPermission(permission, app.packageName) == PackageManager.PERMISSION_GRANTED
-        }
-    }
-
     private fun captureForegroundLocation() {
-        val provider = locationProvider ?: return
-        if (!canUseLocation) {
-            provider.clearCachedSnapshot()
-            return
-        }
-        val precision = locationPrecision
-        if (precision == CypienLocationPrecision.UNAVAILABLE) {
-            provider.clearCachedSnapshot()
-            return
-        }
-        provider.captureForegroundSnapshot(
-            precision,
-            LOCATION_CACHE_TTL_MS,
-            MAX_LOCATION_ACCURACY_METERS
-        ) {
-            if (!canUseLocation) provider.clearCachedSnapshot()
-        }
+        locationController.captureForegroundSnapshot()
     }
+
+    private fun telemetryPreferences(context: Context) =
+        context.getSharedPreferences(TELEMETRY_PREFS_NAME, Context.MODE_PRIVATE)
 
     internal fun log(msg: String) {
         if (config?.debugMode == true) {
@@ -558,6 +521,16 @@ object CypienSDK {
             logObserver?.invoke(msg)
         }
     }
+}
+
+internal object CypienTelemetryPolicy {
+    fun allows(
+        initialized: Boolean,
+        settingsResolved: Boolean,
+        optedOut: Boolean,
+        remoteEnabled: Boolean,
+        trackingConsentGranted: Boolean
+    ) = initialized && settingsResolved && !optedOut && remoteEnabled && trackingConsentGranted
 }
 
 // MARK: - Content API

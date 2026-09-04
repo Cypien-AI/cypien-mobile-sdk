@@ -11,6 +11,7 @@ import java.net.URL
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,16 +36,16 @@ class DurableEventQueueTest {
     }
 
     @Test
-    fun queueInstancesKeepEachOthersEvents() {
+    fun queueHasOneSameProcessOwner() {
         val storage = StorageProvider(context)
-        val first = DurableEventQueue(storage.prefs)
-        val second = DurableEventQueue(storage.prefs)
+        val first = DurableEventQueue.shared(storage.prefs)
+        val second = DurableEventQueue.shared(storage.prefs)
         first.clear()
 
         first.append(listOf(event("evt-1")))
-        second.append(listOf(event("evt-2")))
 
-        assertEquals(setOf("evt-1", "evt-2"), second.events.map { it["event_id"] }.toSet())
+        assertSame(first, second)
+        assertEquals(listOf("evt-1"), second.events.map { it["event_id"] })
         first.clear()
     }
 

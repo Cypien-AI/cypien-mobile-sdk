@@ -74,16 +74,6 @@ final class LifecycleEventsTests: XCTestCase {
         sdk.setLocationConsent(false)
     }
 
-    func testLocationPrecisionIsBoundedToOSAccuracyModes() {
-        let precision = Cypien.shared.locationPrecision
-
-        XCTAssertTrue([
-            CypienLocationPrecision.fine,
-            CypienLocationPrecision.coarse,
-            CypienLocationPrecision.unavailable,
-        ].contains(precision))
-    }
-
     func testLocationSnapshotCacheRequiresValidAndFreshSnapshot() {
         let now = Date(timeIntervalSince1970: 1_000)
         let snapshot = CypienLocationSnapshot(

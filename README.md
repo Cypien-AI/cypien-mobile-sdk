@@ -903,8 +903,12 @@ CypienSDK.debug.forceEmit()
 
 ## Privacy / GDPR
 
+Tracking is fail-closed: after initialization, pass the host application's current consent before telemetry starts. Location additionally requires location consent and an OS-granted location permission; the SDK never requests that permission.
+
 ```swift
 // iOS
+Cypien.shared.setTrackingConsent(true)
+Cypien.shared.setLocationConsent(true) // only after host + OS location consent
 Cypien.shared.optOut()          // Stop all tracking
 Cypien.shared.optIn()           // Resume tracking
 Cypien.shared.deleteUserData()  // Erase all user data (GDPR Art. 17)
@@ -912,6 +916,8 @@ Cypien.shared.deleteUserData()  // Erase all user data (GDPR Art. 17)
 
 ```kotlin
 // Android
+CypienSDK.setTrackingConsent(true)
+CypienSDK.setLocationConsent(true) // only after host + OS location consent
 CypienSDK.optOut()
 CypienSDK.optIn()
 CypienSDK.deleteUserData()
@@ -1001,6 +1007,8 @@ CypienConfig(
 | `resetUser()` | Clear user identity (logout) |
 | `setUserProperties(_)` | Set persistent user properties |
 | `handleDeepLink(_)` | Process a deep link and capture UTM parameters |
+| `setTrackingConsent(_)` | Apply host tracking consent and reconcile collection immediately |
+| `setLocationConsent(_)` | Apply host location consent; revocation cancels and clears location |
 | `optOut()` | Stop all tracking |
 | `optIn()` | Resume tracking |
 | `deleteUserData()` | Erase all user data |

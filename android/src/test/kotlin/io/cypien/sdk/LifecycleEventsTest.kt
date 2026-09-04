@@ -61,11 +61,6 @@ class LifecycleEventsTest {
     }
 
     @Test
-    fun locationPrecisionIsUnavailableWithoutAnOSPermission() {
-        assertTrue(CypienSDK.locationPrecision == CypienLocationPrecision.UNAVAILABLE)
-    }
-
-    @Test
     fun locationSnapshotCacheRequiresValidAndFreshSnapshot() {
         val now = 1_000_000L
         val snapshot = CypienLocationSnapshot(

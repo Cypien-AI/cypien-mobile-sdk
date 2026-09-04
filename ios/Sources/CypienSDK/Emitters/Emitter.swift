@@ -12,6 +12,7 @@ internal final class Emitter {
     private let queue: DurableEventQueue
     private let sendLock = NSLock()
     private var sendInProgress = false
+    private var activeTask: URLSessionDataTask?
     private var retryAttempt = 0
     private var retryWorkItem: DispatchWorkItem?
 
@@ -44,9 +45,12 @@ internal final class Emitter {
     // MARK: - Timer
 
     func startPeriodicEmit() {
-        stopPeriodicEmit()
+        timer?.invalidate()
+        timer = nil
+        retryWorkItem?.cancel()
+        retryWorkItem = nil
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.telemetryEnabled() else { return }
             self.timer = Timer.scheduledTimer(
                 withTimeInterval: self.config.emitInterval,
                 repeats: true
@@ -61,6 +65,10 @@ internal final class Emitter {
         timer = nil
         retryWorkItem?.cancel()
         retryWorkItem = nil
+        sendLock.lock()
+        let task = activeTask
+        sendLock.unlock()
+        task?.cancel()
     }
 
     // MARK: - Enqueue
@@ -171,7 +179,9 @@ internal final class Emitter {
 
         log("📤 Backend POST → \(request.url?.absoluteString ?? "?")")
         let task = session.dataTask(with: request) { [weak self] data, response, error in
-            if let error = error {
+            if (error as? URLError)?.code == .cancelled {
+                completion(false, nil)
+            } else if let error = error {
                 self?.log("❌ Backend send failed: \(error.localizedDescription)")
                 completion(true, nil)
             } else {
@@ -190,6 +200,14 @@ internal final class Emitter {
                 }
             }
         }
+        sendLock.lock()
+        guard telemetryEnabled() else {
+            sendLock.unlock()
+            completion(false, nil)
+            return
+        }
+        activeTask = task
+        sendLock.unlock()
         task.resume()
     }
 
@@ -225,6 +243,7 @@ internal final class Emitter {
     private func finishSend() {
         sendLock.lock()
         sendInProgress = false
+        activeTask = nil
         sendLock.unlock()
     }
 

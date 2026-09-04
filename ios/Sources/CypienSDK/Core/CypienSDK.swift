@@ -1,13 +1,5 @@
 import Foundation
 import UIKit
-import CoreLocation
-
-/// Effective OS-provided location precision. The SDK never upgrades this value.
-public enum CypienLocationPrecision: String {
-    case fine
-    case coarse
-    case unavailable
-}
 
 /// Main entry point for the Cypien Mobile SDK.
 /// All SDK functionality is accessed through the `shared` singleton.
@@ -54,9 +46,11 @@ public final class Cypien {
     public internal(set) var workspaceSettings: CypienWorkspaceSettings = .empty
     private var telemetrySettingsResolved = false
     private var startupEventsSent = false
-    private var trackingConsentGranted = false
-    private var locationConsentGranted = false
-    private var locationProvider: CypienLocationProvider?
+    internal lazy var locationController = CypienLocationController(
+        provider: CypienLocationProvider(),
+        telemetryEnabled: { [weak self] in self?.isTelemetryEnabled ?? false },
+        locationEnabled: { [weak self] in self?.workspaceSettings.mobileSettings.locationEnabled ?? false }
+    )
 
     /// Deep link URL stored when it arrives before workspace settings are fetched.
     /// Re-evaluated once overrides are available.
@@ -157,8 +151,6 @@ public final class Cypien {
         self.dynamicContentManager = dynContentMgr
         self.triggerManager = triggerMgr
         self.emitter = emitter
-        self.locationProvider = CypienLocationProvider()
-
         let runtime = RuntimeCoordinator(
             screenManager: screenMgr,
             interestManager: interestMgr,
@@ -431,52 +423,20 @@ public final class Cypien {
 
     /// Whether remote telemetry collection and delivery are enabled.
     public var isTelemetryEnabled: Bool {
-        isInitialized && telemetrySettingsResolved && !isOptedOut &&
-            workspaceSettings.mobileSettings.telemetryEnabled
-    }
-
-    /// Whether location work may be performed by host integrations.
-    public var isLocationEnabled: Bool { workspaceSettings.mobileSettings.locationEnabled }
-
-    /// Whether a location provider may run. The SDK never requests permission.
-    /// Host consent and OS authorization must both be granted.
-    public var canUseLocation: Bool {
-        isInitialized && isTelemetryEnabled && isLocationEnabled &&
-            trackingConsentGranted && locationConsentGranted &&
-            Self.hasLocationAuthorization
-    }
-
-    /// Effective OS location precision, respecting the user's reduced-accuracy choice.
-    public var locationPrecision: CypienLocationPrecision {
-        Self.locationPrecision
-    }
-
-    /// Most recent valid foreground snapshot. It is available only while the
-    /// location consent and OS authorization gates remain active.
-    public var locationSnapshot: CypienLocationSnapshot? {
-        guard canUseLocation else { return nil }
-        return locationProvider?.currentSnapshot(
-            maxAge: Self.locationCacheTTL,
-            maxAccuracyMeters: Self.maxLocationAccuracyMeters
+        CypienTelemetryPolicy.allows(
+            initialized: isInitialized,
+            settingsResolved: telemetrySettingsResolved,
+            optedOut: isOptedOut,
+            remoteEnabled: workspaceSettings.mobileSettings.telemetryEnabled,
+            trackingConsentGranted: locationController.trackingConsentGranted
         )
-    }
-
-    /// Pass the host application's tracking consent to the SDK.
-    public func setTrackingConsent(_ granted: Bool) {
-        trackingConsentGranted = granted
-    }
-
-    /// Pass the host application's location consent to the SDK.
-    public func setLocationConsent(_ granted: Bool) {
-        locationConsentGranted = granted
     }
 
     /// Stop all tracking and data collection immediately.
     /// Persists across app restarts — call `optIn()` to resume.
     public func optOut() {
-        trackingConsentGranted = false
-        locationConsentGranted = false
-        locationProvider?.clearCachedSnapshot()
+        locationController.setTrackingConsent(false)
+        locationController.setLocationConsent(false)
         optOutDefaults?.set(true, forKey: Cypien.optOutKey)
         applyTelemetryState()
         log("User opted out — tracking stopped.")
@@ -537,8 +497,9 @@ public final class Cypien {
 
     // MARK: - Private helpers
 
-    private func applyTelemetryState() {
+    internal func applyTelemetryState() {
         guard isInitialized else { return }
+        locationController.reconcile()
         let active = isTelemetryEnabled
         let trackers = workspaceSettings.sdkSettings.enabledTrackers
         if active && trackers.touch { TouchTracker.shared.start() } else { TouchTracker.shared.stop() }
@@ -554,7 +515,7 @@ public final class Cypien {
         if active { triggerManager?.start() } else { triggerManager?.stop() }
     }
 
-    private func emitStartupEventsIfReady() {
+    internal func emitStartupEventsIfReady() {
         guard isInitialized, isTelemetryEnabled, !startupEventsSent else { return }
         conversionManager?.flushPendingSessionStart()
         if workspaceSettings.mobileSettings.isAutomaticEventEnabled("app_first_open"),
@@ -572,8 +533,7 @@ public final class Cypien {
             log("WARNING: SDK not initialized. Call Cypien.shared.initialize(config:) first.")
             return false
         }
-        guard !isOptedOut else { return false }
-        return true
+        return isTelemetryEnabled
     }
 
     @discardableResult
@@ -585,48 +545,8 @@ public final class Cypien {
         return true
     }
 
-    private static var hasLocationAuthorization: Bool {
-        switch CLLocationManager.authorizationStatus() {
-        case .authorizedAlways, .authorizedWhenInUse:
-            return true
-        case .notDetermined, .restricted, .denied:
-            return false
-        @unknown default:
-            return false
-        }
-    }
-
-    private static var locationPrecision: CypienLocationPrecision {
-        guard hasLocationAuthorization else { return .unavailable }
-        if #available(iOS 14.0, *) {
-            return CLLocationManager().accuracyAuthorization == .reducedAccuracy ? .coarse : .fine
-        }
-        return .fine
-    }
-
-    private static let locationCacheTTL: TimeInterval = 15 * 60
-    private static let maxLocationAccuracyMeters = 500.0
-
     private func captureForegroundLocation() {
-        guard canUseLocation else {
-            locationProvider?.clearCachedSnapshot()
-            return
-        }
-        let precision = locationPrecision
-        guard precision != .unavailable else {
-            locationProvider?.clearCachedSnapshot()
-            return
-        }
-        locationProvider?.captureForegroundSnapshot(
-            precision: precision,
-            maxAge: Self.locationCacheTTL,
-            maxAccuracyMeters: Self.maxLocationAccuracyMeters
-        ) { [weak self] _ in
-            guard let self, self.canUseLocation else {
-                self?.locationProvider?.clearCachedSnapshot()
-                return
-            }
-        }
+        locationController.captureForegroundSnapshot()
     }
 
     internal func log(_ message: String) {
