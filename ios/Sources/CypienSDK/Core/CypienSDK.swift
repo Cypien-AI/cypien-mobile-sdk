@@ -50,11 +50,18 @@ public final class Cypien {
         provider: CypienLocationProvider(),
         telemetryEnabled: { [weak self] in self?.isTelemetryEnabled ?? false },
         locationEnabled: { [weak self] in self?.workspaceSettings.mobileSettings.locationEnabled ?? false },
-        onAuthorizationChanged: { [weak self] in self?.applyTelemetryState() }
+        onAuthorizationChanged: { [weak self] in self?.applyTelemetryState() },
+        onSnapshotAccepted: { [weak self] in self?.reconcileGeofences(near: $0) }
     )
-    internal lazy var geofenceManager = CypienGeofenceManager { [weak self] event, zoneId in
-        guard let self, self.isTelemetryEnabled else { return }
-        self.conversionManager?.track(event: event, parameters: ["zone_id": zoneId])
+    internal lazy var geofenceManager = CypienGeofenceManager(
+        locationAllowed: { [weak self] in self?.locationController.canUseLocation ?? false }
+    ) { [weak self] event, zoneId in
+        guard let self else { return }
+        self.conversionManager?.track(
+            event: event,
+            parameters: ["zone_id": zoneId],
+            deduplicate: false
+        )
     }
 
     /// Deep link URL stored when it arrives before workspace settings are fetched.
@@ -560,10 +567,10 @@ public final class Cypien {
         locationController.captureForegroundSnapshot()
     }
 
-    internal func reconcileGeofences() {
+    internal func reconcileGeofences(near location: CypienLocationSnapshot? = nil) {
         geofenceManager.reconcile(
             zones: workspaceSettings.geoZones,
-            near: locationController.currentSnapshot(),
+            near: location ?? locationController.currentSnapshot(),
             enabled: isTelemetryEnabled && locationController.canUseLocation
         )
     }

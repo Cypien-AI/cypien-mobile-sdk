@@ -724,16 +724,21 @@ private struct WorkspaceSettingsDTO: Decodable {
         } ?? CypienMobileTelemetrySettings()
 
         let remoteGeoZones = (geoZones ?? zones ?? []).compactMap { zone -> CypienGeoZone? in
-            guard !zone.zoneId.isEmpty, !zone.name.isEmpty, !zone.type.isEmpty else { return nil }
+            guard zone.type.caseInsensitiveCompare("circle") == .orderedSame,
+                  let latitude = zone.latitude,
+                  let longitude = zone.longitude,
+                  let radiusMeters = zone.radiusMeters else { return nil }
+            let transitions = zone.triggers.map {
+                Set($0.compactMap { CypienGeoTransition(rawValue: $0.lowercased()) })
+            } ?? [.enter, .exit]
             return CypienGeoZone(
                 zoneId: zone.zoneId,
                 name: zone.name,
-                type: zone.type,
-                latitude: zone.latitude,
-                longitude: zone.longitude,
-                radiusMeters: zone.radiusMeters,
+                latitude: latitude,
+                longitude: longitude,
+                radiusMeters: radiusMeters,
                 priority: zone.priority ?? 0,
-                triggers: zone.triggers ?? [],
+                transitions: transitions,
                 enabled: zone.enabled ?? true
             )
         }

@@ -5,16 +5,19 @@ import android.content.Context
 import android.content.Intent
 import android.location.LocationManager
 
-internal class CypienGeofenceReceiver : BroadcastReceiver() {
+internal class CypienGeofenceReceiver(
+    private val onTransition: (String, CypienGeoTransition) -> Unit = CypienSDK::handleGeofenceTransition
+) : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != "io.cypien.sdk.GEOFENCE") return
+        if (intent.action != CypienGeofenceManager.ACTION) return
         val identifier = intent.data?.getQueryParameter("id") ?: return
-        val zoneId = CypienGeoZoneIdentifier.zoneId(identifier) ?: return
-        val event = if (intent.getBooleanExtra(LocationManager.KEY_PROXIMITY_ENTERING, false)) {
-            "geo_enter"
+        if (!CypienGeoZoneIdentifier.isOwned(identifier)) return
+        if (!intent.hasExtra(LocationManager.KEY_PROXIMITY_ENTERING)) return
+        val transition = if (intent.getBooleanExtra(LocationManager.KEY_PROXIMITY_ENTERING, false)) {
+            CypienGeoTransition.ENTER
         } else {
-            "geo_exit"
+            CypienGeoTransition.EXIT
         }
-        CypienSDK.track(event, mapOf("zone_id" to zoneId))
+        onTransition(identifier, transition)
     }
 }

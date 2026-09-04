@@ -76,7 +76,8 @@ object CypienSDK {
         telemetryEnabled = { isTelemetryEnabled },
         locationEnabled = { workspaceSettings.mobileSettings.locationEnabled },
         authorizationGranted = { CypienLocationAuthorization.isGranted(application) },
-        precisionProvider = { CypienLocationAuthorization.precision(application) }
+        precisionProvider = { CypienLocationAuthorization.precision(application) },
+        onSnapshotAccepted = { reconcileGeofences(near = it) }
     )
 
     /** Deep link stored until workspace override rules are available. */
@@ -122,7 +123,6 @@ object CypienSDK {
         val initial = settingsLoad.initial
         workspaceSettings = initial
         telemetrySettingsResolved = settingsLoad.telemetryResolved
-        geofenceManager = CypienGeofenceManager(ctx)
         ctx.getSharedPreferences("io.cypien.sdk", Context.MODE_PRIVATE).edit()
             .putBoolean(WorkspaceSettingsFetcher.TELEMETRY_ENABLED_KEY, initial.mobileSettings.telemetryEnabled)
             .putBoolean(WorkspaceSettingsFetcher.TELEMETRY_RESOLVED_KEY, settingsLoad.telemetryResolved)
@@ -160,6 +160,13 @@ object CypienSDK {
         this.dynamicContentManager = dynContentMgr
         this.triggerManager        = triggerMgr
         this.emitter               = emitter
+        this.geofenceManager        = CypienGeofenceManager(
+            context = ctx,
+            locationAllowed = { geofenceAvailability == CypienGeofenceAvailability.AVAILABLE },
+            onEvent = { event, zoneId ->
+                conversionManager?.track(event, mapOf("zone_id" to zoneId), deduplicate = false)
+            }
+        )
         this.locationController.installProvider(CypienLocationProvider(ctx))
         telemetryPreferences(ctx).edit()
             .putBoolean(TRACKING_CONSENT_KEY, locationController.trackingConsentGranted)
@@ -407,6 +414,16 @@ object CypienSDK {
     val locationSnapshot: CypienLocationSnapshot?
         get() = locationController.currentSnapshot()
 
+    /** Current Android geofence support state. */
+    val geofenceAvailability: CypienGeofenceAvailability
+        get() = when {
+            !isTelemetryEnabled || !locationController.canUseLocation -> CypienGeofenceAvailability.DISABLED
+            locationController.precision != CypienLocationPrecision.FINE ->
+                CypienGeofenceAvailability.FINE_LOCATION_PERMISSION_REQUIRED
+            (config?.maxCypienGeofences ?: 0) <= 0 -> CypienGeofenceAvailability.CAPACITY_NOT_CONFIGURED
+            else -> CypienGeofenceAvailability.AVAILABLE
+        }
+
     /** Pass the host application's tracking consent to the SDK. */
     fun setTrackingConsent(granted: Boolean) {
         locationController.setTrackingConsent(granted)
@@ -521,12 +538,17 @@ object CypienSDK {
         locationController.captureForegroundSnapshot()
     }
 
-    private fun reconcileGeofences() {
+    private fun reconcileGeofences(near: CypienLocationSnapshot? = null) {
         geofenceManager?.reconcile(
             zones = workspaceSettings.geoZones,
-            near = locationController.currentSnapshot(),
-            enabled = isTelemetryEnabled && locationController.canUseLocation
+            near = near ?: locationController.currentSnapshot(),
+            enabled = geofenceAvailability == CypienGeofenceAvailability.AVAILABLE,
+            limit = config?.maxCypienGeofences ?: 0
         )
+    }
+
+    internal fun handleGeofenceTransition(identifier: String, transition: CypienGeoTransition) {
+        geofenceManager?.handleTransition(identifier, transition)
     }
 
     private fun telemetryPreferences(context: Context) =

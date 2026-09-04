@@ -979,7 +979,8 @@ CypienConfig(
     apiKey = "YOUR_API_KEY",           // Required — obtain from Cypien Dashboard
     environment = CypienEnvironment.PRODUCTION,
     debugMode = false,
-    emitInterval = 15L
+    emitInterval = 15L,
+    maxCypienGeofences = 20 // Slots explicitly allocated by the host app
 )
 ```
 
@@ -990,6 +991,7 @@ CypienConfig(
 | `debugMode` | `false` | Enables verbose console logging |
 | `emitInterval` | `15.0` | Seconds between event batch sends |
 | `environment` | `.production` | Target environment (`.production` only) |
+| `maxCypienGeofences` | `0` | Android slots allocated to Cypien; `0` disables geofencing |
 
 ---
 
@@ -1016,9 +1018,11 @@ CypienConfig(
 Dashboard geo-zones are available after settings fetch through
 `Cypien.shared.workspaceSettings.geoZones` (iOS) or
 `CypienSDK.workspaceSettings.geoZones` (Android). Ticket 12 delivers the
-remote configuration. Native registration is consent-gated, capped at 20 iOS
-regions / 100 Android proximity alerts, and only reconciles the SDK's
-`cypien.geo.*` identifiers; host-owned geofences are left untouched.
+Native registration is consent-gated and supports typed
+circle `enter`/`exit` transitions. iOS reserves capacity after counting host
+regions. Android requires fine location and an explicit `maxCypienGeofences`
+allocation because its 100-alert platform limit is shared with host alerts.
+The SDK only reconciles its `cypien.geo.*` identifiers.
 
 ### Commerce (`commerce`)
 

@@ -321,22 +321,29 @@ internal class WorkspaceSettingsFetcher(
                 val zoneId = zone.optString("zone_id").ifEmpty { zone.optString("zoneId") }
                     .takeIf { it.isNotEmpty() } ?: return@mapNotNull null
                 val name = zone.optString("name").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-                val type = zone.optString("type").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-                CypienGeoZone(
-                    zoneId = zoneId,
-                    name = name,
-                    type = type,
-                    latitude = zone.optionalDouble("latitude"),
-                    longitude = zone.optionalDouble("longitude"),
-                    radiusMeters = zone.optionalDouble("radius_m"),
-                    priority = zone.optInt("priority", 0),
-                    triggers = zone.optJSONArray("triggers")?.let { triggers ->
-                        (0 until triggers.length()).mapNotNull { index ->
-                            triggers.optString(index).takeIf(String::isNotEmpty)
+                if (!zone.optString("type").equals("circle", ignoreCase = true)) return@mapNotNull null
+                val latitude = zone.optionalDouble("latitude") ?: return@mapNotNull null
+                val longitude = zone.optionalDouble("longitude") ?: return@mapNotNull null
+                val radius = zone.optionalDouble("radius_m") ?: return@mapNotNull null
+                val transitions = zone.optJSONArray("triggers")?.let { triggers ->
+                    (0 until triggers.length()).mapNotNull { index ->
+                        enumValues<CypienGeoTransition>().firstOrNull {
+                            it.name.equals(triggers.optString(index), ignoreCase = true)
                         }
-                    } ?: emptyList(),
-                    enabled = if (zone.has("enabled")) zone.optBoolean("enabled") else true
-                )
+                    }.toSet()
+                } ?: setOf(CypienGeoTransition.ENTER, CypienGeoTransition.EXIT)
+                runCatching {
+                    CypienGeoZone(
+                        zoneId = zoneId,
+                        name = name,
+                        latitude = latitude,
+                        longitude = longitude,
+                        radiusMeters = radius,
+                        priority = zone.optInt("priority", 0),
+                        transitions = transitions,
+                        enabled = if (zone.has("enabled")) zone.optBoolean("enabled") else true
+                    )
+                }.getOrNull()
             }
 
         // ── contentSettings (Phase 2) ────────────────────────────────────────

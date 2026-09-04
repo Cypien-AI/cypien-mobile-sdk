@@ -12,7 +12,7 @@ internal enum CypienGeoZoneSelector {
 
         let reference = location.flatMap { isValidLocation($0) ? $0 : nil }
         return zones
-            .filter(isSelectable)
+            .filter(\.enabled)
             .sorted { lhs, rhs in
                 if lhs.priority != rhs.priority {
                     return lhs.priority > rhs.priority
@@ -30,25 +30,14 @@ internal enum CypienGeoZoneSelector {
             .map { $0 }
     }
 
-    private static func isSelectable(_ zone: CypienGeoZone) -> Bool {
-        guard zone.enabled,
-              zone.type.caseInsensitiveCompare("circle") == .orderedSame,
-              let latitude = zone.latitude,
-              let longitude = zone.longitude,
-              let radius = zone.radiusMeters else { return false }
-        return !zone.zoneId.isEmpty && latitude.isFinite && (-90...90).contains(latitude) &&
-            longitude.isFinite && (-180...180).contains(longitude) &&
-            radius.isFinite && radius > 0
-    }
-
     private static func isValidLocation(_ location: CypienLocationSnapshot) -> Bool {
         location.latitude.isFinite && (-90...90).contains(location.latitude) &&
             location.longitude.isFinite && (-180...180).contains(location.longitude)
     }
 
     private static func distance(from zone: CypienGeoZone, to location: CypienLocationSnapshot) -> Double {
-        let latitude = zone.latitude! * .pi / 180
-        let longitude = zone.longitude! * .pi / 180
+        let latitude = zone.latitude * .pi / 180
+        let longitude = zone.longitude * .pi / 180
         let locationLatitude = location.latitude * .pi / 180
         let locationLongitude = location.longitude * .pi / 180
         let latitudeDelta = locationLatitude - latitude
@@ -63,8 +52,8 @@ internal enum CypienGeoZoneSelector {
 internal enum CypienGeoZoneIdentifier {
     static let prefix = "cypien.geo."
 
-    static func identifier(for zoneId: String) -> String {
-        prefix + zoneId
+    static func identifier(for zoneId: String, generation: String) -> String {
+        "\(prefix)\(generation).\(zoneId)"
     }
 
     static func isOwned(_ identifier: String) -> Bool {
@@ -73,6 +62,9 @@ internal enum CypienGeoZoneIdentifier {
 
     static func zoneId(from identifier: String) -> String? {
         guard isOwned(identifier) else { return nil }
-        return String(identifier.dropFirst(prefix.count))
+        let remainder = identifier.dropFirst(prefix.count)
+        guard let separator = remainder.firstIndex(of: ".") else { return nil }
+        let zoneId = remainder[remainder.index(after: separator)...]
+        return zoneId.isEmpty ? nil : String(zoneId)
     }
 }

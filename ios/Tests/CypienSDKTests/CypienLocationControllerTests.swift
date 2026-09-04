@@ -72,7 +72,8 @@ final class CypienLocationControllerTests: XCTestCase {
     func testCaptureUsesOnePolicyAndAllowsRetryAfterFailure() {
         let provider = FakeLocationProvider()
         let policy = CypienLocationPolicy(maxAge: 12, maxAccuracyMeters: 34)
-        let controller = enabledController(provider: provider, policy: policy)
+        var accepted: CypienLocationSnapshot?
+        let controller = enabledController(provider: provider, policy: policy) { accepted = $0 }
 
         controller.captureForegroundSnapshot()
         controller.captureForegroundSnapshot()
@@ -83,6 +84,8 @@ final class CypienLocationControllerTests: XCTestCase {
         provider.complete(nil)
         controller.captureForegroundSnapshot()
         XCTAssertEqual(provider.captureCount, 2)
+        provider.complete(snapshot())
+        XCTAssertNotNil(accepted)
     }
 
     func testRevocationCancelsClearsAndRejectsLateCallback() {
@@ -123,7 +126,8 @@ final class CypienLocationControllerTests: XCTestCase {
 
     private func enabledController(
         provider: FakeLocationProvider,
-        policy: CypienLocationPolicy = .standard
+        policy: CypienLocationPolicy = .standard,
+        onSnapshotAccepted: @escaping (CypienLocationSnapshot) -> Void = { _ in }
     ) -> CypienLocationController {
         let controller = CypienLocationController(
             provider: provider,
@@ -131,7 +135,8 @@ final class CypienLocationControllerTests: XCTestCase {
             telemetryEnabled: { true },
             locationEnabled: { true },
             authorizationGranted: { true },
-            precisionProvider: { .fine }
+            precisionProvider: { .fine },
+            onSnapshotAccepted: onSnapshotAccepted
         )
         controller.setTrackingConsent(true)
         controller.setLocationConsent(true)

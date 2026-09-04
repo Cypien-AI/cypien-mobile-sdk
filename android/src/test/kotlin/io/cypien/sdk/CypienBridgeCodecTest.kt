@@ -15,6 +15,7 @@ class CypienBridgeCodecTest {
             "apiKey" to "key",
             "endpointURL" to "https://example.test/events",
             "emitInterval" to 9,
+            "maxCypienGeofences" to 12,
             "workspaceSettings" to mapOf(
                 "networkPattern" to "/checkout",
                 "pageSettings" to mapOf(
@@ -36,6 +37,7 @@ class CypienBridgeCodecTest {
 
         assertEquals("42", config.workspaceId)
         assertEquals(9, config.emitInterval)
+        assertEquals(12, config.maxCypienGeofences)
         assertEquals(listOf("admin"), config.workspaceSettings?.pageSettings?.excludePaths)
         assertEquals(CypienPathMatchType.STARTS_WITH, config.workspaceSettings?.pageSettings?.pages?.first()?.matchType)
         assertEquals(CypienEventType.ADD_TO_WISHLIST, config.workspaceSettings?.conversionSettings?.screens?.first()?.type)

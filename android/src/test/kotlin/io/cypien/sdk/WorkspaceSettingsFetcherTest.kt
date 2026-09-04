@@ -2,6 +2,7 @@ package io.cypien.sdk
 
 import androidx.test.core.app.ApplicationProvider
 import io.cypien.sdk.core.CypienWorkspaceConversionSettings
+import io.cypien.sdk.core.CypienGeoTransition
 import io.cypien.sdk.core.CypienWorkspacePageSettings
 import io.cypien.sdk.core.CypienWorkspaceSettings
 import io.cypien.sdk.core.WorkspaceSettingsFetcher
@@ -154,12 +155,11 @@ class WorkspaceSettingsFetcherTest {
         val zone = settings.geoZones.single()
         assertEquals("IST_AIRPORT", zone.zoneId)
         assertEquals("İstanbul Havalimanı", zone.name)
-        assertEquals("circle", zone.type)
-        assertEquals(41.2753, zone.latitude!!, 0.0001)
-        assertEquals(28.7519, zone.longitude!!, 0.0001)
-        assertEquals(500.0, zone.radiusMeters!!, 0.0001)
+        assertEquals(41.2753, zone.latitude, 0.0001)
+        assertEquals(28.7519, zone.longitude, 0.0001)
+        assertEquals(500.0, zone.radiusMeters, 0.0001)
         assertEquals(100, zone.priority)
-        assertEquals(listOf("enter", "exit", "dwell"), zone.triggers)
+        assertEquals(setOf(CypienGeoTransition.ENTER, CypienGeoTransition.EXIT), zone.transitions)
         assertTrue(zone.enabled)
     }
 

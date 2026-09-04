@@ -6,9 +6,7 @@ final class GeoZoneSelectorTests: XCTestCase {
         let zones = [
             zone(id: "near", latitude: 0, longitude: 0, priority: 50),
             zone(id: "far", latitude: 0, longitude: 1, priority: 50),
-            zone(id: "disabled", enabled: false),
-            zone(id: "polygon", type: "polygon"),
-            zone(id: "missing-radius", radiusMeters: nil)
+            zone(id: "disabled", enabled: false)
         ] + (0..<20).map { zone(id: "low-\($0)", priority: 10) }
         let location = CypienLocationSnapshot(
             latitude: 0,
@@ -22,12 +20,12 @@ final class GeoZoneSelectorTests: XCTestCase {
 
         XCTAssertEqual(selected.count, CypienGeoZoneSelector.maxMonitoredRegions)
         XCTAssertEqual(selected.prefix(2).map(\.zoneId), ["near", "far"])
-        XCTAssertFalse(selected.contains { ["disabled", "polygon", "missing-radius"].contains($0.zoneId) })
+        XCTAssertFalse(selected.contains { $0.zoneId == "disabled" })
         XCTAssertTrue(CypienGeoZoneSelector.select(zones: zones, limit: 0).isEmpty)
     }
 
     func testSDKRegionIdentifiersCannotClaimHostRegions() {
-        let sdkIdentifier = CypienGeoZoneIdentifier.identifier(for: "airport")
+        let sdkIdentifier = CypienGeoZoneIdentifier.identifier(for: "airport", generation: "1")
 
         XCTAssertTrue(CypienGeoZoneIdentifier.isOwned(sdkIdentifier))
         XCTAssertFalse(CypienGeoZoneIdentifier.isOwned("host.checkout"))
@@ -37,22 +35,20 @@ final class GeoZoneSelectorTests: XCTestCase {
 
     private func zone(
         id: String,
-        latitude: Double? = 0,
-        longitude: Double? = 0,
-        radiusMeters: Double? = 100,
+        latitude: Double = 0,
+        longitude: Double = 0,
+        radiusMeters: Double = 100,
         priority: Int = 0,
-        type: String = "circle",
         enabled: Bool = true
     ) -> CypienGeoZone {
         CypienGeoZone(
             zoneId: id,
             name: id,
-            type: type,
             latitude: latitude,
             longitude: longitude,
             radiusMeters: radiusMeters,
             priority: priority,
             enabled: enabled
-        )
+        )!
     }
 }

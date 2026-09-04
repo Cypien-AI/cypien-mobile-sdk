@@ -43,18 +43,30 @@ data class CypienWorkspaceSettings(
     fun isModuleEnabled(module: String): Boolean = moduleSettings[module] ?: false
 }
 
-/** A geo-zone delivered by remote workspace settings. */
+enum class CypienGeoTransition(val eventName: String) {
+    ENTER("geo_enter"),
+    EXIT("geo_exit")
+}
+
+/** A validated circular geo-zone delivered by remote workspace settings. */
 data class CypienGeoZone(
     val zoneId: String,
     val name: String,
-    val type: String,
-    val latitude: Double? = null,
-    val longitude: Double? = null,
-    val radiusMeters: Double? = null,
+    val latitude: Double,
+    val longitude: Double,
+    val radiusMeters: Double,
     val priority: Int = 0,
-    val triggers: List<String> = emptyList(),
+    val transitions: Set<CypienGeoTransition> = setOf(CypienGeoTransition.ENTER, CypienGeoTransition.EXIT),
     val enabled: Boolean = true
-)
+) {
+    init {
+        require(zoneId.isNotEmpty() && name.isNotEmpty())
+        require(latitude.isFinite() && latitude in -90.0..90.0)
+        require(longitude.isFinite() && longitude in -180.0..180.0)
+        require(radiusMeters.isFinite() && radiusMeters > 0.0 && radiusMeters <= Float.MAX_VALUE)
+        require(transitions.isNotEmpty())
+    }
+}
 
 /** Versioned remote controls for collection and automatic lifecycle events. */
 data class CypienMobileTelemetrySettings(

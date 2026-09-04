@@ -156,6 +156,8 @@ class CypienConfig {
   final bool debugMode;
   final int emitInterval;
   final bool autoInterceptNetwork;
+  /// Android geofence slots allocated by the host app. Zero disables geofencing.
+  final int maxCypienGeofences;
 
   const CypienConfig({
     required this.workspaceId,
@@ -165,6 +167,7 @@ class CypienConfig {
     this.debugMode = false,
     this.emitInterval = 15,
     this.autoInterceptNetwork = false,
+    this.maxCypienGeofences = 0,
   });
 
   Map<String, dynamic> toMap() => {
@@ -176,6 +179,7 @@ class CypienConfig {
         'debugMode': debugMode,
         'emitInterval': emitInterval,
         'autoInterceptNetwork': autoInterceptNetwork,
+        'maxCypienGeofences': maxCypienGeofences,
       };
 }
 

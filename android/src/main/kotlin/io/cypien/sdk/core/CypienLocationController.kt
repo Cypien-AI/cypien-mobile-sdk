@@ -37,7 +37,8 @@ internal class CypienLocationController(
     private val telemetryEnabled: () -> Boolean,
     private val locationEnabled: () -> Boolean,
     private val authorizationGranted: () -> Boolean,
-    private val precisionProvider: () -> CypienLocationPrecision
+    private val precisionProvider: () -> CypienLocationPrecision,
+    private val onSnapshotAccepted: (CypienLocationSnapshot) -> Unit = {}
 ) {
     private var provider = provider
     private var generation = 0L
@@ -93,14 +94,18 @@ internal class CypienLocationController(
         val activeProvider = provider ?: return
         requestInFlight = true
         val requestGeneration = generation
-        activeProvider.captureForegroundSnapshot(precision, policy) {
+        activeProvider.captureForegroundSnapshot(precision, policy) { snapshot ->
             synchronized(this) {
                 if (requestGeneration != generation) {
                     activeProvider.cancelAndClear()
                     return@synchronized
                 }
                 requestInFlight = false
-                if (!canUseLocation) invalidate()
+                if (!canUseLocation) {
+                    invalidate()
+                    return@synchronized
+                }
+                snapshot?.let(onSnapshotAccepted)
             }
         }
     }

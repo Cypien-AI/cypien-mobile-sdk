@@ -28,8 +28,6 @@ internal class ConversionManager(
         private val TIER2 = setOf("view_item", "sign_up", "generate_lead", "form_submit",
                                   "add_payment_info", "add_shipping_info")
         private const val DEDUPE_WINDOW_MS = 2000L
-        private val GEO_EVENTS = setOf("geo_enter", "geo_exit", "geo_dwell")
-        private const val GEO_STATE_KEY_PREFIX = "cypien_geo_dedupe_"
     }
 
     private val sentKeys = mutableSetOf<String>()
@@ -37,21 +35,15 @@ internal class ConversionManager(
 
     // MARK: - Core track
 
-    fun track(event: String, parameters: Map<String, Any>? = null) {
+    fun track(event: String, parameters: Map<String, Any>? = null, deduplicate: Boolean = true) {
         val mobileSettings = settingsProvider().mobileSettings
         if (!telemetryEnabled() || !mobileSettings.telemetryEnabled || !mobileSettings.isAutomaticEventEnabled(event)) return
-        val geoZoneId = geoZoneId(event, parameters)
-        val isGeoEvent = geoZoneId != null
         val key = "$event:${parameters.hashCode()}"
-        synchronized(lock) {
-            if (geoZoneId != null) {
-                if (!shouldEmitGeoEvent(event, geoZoneId)) { log("Dedupe: $event"); return }
-            } else {
+        if (deduplicate) {
+            synchronized(lock) {
                 if (sentKeys.contains(key)) { log("Dedupe: $event"); return }
                 sentKeys.add(key)
             }
-        }
-        if (!isGeoEvent) {
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                 synchronized(lock) { sentKeys.remove(key) }
             }, DEDUPE_WINDOW_MS)
@@ -239,31 +231,4 @@ internal class ConversionManager(
 
     private fun log(msg: String) = io.cypien.sdk.core.CypienSDK.log("[ConversionManager] $msg")
 
-    private fun geoZoneId(event: String, parameters: Map<String, Any>?): String? {
-        if (event !in GEO_EVENTS) return null
-        return (parameters?.get("zone_id") as? String)?.takeIf { it.isNotEmpty() }
-    }
-
-    private fun shouldEmitGeoEvent(event: String, zoneId: String): Boolean {
-        val key = GEO_STATE_KEY_PREFIX + zoneId
-        val state = storage.prefs.getString(key)
-        return when (event) {
-            "geo_enter" -> {
-                if (state == "inside" || state == "inside:dwell") return false
-                storage.prefs.setString(key, "inside")
-                true
-            }
-            "geo_exit" -> {
-                if (state == "outside") return false
-                storage.prefs.setString(key, "outside")
-                true
-            }
-            "geo_dwell" -> {
-                if (state == "outside" || state == "inside:dwell") return false
-                storage.prefs.setString(key, "inside:dwell")
-                true
-            }
-            else -> true
-        }
-    }
 }

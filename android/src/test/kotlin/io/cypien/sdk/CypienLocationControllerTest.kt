@@ -70,7 +70,8 @@ class CypienLocationControllerTest {
     fun captureUsesOnePolicyAndAllowsRetryAfterFailure() {
         val provider = FakeLocationProvider()
         val policy = CypienLocationPolicy(12, 34.0)
-        val controller = enabledController(provider, policy)
+        var accepted: CypienLocationSnapshot? = null
+        val controller = enabledController(provider, policy) { accepted = it }
 
         controller.captureForegroundSnapshot()
         controller.captureForegroundSnapshot()
@@ -81,6 +82,8 @@ class CypienLocationControllerTest {
         provider.complete(null)
         controller.captureForegroundSnapshot()
         assertEquals(2, provider.captureCount)
+        provider.complete(snapshot())
+        assertTrue(accepted != null)
     }
 
     @Test
@@ -123,14 +126,16 @@ class CypienLocationControllerTest {
 
     private fun enabledController(
         provider: FakeLocationProvider,
-        policy: CypienLocationPolicy = CypienLocationPolicy.STANDARD
+        policy: CypienLocationPolicy = CypienLocationPolicy.STANDARD,
+        onSnapshotAccepted: (CypienLocationSnapshot) -> Unit = {}
     ) = CypienLocationController(
         provider = provider,
         policy = policy,
         telemetryEnabled = { true },
         locationEnabled = { true },
         authorizationGranted = { true },
-        precisionProvider = { CypienLocationPrecision.FINE }
+        precisionProvider = { CypienLocationPrecision.FINE },
+        onSnapshotAccepted = onSnapshotAccepted
     ).also {
         it.setTrackingConsent(true)
         it.setLocationConsent(true)

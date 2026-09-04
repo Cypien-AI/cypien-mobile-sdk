@@ -34,6 +34,7 @@ internal final class CypienLocationController {
     private let authorizationGranted: () -> Bool
     private let precisionProvider: () -> CypienLocationPrecision
     private let onAuthorizationChanged: () -> Void
+    private let onSnapshotAccepted: (CypienLocationSnapshot) -> Void
     private var generation = 0
     private var requestInFlight = false
 
@@ -47,7 +48,8 @@ internal final class CypienLocationController {
         locationEnabled: @escaping () -> Bool,
         authorizationGranted: @escaping () -> Bool = { CypienLocationAuthorization.isGranted },
         precisionProvider: @escaping () -> CypienLocationPrecision = { CypienLocationAuthorization.precision },
-        onAuthorizationChanged: @escaping () -> Void = {}
+        onAuthorizationChanged: @escaping () -> Void = {},
+        onSnapshotAccepted: @escaping (CypienLocationSnapshot) -> Void = { _ in }
     ) {
         self.provider = provider
         self.policy = policy
@@ -56,6 +58,7 @@ internal final class CypienLocationController {
         self.authorizationGranted = authorizationGranted
         self.precisionProvider = precisionProvider
         self.onAuthorizationChanged = onAuthorizationChanged
+        self.onSnapshotAccepted = onSnapshotAccepted
         provider.authorizationDidChange = { [weak self] in
             guard let self else { return }
             self.reconcile()
@@ -99,14 +102,18 @@ internal final class CypienLocationController {
 
         requestInFlight = true
         let requestGeneration = generation
-        provider.captureForegroundSnapshot(precision: precision, policy: policy) { [weak self] _ in
+        provider.captureForegroundSnapshot(precision: precision, policy: policy) { [weak self] snapshot in
             guard let self else { return }
             guard requestGeneration == self.generation else {
                 self.provider.cancelAndClear()
                 return
             }
             self.requestInFlight = false
-            if !self.canUseLocation { self.invalidate() }
+            guard self.canUseLocation else {
+                self.invalidate()
+                return
+            }
+            if let snapshot { self.onSnapshotAccepted(snapshot) }
         }
     }
 

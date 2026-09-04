@@ -66,7 +66,10 @@ data class CypienConfig(
     val autoInterceptNetwork: Boolean = false,
 
     /** Require OS location permission before any telemetry starts. Default: false */
-    val requireLocationPermissionForTracking: Boolean = false
+    val requireLocationPermissionForTracking: Boolean = false,
+
+    /** Geofence slots allocated by the host app to Cypien. Zero disables Android geofencing. */
+    val maxCypienGeofences: Int = 0
 ) {
     /** Backwards-compatible constructor with explicit endpointURL (String). */
     constructor(
@@ -77,7 +80,8 @@ data class CypienConfig(
         debugMode: Boolean = false,
         emitInterval: Long = 15L,
         autoInterceptNetwork: Boolean = false,
-        requireLocationPermissionForTracking: Boolean = false
+        requireLocationPermissionForTracking: Boolean = false,
+        maxCypienGeofences: Int = 0
     ) : this(
         workspaceId = workspaceId,
         apiKey = apiKey,
@@ -87,7 +91,8 @@ data class CypienConfig(
         debugMode = debugMode,
         emitInterval = emitInterval,
         autoInterceptNetwork = autoInterceptNetwork,
-        requireLocationPermissionForTracking = requireLocationPermissionForTracking
+        requireLocationPermissionForTracking = requireLocationPermissionForTracking,
+        maxCypienGeofences = maxCypienGeofences
     )
 
     /** Returns a copy with the given settings applied (used internally after remote fetch). */

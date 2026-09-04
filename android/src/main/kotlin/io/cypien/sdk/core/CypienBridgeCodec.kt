@@ -16,7 +16,8 @@ object CypienBridgeCodec {
                 emitInterval = (map["emitInterval"] as? Number)?.toLong() ?: 15L,
                 autoInterceptNetwork = map["autoInterceptNetwork"] as? Boolean ?: false,
                 requireLocationPermissionForTracking =
-                    map["requireLocationPermissionForTracking"] as? Boolean ?: false
+                    map["requireLocationPermissionForTracking"] as? Boolean ?: false,
+                maxCypienGeofences = (map["maxCypienGeofences"] as? Number)?.toInt() ?: 0
             )
             val endpoint = map["endpointURL"] ?: return@runCatching common
             val endpointURL = URL(endpoint as? String ?: return null)

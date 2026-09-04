@@ -20,7 +20,7 @@ internal object CypienGeoZoneSelector {
         val reference = near?.takeIf(::isValidLocation)
         return zones
             .asSequence()
-            .filter(::isSelectable)
+            .filter(CypienGeoZone::enabled)
             .sortedWith(Comparator { lhs, rhs ->
                 if (lhs.priority != rhs.priority) {
                     return@Comparator rhs.priority.compareTo(lhs.priority)
@@ -35,23 +35,13 @@ internal object CypienGeoZoneSelector {
             .toList()
     }
 
-    private fun isSelectable(zone: CypienGeoZone): Boolean {
-        val latitude = zone.latitude ?: return false
-        val longitude = zone.longitude ?: return false
-        val radius = zone.radiusMeters ?: return false
-        return zone.zoneId.isNotEmpty() && zone.enabled && zone.type.equals("circle", ignoreCase = true) &&
-            latitude.isFinite() && latitude in -90.0..90.0 &&
-            longitude.isFinite() && longitude in -180.0..180.0 &&
-            radius.isFinite() && radius > 0.0
-    }
-
     private fun isValidLocation(location: CypienLocationSnapshot): Boolean =
         location.latitude.isFinite() && location.latitude in -90.0..90.0 &&
             location.longitude.isFinite() && location.longitude in -180.0..180.0
 
     private fun distance(zone: CypienGeoZone, location: CypienLocationSnapshot): Double {
-        val latitude = Math.toRadians(zone.latitude!!)
-        val longitude = Math.toRadians(zone.longitude!!)
+        val latitude = Math.toRadians(zone.latitude)
+        val longitude = Math.toRadians(zone.longitude)
         val locationLatitude = Math.toRadians(location.latitude)
         val locationLongitude = Math.toRadians(location.longitude)
         val latitudeDelta = locationLatitude - latitude
@@ -66,10 +56,12 @@ internal object CypienGeoZoneSelector {
 internal object CypienGeoZoneIdentifier {
     const val PREFIX = "cypien.geo."
 
-    fun identifier(zoneId: String): String = PREFIX + zoneId
+    fun identifier(zoneId: String, generation: String): String = "$PREFIX$generation.$zoneId"
 
     fun isOwned(identifier: String): Boolean = identifier.startsWith(PREFIX)
 
-    fun zoneId(identifier: String): String? =
-        identifier.takeIf(::isOwned)?.removePrefix(PREFIX)?.takeIf { it.isNotEmpty() }
+    fun zoneId(identifier: String): String? {
+        if (!isOwned(identifier)) return null
+        return identifier.removePrefix(PREFIX).substringAfter('.', "").takeIf { it.isNotEmpty() }
+    }
 }

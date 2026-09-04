@@ -122,53 +122,47 @@ public struct CypienWorkspaceSettings {
     }
 }
 
-/// A geo-zone delivered by remote workspace settings.
-///
-/// Coordinates and radius are optional so the settings can carry polygon
-/// definitions until native polygon handling is added.
-public struct CypienGeoZone: Codable {
+public enum CypienGeoTransition: String, CaseIterable {
+    case enter
+    case exit
+
+    internal var eventName: String { "geo_\(rawValue)" }
+}
+
+/// A validated circular geo-zone delivered by remote workspace settings.
+public struct CypienGeoZone: Equatable {
     public let zoneId: String
     public let name: String
-    public let type: String
-    public let latitude: Double?
-    public let longitude: Double?
-    public let radiusMeters: Double?
+    public let latitude: Double
+    public let longitude: Double
+    public let radiusMeters: Double
     public let priority: Int
-    public let triggers: [String]
+    public let transitions: Set<CypienGeoTransition>
     public let enabled: Bool
 
-    public init(
+    public init?(
         zoneId: String,
         name: String,
-        type: String,
-        latitude: Double? = nil,
-        longitude: Double? = nil,
-        radiusMeters: Double? = nil,
+        latitude: Double,
+        longitude: Double,
+        radiusMeters: Double,
         priority: Int = 0,
-        triggers: [String] = [],
+        transitions: Set<CypienGeoTransition> = [.enter, .exit],
         enabled: Bool = true
     ) {
+        guard !zoneId.isEmpty, !name.isEmpty,
+              latitude.isFinite, (-90...90).contains(latitude),
+              longitude.isFinite, (-180...180).contains(longitude),
+              radiusMeters.isFinite, radiusMeters > 0,
+              !transitions.isEmpty else { return nil }
         self.zoneId = zoneId
         self.name = name
-        self.type = type
         self.latitude = latitude
         self.longitude = longitude
         self.radiusMeters = radiusMeters
         self.priority = priority
-        self.triggers = triggers
+        self.transitions = transitions
         self.enabled = enabled
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case zoneId = "zone_id"
-        case name
-        case type
-        case latitude
-        case longitude
-        case radiusMeters = "radius_m"
-        case priority
-        case triggers
-        case enabled
     }
 }
 

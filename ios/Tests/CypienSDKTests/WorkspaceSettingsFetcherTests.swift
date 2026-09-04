@@ -112,12 +112,11 @@ final class WorkspaceSettingsFetcherTests: XCTestCase {
 
         XCTAssertEqual(zone.zoneId, "IST_AIRPORT")
         XCTAssertEqual(zone.name, "İstanbul Havalimanı")
-        XCTAssertEqual(zone.type, "circle")
         XCTAssertEqual(zone.latitude, 41.2753)
         XCTAssertEqual(zone.longitude, 28.7519)
         XCTAssertEqual(zone.radiusMeters, 500)
         XCTAssertEqual(zone.priority, 100)
-        XCTAssertEqual(zone.triggers, ["enter", "exit", "dwell"])
+        XCTAssertEqual(zone.transitions, [.enter, .exit])
         XCTAssertTrue(zone.enabled)
     }
 
