@@ -39,7 +39,7 @@ internal object CypienGeoZoneSelector {
         val latitude = zone.latitude ?: return false
         val longitude = zone.longitude ?: return false
         val radius = zone.radiusMeters ?: return false
-        return zone.enabled && zone.type.equals("circle", ignoreCase = true) &&
+        return zone.zoneId.isNotEmpty() && zone.enabled && zone.type.equals("circle", ignoreCase = true) &&
             latitude.isFinite() && latitude in -90.0..90.0 &&
             longitude.isFinite() && longitude in -180.0..180.0 &&
             radius.isFinite() && radius > 0.0
@@ -61,4 +61,15 @@ internal object CypienGeoZoneSelector {
             sin(longitudeDelta / 2) * sin(longitudeDelta / 2)
         return 2 * 6_371_000 * atan2(sqrt(min(1.0, sine)), sqrt(max(0.0, 1.0 - sine)))
     }
+}
+
+internal object CypienGeoZoneIdentifier {
+    const val PREFIX = "cypien.geo."
+
+    fun identifier(zoneId: String): String = PREFIX + zoneId
+
+    fun isOwned(identifier: String): Boolean = identifier.startsWith(PREFIX)
+
+    fun zoneId(identifier: String): String? =
+        identifier.takeIf(::isOwned)?.removePrefix(PREFIX)?.takeIf { it.isNotEmpty() }
 }

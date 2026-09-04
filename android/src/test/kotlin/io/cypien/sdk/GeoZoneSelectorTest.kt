@@ -1,6 +1,7 @@
 package io.cypien.sdk
 
 import io.cypien.sdk.core.CypienGeoZone
+import io.cypien.sdk.core.CypienGeoZoneIdentifier
 import io.cypien.sdk.core.CypienGeoZoneSelector
 import io.cypien.sdk.core.CypienLocationPrecision
 import io.cypien.sdk.core.CypienLocationSnapshot
@@ -33,6 +34,16 @@ class GeoZoneSelectorTest {
         assertEquals(listOf("near", "far"), selected.take(2).map { it.zoneId })
         assertFalse(selected.any { it.zoneId in setOf("disabled", "polygon", "missing-radius") })
         assertTrue(CypienGeoZoneSelector.select(zones, limit = 0).isEmpty())
+    }
+
+    @Test
+    fun sdkRegionIdentifiersCannotClaimHostRegions() {
+        val sdkIdentifier = CypienGeoZoneIdentifier.identifier("airport")
+
+        assertTrue(CypienGeoZoneIdentifier.isOwned(sdkIdentifier))
+        assertFalse(CypienGeoZoneIdentifier.isOwned("host.checkout"))
+        assertEquals("airport", CypienGeoZoneIdentifier.zoneId(sdkIdentifier))
+        assertEquals(null, CypienGeoZoneIdentifier.zoneId("host.checkout"))
     }
 
     private fun zone(

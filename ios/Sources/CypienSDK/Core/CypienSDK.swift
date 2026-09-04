@@ -52,6 +52,10 @@ public final class Cypien {
         locationEnabled: { [weak self] in self?.workspaceSettings.mobileSettings.locationEnabled ?? false },
         onAuthorizationChanged: { [weak self] in self?.applyTelemetryState() }
     )
+    internal lazy var geofenceManager = CypienGeofenceManager { [weak self] event, zoneId in
+        guard let self, self.isTelemetryEnabled else { return }
+        self.conversionManager?.track(event: event, parameters: ["zone_id": zoneId])
+    }
 
     /// Deep link URL stored when it arrives before workspace settings are fetched.
     /// Re-evaluated once overrides are available.
@@ -397,6 +401,7 @@ public final class Cypien {
         guard sessionManager?.applicationDidBecomeActive() == true else { return }
         conversionManager?.track(event: "app_foreground")
         if isTelemetryEnabled { emitter?.startPeriodicEmit() }
+        reconcileGeofences()
         captureForegroundLocation()
     }
 
@@ -518,6 +523,7 @@ public final class Cypien {
         if active { ProcessorManager.shared.start() } else { ProcessorManager.shared.stop() }
         if active { emitter?.startPeriodicEmit() } else { emitter?.stopPeriodicEmit() }
         if active { triggerManager?.start() } else { triggerManager?.stop() }
+        reconcileGeofences()
     }
 
     internal func emitStartupEventsIfReady() {
@@ -552,6 +558,14 @@ public final class Cypien {
 
     private func captureForegroundLocation() {
         locationController.captureForegroundSnapshot()
+    }
+
+    internal func reconcileGeofences() {
+        geofenceManager.reconcile(
+            zones: workspaceSettings.geoZones,
+            near: locationController.currentSnapshot(),
+            enabled: isTelemetryEnabled && locationController.canUseLocation
+        )
     }
 
     internal func log(_ message: String) {

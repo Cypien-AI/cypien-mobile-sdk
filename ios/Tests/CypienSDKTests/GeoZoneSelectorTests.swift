@@ -26,6 +26,15 @@ final class GeoZoneSelectorTests: XCTestCase {
         XCTAssertTrue(CypienGeoZoneSelector.select(zones: zones, limit: 0).isEmpty)
     }
 
+    func testSDKRegionIdentifiersCannotClaimHostRegions() {
+        let sdkIdentifier = CypienGeoZoneIdentifier.identifier(for: "airport")
+
+        XCTAssertTrue(CypienGeoZoneIdentifier.isOwned(sdkIdentifier))
+        XCTAssertFalse(CypienGeoZoneIdentifier.isOwned("host.checkout"))
+        XCTAssertEqual(CypienGeoZoneIdentifier.zoneId(from: sdkIdentifier), "airport")
+        XCTAssertNil(CypienGeoZoneIdentifier.zoneId(from: "host.checkout"))
+    }
+
     private func zone(
         id: String,
         latitude: Double? = 0,

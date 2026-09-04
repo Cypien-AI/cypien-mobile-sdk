@@ -66,6 +66,7 @@ object CypienSDK {
     internal var runtimeCoordinator: RuntimeCoordinator? = null
     @SuppressLint("StaticFieldLeak")
     internal var emitter: Emitter? = null
+    private var geofenceManager: CypienGeofenceManager? = null
 
     /** Resolved workspace settings — starts as provided or cached, refreshed in background. */
     @Volatile internal var workspaceSettings: CypienWorkspaceSettings = CypienWorkspaceSettings.empty
@@ -121,6 +122,7 @@ object CypienSDK {
         val initial = settingsLoad.initial
         workspaceSettings = initial
         telemetrySettingsResolved = settingsLoad.telemetryResolved
+        geofenceManager = CypienGeofenceManager(ctx)
         ctx.getSharedPreferences("io.cypien.sdk", Context.MODE_PRIVATE).edit()
             .putBoolean(WorkspaceSettingsFetcher.TELEMETRY_ENABLED_KEY, initial.mobileSettings.telemetryEnabled)
             .putBoolean(WorkspaceSettingsFetcher.TELEMETRY_RESOLVED_KEY, settingsLoad.telemetryResolved)
@@ -353,6 +355,7 @@ object CypienSDK {
         if (sessionManager?.onForeground() != true) return
         conversionManager?.track("app_foreground")
         if (isTelemetryEnabled) emitter?.startPeriodicEmit()
+        reconcileGeofences()
         captureForegroundLocation()
         log("App foreground")
     }
@@ -415,6 +418,7 @@ object CypienSDK {
     /** Pass the host application's location consent to the SDK. */
     fun setLocationConsent(granted: Boolean) {
         locationController.setLocationConsent(granted)
+        reconcileGeofences()
     }
 
     /** Stop all tracking immediately. Persists across app restarts. */
@@ -481,6 +485,7 @@ object CypienSDK {
             }
         }
         if (active) triggerManager?.start() else triggerManager?.stop()
+        reconcileGeofences()
     }
 
     private fun emitStartupEventsIfReady() {
@@ -514,6 +519,14 @@ object CypienSDK {
 
     private fun captureForegroundLocation() {
         locationController.captureForegroundSnapshot()
+    }
+
+    private fun reconcileGeofences() {
+        geofenceManager?.reconcile(
+            zones = workspaceSettings.geoZones,
+            near = locationController.currentSnapshot(),
+            enabled = isTelemetryEnabled && locationController.canUseLocation
+        )
     }
 
     private fun telemetryPreferences(context: Context) =

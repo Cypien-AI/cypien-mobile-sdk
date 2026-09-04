@@ -180,5 +180,6 @@ extension Cypien {
     /// Pass the host application's location consent to the SDK.
     public func setLocationConsent(_ granted: Bool) {
         locationController.setLocationConsent(granted)
+        reconcileGeofences()
     }
 }

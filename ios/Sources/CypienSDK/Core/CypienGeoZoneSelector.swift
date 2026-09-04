@@ -36,7 +36,7 @@ internal enum CypienGeoZoneSelector {
               let latitude = zone.latitude,
               let longitude = zone.longitude,
               let radius = zone.radiusMeters else { return false }
-        return latitude.isFinite && (-90...90).contains(latitude) &&
+        return !zone.zoneId.isEmpty && latitude.isFinite && (-90...90).contains(latitude) &&
             longitude.isFinite && (-180...180).contains(longitude) &&
             radius.isFinite && radius > 0
     }
@@ -57,5 +57,22 @@ internal enum CypienGeoZoneSelector {
             cos(latitude) * cos(locationLatitude) *
             sin(longitudeDelta / 2) * sin(longitudeDelta / 2)
         return 2 * 6_371_000 * atan2(sqrt(min(1, sine)), sqrt(max(0, 1 - sine)))
+    }
+}
+
+internal enum CypienGeoZoneIdentifier {
+    static let prefix = "cypien.geo."
+
+    static func identifier(for zoneId: String) -> String {
+        prefix + zoneId
+    }
+
+    static func isOwned(_ identifier: String) -> Bool {
+        identifier.hasPrefix(prefix)
+    }
+
+    static func zoneId(from identifier: String) -> String? {
+        guard isOwned(identifier) else { return nil }
+        return String(identifier.dropFirst(prefix.count))
     }
 }

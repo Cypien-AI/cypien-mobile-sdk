@@ -1016,7 +1016,9 @@ CypienConfig(
 Dashboard geo-zones are available after settings fetch through
 `Cypien.shared.workspaceSettings.geoZones` (iOS) or
 `CypienSDK.workspaceSettings.geoZones` (Android). Ticket 12 delivers the
-remote configuration; native geofence behavior is handled separately.
+remote configuration. Native registration is consent-gated, capped at 20 iOS
+regions / 100 Android proximity alerts, and only reconciles the SDK's
+`cypien.geo.*` identifiers; host-owned geofences are left untouched.
 
 ### Commerce (`commerce`)
 
