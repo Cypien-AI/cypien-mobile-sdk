@@ -27,6 +27,8 @@ internal final class ConversionManager {
     private var sentEventKeys = Set<String>()
     private let dedupeQueue = DispatchQueue(label: "io.cypien.sdk.dedupe")
     private let dedupeWindowMs: Double = 2000   // 2s window — same as web
+    private let geoEventNames: Set<String> = ["geo_enter", "geo_exit", "geo_dwell"]
+    private let geoStateKeyPrefix = "cypien_geo_dedupe_"
 
     // MARK: - Dependencies
 
@@ -81,9 +83,14 @@ internal final class ConversionManager {
         let mobileSettings = settingsProvider().mobileSettings
         guard telemetryEnabled(), mobileSettings.telemetryEnabled,
               mobileSettings.isAutomaticEventEnabled(event) else { return }
-        // Dedup check (thread-safe via serial queue)
+        // Geo callbacks represent a transition, so their state outlives the short generic window.
+        let geoZoneId = geoZoneId(for: event, parameters: parameters)
+        let isGeoEvent = geoZoneId != nil
         let dedupeKey = "\(event):\(stableHash(parameters))"
         let isDuplicate = dedupeQueue.sync { () -> Bool in
+            if let geoZoneId {
+                return !shouldEmitGeoEvent(event: event, zoneId: geoZoneId)
+            }
             if sentEventKeys.contains(dedupeKey) { return true }
             sentEventKeys.insert(dedupeKey)
             return false
@@ -91,8 +98,10 @@ internal final class ConversionManager {
         if isDuplicate { return }
 
         // Clear dedup key after window
-        dedupeQueue.asyncAfter(deadline: .now() + dedupeWindowMs / 1000) { [weak self] in
-            self?.sentEventKeys.remove(dedupeKey)
+        if !isGeoEvent {
+            dedupeQueue.asyncAfter(deadline: .now() + dedupeWindowMs / 1000) { [weak self] in
+                self?.sentEventKeys.remove(dedupeKey)
+            }
         }
 
         sessionManager.updateEngagementTime()
@@ -342,6 +351,33 @@ internal final class ConversionManager {
     }
 
     // MARK: - Session event listener
+
+    private func geoZoneId(for event: String, parameters: [String: Any]?) -> String? {
+        guard geoEventNames.contains(event),
+              let zoneId = parameters?["zone_id"] as? String,
+              !zoneId.isEmpty else { return nil }
+        return zoneId
+    }
+
+    private func shouldEmitGeoEvent(event: String, zoneId: String) -> Bool {
+        let key = geoStateKeyPrefix + zoneId
+        let state = storage.defaults.get(key: key) as String?
+
+        switch event {
+        case "geo_enter":
+            guard state != "inside" && state != "inside:dwell" else { return false }
+            storage.defaults.set(key: key, value: "inside")
+        case "geo_exit":
+            guard state != "outside" else { return false }
+            storage.defaults.set(key: key, value: "outside")
+        case "geo_dwell":
+            guard state != "outside" && state != "inside:dwell" else { return false }
+            storage.defaults.set(key: key, value: "inside:dwell")
+        default:
+            return true
+        }
+        return true
+    }
 
     @objc private func onSessionStarted(_ notification: Notification) {
         dedupeQueue.sync { sentEventKeys.removeAll() }

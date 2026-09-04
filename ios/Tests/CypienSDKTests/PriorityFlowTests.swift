@@ -271,6 +271,39 @@ final class PriorityFlowTests: XCTestCase {
         XCTAssertEqual(payload?["session_id"] as? String, currentSessionId)
     }
 
+    func testGeoEventsDeduplicateUntilTheZoneChangesState() {
+        let storage = testStorage()
+        let sessionManager = SessionManager(storage: storage)
+        let screenManager = ScreenManager(settingsProvider: { .empty })
+        var capturedEvents: [[String: Any]] = []
+        let emitter = Emitter(
+            config: testConfig(),
+            storage: storage,
+            enqueueObserver: { capturedEvents.append($0) }
+        )
+        let manager = ConversionManager(
+            storage: storage,
+            sessionManager: sessionManager,
+            screenManager: screenManager,
+            emitter: emitter,
+            settingsProvider: { .empty },
+            onEventRegistered: {}
+        )
+        let params: [String: Any] = ["zone_id": "airport"]
+
+        manager.track(event: "geo_enter", parameters: params)
+        manager.track(event: "geo_enter", parameters: params)
+        manager.track(event: "geo_dwell", parameters: params)
+        manager.track(event: "geo_dwell", parameters: params)
+        manager.track(event: "geo_exit", parameters: params)
+        manager.track(event: "geo_exit", parameters: params)
+        manager.track(event: "geo_enter", parameters: params)
+
+        XCTAssertEqual(capturedEvents.compactMap { $0["event_name"] as? String }, [
+            "geo_enter", "geo_dwell", "geo_exit", "geo_enter"
+        ])
+    }
+
     func testEmitterBuildsCanonicalCollectV3Envelope() throws {
         let config = testConfig()
         let emitter = Emitter(config: config)
