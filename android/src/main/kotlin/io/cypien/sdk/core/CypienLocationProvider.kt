@@ -149,6 +149,8 @@ internal class CypienLocationProvider(context: Context) : CypienLocationProvidin
         completion(cached)
     }
 
+    // Cleanup must still be attempted after permission revocation.
+    @SuppressLint("MissingPermission")
     private fun cancelActiveRequest() {
         activeListener?.let { listener ->
             try { locationManager?.removeUpdates(listener) } catch (_: SecurityException) { }

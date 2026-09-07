@@ -49,8 +49,10 @@ See the SDK in action with a full working integration for iOS and Android:
 | Platform | Minimum |
 |----------|---------|
 | iOS | 13.0+, Swift 5.9+, Xcode 15+ |
-| Android | API 21+ (Android 5.0), Kotlin 1.9+ |
+| Android | API 21+ (Android 5.0), Kotlin 2.2.10+ |
 | React Native | 0.70+ |
+
+Android host apps (including React Native and Flutter) need compile SDK 34+ and Kotlin 2.2.10+ to consume the native SDK. The minimum device API remains 21.
 
 ---
 

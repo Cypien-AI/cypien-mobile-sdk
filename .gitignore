@@ -9,7 +9,7 @@ Thumbs.db
 
 # ── Editors / IDEs ────────────────────────────────────────────────────────────
 .idea/
-.vscode/
+.vscode/code
 *.swp
 *.swo
 *~

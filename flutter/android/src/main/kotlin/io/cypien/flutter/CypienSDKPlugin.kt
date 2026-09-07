@@ -7,7 +7,6 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
 import io.cypien.sdk.core.*
-import io.cypien.sdk.managers.DeepLinkManager
 
 /**
  * Flutter plugin — routes MethodChannel calls to the native Cypien Android SDK.
@@ -110,7 +109,7 @@ class CypienSDKPlugin : FlutterPlugin, MethodCallHandler {
 
     private fun onHandleDeepLink(args: Map<String, Any?>, result: Result) {
         val url = args["url"] as? String ?: return result.success(null)
-        DeepLinkManager.handle(Uri.parse(url))
+        CypienSDK.handleDeepLink(Uri.parse(url))
         result.success(null)
     }
 

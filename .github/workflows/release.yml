@@ -11,7 +11,7 @@ on:
         required: true
 
 jobs:
-  # Delegate to per-platform workflows via repository_dispatch
+  # Run per-platform validation; publishing is triggered by a published GitHub Release.
   ios:
     uses: ./.github/workflows/ios.yml
     secrets: inherit
@@ -37,11 +37,15 @@ jobs:
 
     steps:
       - name: Print release summary
+        env:
+          RELEASE_REF: ${{ github.ref_name }}
         run: |
-          echo "## Release ${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
-          echo "| Platform     | Status |" >> $GITHUB_STEP_SUMMARY
-          echo "|--------------|--------|" >> $GITHUB_STEP_SUMMARY
-          echo "| iOS (SPM)    | ${{ needs.ios.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Android (Maven) | ${{ needs.android.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| React Native (npm) | ${{ needs.react-native.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Flutter (pub.dev) | ${{ needs.flutter.result }} |" >> $GITHUB_STEP_SUMMARY
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Release validation $RELEASE_REF
+          | Platform | Status |
+          |----------|--------|
+          | iOS | ${{ needs.ios.result }} |
+          | Android | ${{ needs.android.result }} |
+          | React Native | ${{ needs.react-native.result }} |
+          | Flutter | ${{ needs.flutter.result }} |
+          EOF

@@ -24,8 +24,7 @@ repositories {
 }
 
 dependencies {
-    // Flutter embedding — provided by the host app
-    compileOnly 'io.flutter:flutter_embedding_release:+'
+    // The host's Flutter Gradle plugin supplies the matching embedding.
     // Cypien native Android SDK (local project)
     implementation project(':cypien-sdk-android')
 }

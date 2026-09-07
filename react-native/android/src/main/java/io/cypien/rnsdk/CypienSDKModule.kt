@@ -5,7 +5,6 @@ import com.facebook.react.modules.core.DeviceEventManagerModule
 import io.cypien.sdk.core.*
 import io.cypien.sdk.content.CypienDynamicAction
 import io.cypien.sdk.content.CypienTriggerEvent
-import io.cypien.sdk.managers.DeepLinkManager
 import android.net.Uri
 
 /**
@@ -160,7 +159,7 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun handleDeepLink(url: String) {
-        DeepLinkManager.handle(Uri.parse(url))
+        CypienSDK.handleDeepLink(Uri.parse(url))
     }
 
     // MARK: - Form
@@ -305,14 +304,14 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
             }
             is io.cypien.sdk.content.CypienContentResult.Image -> {
                 map.putString("type", "image")
-                map.putString("imageUrl", result.url)
+                map.putString("imageUrl", result.url.toString())
             }
             is io.cypien.sdk.content.CypienContentResult.Empty -> {
                 map.putString("type", "empty")
             }
             is io.cypien.sdk.content.CypienContentResult.Error -> {
                 map.putString("type", "error")
-                map.putString("error", result.error.message)
+                map.putString("error", result.message)
             }
         }
         return map
