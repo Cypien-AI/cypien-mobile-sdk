@@ -9,13 +9,17 @@ internal final class Emitter {
 
     // MARK: - State
 
-    private var buffer: [[String: Any]] = []
-    private let bufferLock = NSLock()
+    private let queue: DurableEventQueue
+    private let sendLock = NSLock()
+    private var sendInProgress = false
+    private var activeTask: URLSessionDataTask?
+    private var retryAttempt = 0
+    private var retryWorkItem: DispatchWorkItem?
 
     private var timer: Timer?
     private let config: CypienConfig
-    private let storage: StorageProvider
     private let enqueueObserver: (([String: Any]) -> Void)?
+    private let telemetryEnabled: () -> Bool
 
     private lazy var session: URLSession = {
         let cfg = URLSessionConfiguration.default
@@ -27,20 +31,26 @@ internal final class Emitter {
 
     init(
         config: CypienConfig,
-        storage: StorageProvider,
-        enqueueObserver: (([String: Any]) -> Void)? = nil
+        storage: StorageProvider = StorageProvider(),
+        enqueueObserver: (([String: Any]) -> Void)? = nil,
+        telemetryEnabled: @escaping () -> Bool = { true }
     ) {
         self.config = config
-        self.storage = storage
+        self.queue = DurableEventQueue(storage: storage.defaults)
         self.enqueueObserver = enqueueObserver
+        self.telemetryEnabled = telemetryEnabled
+        if queue.evictionCount > 0 { log("Evicted \(queue.evictionCount) expired/capacity event(s) while loading") }
     }
 
     // MARK: - Timer
 
     func startPeriodicEmit() {
-        stopPeriodicEmit()
+        timer?.invalidate()
+        timer = nil
+        retryWorkItem?.cancel()
+        retryWorkItem = nil
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.telemetryEnabled() else { return }
             self.timer = Timer.scheduledTimer(
                 withTimeInterval: self.config.emitInterval,
                 repeats: true
@@ -53,193 +63,171 @@ internal final class Emitter {
     func stopPeriodicEmit() {
         timer?.invalidate()
         timer = nil
+        retryWorkItem?.cancel()
+        retryWorkItem = nil
+        sendLock.lock()
+        let task = activeTask
+        sendLock.unlock()
+        task?.cancel()
     }
 
     // MARK: - Enqueue
 
     func enqueue(_ event: [String: Any], tier: Tier) {
-        bufferLock.lock()
-        buffer.append(event)
-        bufferLock.unlock()
-        enqueueObserver?(event)
+        guard telemetryEnabled() else { return }
+        guard let canonical = canonicalEvent(event) else {
+            log("Dropped invalid event before persistence")
+            return
+        }
+        let evicted = queue.append([canonical])
+        if evicted > 0 { log("Evicted \(evicted) queued event(s)") }
+        enqueueObserver?(canonical)
     }
 
     // MARK: - Tier 1: Immediate
 
     func emitImmediate(events: [[String: Any]]) {
-        var toSend = events
-        bufferLock.lock()
-        toSend.append(contentsOf: buffer)
-        buffer.removeAll()
-        bufferLock.unlock()
-
-        send(events: toSend)
+        guard telemetryEnabled() else { return }
+        let canonical = events.compactMap(canonicalEvent)
+        let evicted = queue.append(canonical)
+        if evicted > 0 { log("Evicted \(evicted) queued event(s)") }
+        flushBuffer()
     }
 
     // MARK: - Tier 2/3: Periodic flush
 
-    func flushBuffer() {
-        bufferLock.lock()
-        guard !buffer.isEmpty else {
-            bufferLock.unlock()
+    func flushBuffer(completion: (() -> Void)? = nil) {
+        guard telemetryEnabled() else {
+            completion?()
             return
         }
-        let toSend = buffer
-        buffer.removeAll()
-        bufferLock.unlock()
-
-        send(events: toSend)
+        startSend(completion: completion)
     }
 
     // MARK: - Background flush
 
     func flushBackground() {
-        bufferLock.lock()
-        guard !buffer.isEmpty else {
-            bufferLock.unlock()
-            return
-        }
-        let toSend = buffer
-        buffer.removeAll()
-        bufferLock.unlock()
-
-        sendBackground(events: toSend)
+        flushBuffer()
     }
 
     // MARK: - Termination flush (synchronous sendBeacon equivalent)
 
     func flushImmediate() {
-        bufferLock.lock()
-        let toSend = buffer
-        buffer.removeAll()
-        bufferLock.unlock()
-
-        guard !toSend.isEmpty else { return }
-
         let semaphore = DispatchSemaphore(value: 0)
-        send(events: toSend, completion: { semaphore.signal() })
+        flushBuffer(completion: { semaphore.signal() })
         semaphore.wait()
     }
 
+    func clearQueue() { queue.clear() }
+
     // MARK: - HTTP Send
 
-    private func send(events: [[String: Any]], completion: (() -> Void)? = nil) {
-        guard !events.isEmpty else { completion?(); return }
+    private func startSend(completion: (() -> Void)? = nil) {
+        guard telemetryEnabled() else {
+            completion?()
+            return
+        }
+        sendLock.lock()
+        guard !sendInProgress else {
+            sendLock.unlock()
+            completion?()
+            return
+        }
+        sendInProgress = true
+        sendLock.unlock()
 
-        let eventNames = events.compactMap { $0["event"] as? String }.joined(separator: ", ")
-        log("📤 Sending \(events.count) event(s) [\(eventNames)]")
-
-        guard let request = buildRequest(events: events) else {
+        var events = queue.batch { [weak self] candidate in self?.bodyBytes(events: candidate) }
+        while events.isEmpty, let oversized = queue.events.first {
+            queue.remove(events: [oversized])
+            log("Removed queued event that exceeds the 256 KiB batch limit")
+            events = queue.batch { [weak self] candidate in self?.bodyBytes(events: candidate) }
+        }
+        guard !events.isEmpty else {
+            finishSend()
             completion?()
             return
         }
 
+        send(events: events) { [weak self] shouldRetry, retryAfter in
+            guard let self else { completion?(); return }
+            if shouldRetry {
+                self.scheduleRetry(after: retryAfter)
+                self.finishSend()
+                completion?()
+            } else {
+                self.retryAttempt = 0
+                self.finishSend()
+                self.startSend(completion: completion)
+            }
+        }
+    }
+
+    private func send(
+        events: [[String: Any]],
+        completion: @escaping (Bool, TimeInterval?) -> Void
+    ) {
+        guard !events.isEmpty else { completion(false, nil); return }
+
+        let eventNames = events.compactMap { ($0["event_name"] ?? $0["event"]) as? String }.joined(separator: ", ")
+        log("📤 Sending \(events.count) event(s) [\(eventNames)]")
+
+        guard let request = buildRequest(events: events) else {
+            log("Could not encode queued events; retaining them")
+            completion(true, nil)
+            return
+        }
+
         log("📤 Backend POST → \(request.url?.absoluteString ?? "?")")
-        let task = session.dataTask(with: request) { [weak self] _, response, error in
-            if let error = error {
+        let task = session.dataTask(with: request) { [weak self] data, response, error in
+            if (error as? URLError)?.code == .cancelled {
+                completion(false, nil)
+            } else if let error = error {
                 self?.log("❌ Backend send failed: \(error.localizedDescription)")
-                self?.requeue(events: events)
+                completion(true, nil)
             } else {
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                self?.log("✅ Backend response HTTP \(status) — \(events.count) event(s)")
+                if (200...299).contains(status) {
+                    if self?.applyResponse(data: data, events: events, request: request) == true {
+                        self?.log("✅ Backend response HTTP \(status) — \(events.count) event(s)")
+                        completion(false, nil)
+                    } else {
+                        self?.log("❌ Invalid backend result — retaining queued events")
+                        completion(true, nil)
+                    }
+                } else {
+                    self?.log("❌ Backend response HTTP \(status) — retaining queued events")
+                    completion(true, self?.retryAfter(response: response))
+                }
             }
-            completion?()
         }
+        sendLock.lock()
+        guard telemetryEnabled() else {
+            sendLock.unlock()
+            completion(false, nil)
+            return
+        }
+        activeTask = task
+        sendLock.unlock()
         task.resume()
     }
 
-    private func sendBackground(events: [[String: Any]]) {
-        guard let request = buildRequest(events: events) else { return }
-
-        let bgConfig = URLSessionConfiguration.background(
-            withIdentifier: "io.cypien.sdk.bg.\(UUID().uuidString)"
-        )
-        bgConfig.isDiscretionary = false
-        bgConfig.sessionSendsLaunchEvents = true
-
-        let bgSession = URLSession(configuration: bgConfig)
-        bgSession.uploadTask(with: request, from: request.httpBody ?? Data()).resume()
-        log("Background send: \(events.count) event(s)")
-    }
-
-    private func buildRequest(events: [[String: Any]]) -> URLRequest? {
+    internal func buildRequest(events: [[String: Any]]) -> URLRequest? {
         guard !events.isEmpty else { return nil }
+        let canonicalEvents = events.compactMap(canonicalEvent)
+        guard canonicalEvents.count == events.count else { return nil }
 
-        let sdk = Cypien.shared
-        let processor = ProcessorManager.shared
-        let userId = storage.getUserId() ?? ""
-        let sessionId = sdk.sessionManager?.currentSession?.sessionId ?? ""
-
-        // Build one payload item per flush — mirrors web dataBuilderManager.buildData()
-        // Web sends: POST /user-watch/register with body = [{temp_uid, userId, session, conversionData, ...}]
-        var item: [String: Any] = [
-            "temp_uid":    UUID().uuidString,
-            "userId":      userId,
-            "sessionId":   sessionId,
-            // Mobile-specific fields so backend can identify platform
-            "workspace_id": config.workspaceId,
-            "mobile":      true,
-            "platform":    "ios",
-            "device":      DeviceTracker.shared.payloadDict(),
-            "sent_at":     Date().timeIntervalSince1970 * 1000,
-            // conversionData mirrors web's conversionData array
-            "conversionData": events,
+        let body: [String: Any] = [
+            "protocolVersion": 3,
+            "batchId": UUID().uuidString,
+            "events": canonicalEvents,
         ]
-
-        // session — mirrors web session object
-        if let session = sdk.sessionManager?.currentSession {
-            item["session"] = [
-                "session_id":     session.sessionId,
-                "is_new_session": session.isNewSession,
-                "session_source": session.sessionSource.rawValue,
-                "session_number": session.sessionNumber,
-                "session_start":  session.sessionStart,
-                "last_activity_time": session.lastActivityTime,
-                "engagement_time_ms": session.engagementTimeMs,
-                "engagement_event_count": session.engagementEventCount,
-            ]
-            item["sessionMetrics"] = [
-                "total_duration_ms":      session.engagementTimeMs,
-                "engagement_time_ms":     session.engagementTimeMs,
-                "engagement_event_count": session.engagementEventCount,
-                "session_start_time":     session.sessionStart,
-                "session_last_activity_time": session.lastActivityTime,
-            ]
-        }
-
-        // Processor scores — mirrors web segmentScores, patternScores, etc.
-        if let segmentScores = processor.segmentPayload() { item["segmentScores"] = segmentScores }
-        if let patternScores = processor.patternPayload() { item["patternScores"] = patternScores }
-        item["bounceRisk"]       = processor.latestBounceRisk
-        item["cartAbdomen"]      = processor.latestCartAbdomen
-        item["conversionIntent"] = processor.latestConversionIntent
-
-        // Search data — mirrors web searchData
-        if let searchData = sdk.searchManager?.getSearchTracks(), !searchData.isEmpty {
-            item["searchData"] = searchData
-        }
-
-        // Interest — mirrors web interest field
-        if let interest = sdk.interestManager?.effectiveInterest, !interest.isEmpty {
-            item["interest"] = interest
-        }
-
-        // A/B test variant data — mirrors web cyVariant / abTestExposures
-        if let assignments = sdk.abTestManager?.variantAssignments, !assignments.isEmpty {
-            item["cyVariant"] = assignments
-        }
-        if let exposures = sdk.abTestManager?.exposures, !exposures.isEmpty {
-            item["abTestExposures"] = exposures
-        }
-
-        // Wrap as array — web sends [{...}] to /user-watch/register
-        let body: [[String: Any]] = [item]
 
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
 
         var request = URLRequest(url: config.endpointURL)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("mobile_sdk", forHTTPHeaderField: "X-Cypien-Client")
         if !config.apiKey.isEmpty {
             request.setValue(config.apiKey, forHTTPHeaderField: "X-Cypien-Api-Key")
         }
@@ -247,14 +235,129 @@ internal final class Emitter {
         return request
     }
 
-    private func requeue(events: [[String: Any]]) {
-        bufferLock.lock()
-        buffer.insert(contentsOf: events, at: 0)
-        bufferLock.unlock()
-        log("Re-queued \(events.count) failed event(s)")
+    private func bodyBytes(events: [[String: Any]]) -> Int? {
+        guard let request = buildRequest(events: events), let body = request.httpBody else { return nil }
+        return body.count
+    }
+
+    private func finishSend() {
+        sendLock.lock()
+        sendInProgress = false
+        activeTask = nil
+        sendLock.unlock()
+    }
+
+    private func scheduleRetry(after serverDelay: TimeInterval?) {
+        retryAttempt += 1
+        let delay = serverDelay ?? RetryPolicy.delay(attempt: retryAttempt)
+        retryWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in self?.startSend() }
+        retryWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    internal func applyResponse(
+        data: Data?,
+        events: [[String: Any]],
+        request: URLRequest
+    ) -> Bool {
+        guard
+            let data,
+            let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let responseBatchId = body["batchId"] as? String,
+            let requestBody = request.httpBody,
+            let requestJSON = try? JSONSerialization.jsonObject(with: requestBody) as? [String: Any],
+            let batchId = requestJSON["batchId"] as? String,
+            responseBatchId == batchId,
+            let results = body["results"] as? [[String: Any]],
+            results.count == events.count
+        else { return false }
+
+        let eventKeys = Set(events.map(DurableEventQueue.key(for:)))
+        var seen = Set<String>()
+        var removable: [[String: Any]] = []
+        var counts = ["accepted": 0, "duplicate": 0, "rejected": 0, "retryable": 0]
+        for result in results {
+            guard
+                let eventId = result["eventId"] as? String,
+                let status = result["status"] as? String,
+                ["accepted", "duplicate", "rejected", "retryable"].contains(status),
+                let event = events.first(where: { $0["event_id"] as? String == eventId }),
+                eventKeys.contains(DurableEventQueue.key(for: event)),
+                seen.insert(eventId).inserted
+            else { return false }
+            counts[status, default: 0] += 1
+            if status != "retryable" { removable.append(event) }
+        }
+
+        let responseCounts = ["accepted", "duplicate", "rejected", "retryable"].map { body[$0] as? Int }
+        let receivedCounts = responseCounts.compactMap({ $0 })
+        let expectedCounts = [counts["accepted"]!, counts["duplicate"]!, counts["rejected"]!, counts["retryable"]!]
+        guard responseCounts.allSatisfy({ $0 != nil }), receivedCounts.reduce(0, +) == events.count,
+              receivedCounts == expectedCounts
+        else { return false }
+
+        queue.remove(events: removable)
+        if counts["rejected"]! > 0 { log("Removed \(counts["rejected"]!) permanently rejected event(s)") }
+        return true
+    }
+
+    internal func queuedEventCount() -> Int { queue.count }
+
+    private func retryAfter(response: URLResponse?) -> TimeInterval? {
+        guard let value = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After") else { return nil }
+        if let seconds = TimeInterval(value.trimmingCharacters(in: .whitespacesAndNewlines)), seconds >= 0 {
+            return min(max(seconds, 1), RetryPolicy.maxDelay)
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        guard let date = formatter.date(from: value) else { return nil }
+        return min(max(date.timeIntervalSinceNow, 1), RetryPolicy.maxDelay)
+    }
+
+    private func canonicalEvent(_ event: [String: Any]) -> [String: Any]? {
+        guard
+            let eventId = event["event_id"] as? String,
+            let eventName = event["event_name"] as? String,
+            let occurredAt = event["occurred_at"] as? String,
+            let sessionId = event["session_id"] as? String,
+            let anonymousId = event["anonymous_id"] as? String,
+            let platform = event["platform"] as? String,
+            let appVersion = event["app_version"] as? String,
+            let appBuild = event["app_build"] as? String,
+            let sdkVersion = event["sdk_version"] as? String,
+            let properties = (event["properties"] as? [String: Any]).map(PropertySanitizer.sanitize)
+        else { return nil }
+
+        var canonical: [String: Any] = [
+            "event_id": eventId,
+            "event_name": eventName,
+            "occurred_at": occurredAt,
+            "session_id": sessionId,
+            "anonymous_id": anonymousId,
+            "platform": platform,
+            "app_version": appVersion,
+            "app_build": appBuild,
+            "sdk_version": sdkVersion,
+            "properties": properties,
+        ]
+        if let userId = event["user_id"] as? String { canonical["user_id"] = userId }
+        return canonical
     }
 
     private func log(_ msg: String) {
         Cypien.shared.log("[Emitter] \(msg)")
+    }
+}
+
+internal enum RetryPolicy {
+    static let maxDelay: TimeInterval = 5 * 60
+
+    static func delay(attempt: Int, random: Double = Double.random(in: 0...1)) -> TimeInterval {
+        let exponent = min(max(attempt - 1, 0), 9)
+        let base = min(maxDelay, pow(2, Double(exponent)))
+        return min(maxDelay, max(1, base == 1 ? 1 : 1 + (base - 1) * min(max(random, 0), 1)))
     }
 }

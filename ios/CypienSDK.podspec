@@ -24,6 +24,6 @@ Pod::Spec.new do |s|
     'CypienSDKPrivacy' => ['Sources/CypienSDK/PrivacyInfo.xcprivacy']
   }
 
-  s.frameworks      = 'Foundation', 'UIKit', 'Network'
+  s.frameworks      = 'Foundation', 'UIKit', 'Network', 'CoreLocation'
   s.weak_frameworks = 'SwiftUI'
 end

@@ -17,17 +17,25 @@ object ErrorTracker {
 
     private const val PREFS_NAME   = "io.cypien.sdk.crash"
     private const val KEY_CRASH    = "pending_crash"
+    @Volatile private var isTracking = false
+    @Volatile private var handlerInstalled = false
 
     fun start(ctx: Context) {
+        isTracking = true
         checkPendingCrash(ctx)
-        installHandler(ctx)
+        if (!handlerInstalled) {
+            installHandler(ctx)
+            handlerInstalled = true
+        }
         CypienSDK.log("[ErrorTracker] started")
     }
+
+    fun stop() { isTracking = false }
 
     private fun installHandler(ctx: Context) {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            saveCrash(ctx, throwable)
+            if (isTracking) saveCrash(ctx, throwable)
             previous?.uncaughtException(thread, throwable)
         }
     }

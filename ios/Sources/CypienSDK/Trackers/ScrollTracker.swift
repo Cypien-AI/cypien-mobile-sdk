@@ -26,6 +26,7 @@ internal final class ScrollTracker {
     private var tracks: [String: CypienScrollTrack] = [:]
     private let lock = NSLock()
     private(set) var isTracking = false
+    private var didSwizzle = false
 
     // MARK: - Start / Stop
 
@@ -148,10 +149,12 @@ internal final class ScrollTracker {
     // MARK: - Auto-tracking via UIScrollView swizzle
 
     private func swizzleUIScrollView() {
+        guard !didSwizzle else { return }
         let original = class_getInstanceMethod(UIScrollView.self, #selector(UIScrollView.setContentOffset(_:animated:)))
         let swizzled = class_getInstanceMethod(UIScrollView.self, #selector(UIScrollView.cypien_setContentOffset(_:animated:)))
         if let o = original, let s = swizzled {
             method_exchangeImplementations(o, s)
+            didSwizzle = true
         }
     }
 }

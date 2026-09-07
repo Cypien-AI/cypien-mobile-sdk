@@ -27,6 +27,8 @@ internal class SessionManager(
         get() = currentSession?.let { (System.currentTimeMillis() - it.sessionStart) / 1000.0 } ?: 0.0
 
     private var backgroundedAt: Long = 0L
+    private var hasEnteredForeground = false
+    private var pendingSessionStart = false
     var onNewSession: (() -> Unit)? = null
 
     // MARK: - Start / Restore
@@ -35,6 +37,7 @@ internal class SessionManager(
         val saved = loadSession()
         if (saved != null && !isExpired(saved)) {
             currentSession = saved.copy(isNewSession = false)
+            saveSession(currentSession!!)
             log("Session resumed: ${saved.sessionId}")
         } else {
             createNewSession(detectSource())
@@ -64,7 +67,7 @@ internal class SessionManager(
         onNewSession?.invoke()
         log("New session: ${session.sessionId} source=${source.name} #$number")
 
-        fireSessionEvents(isNewUser = number == 1)
+        fireSessionEvents()
     }
 
     fun forceNewSession() {
@@ -103,8 +106,10 @@ internal class SessionManager(
 
     // MARK: - Lifecycle (called by AppLifecycleObserver)
 
-    fun onForeground() {
-        if (backgroundedAt == 0L) return
+    fun onForeground(): Boolean {
+        if (hasEnteredForeground && backgroundedAt == 0L) return false
+        hasEnteredForeground = true
+        if (backgroundedAt == 0L) return true
         val elapsed = System.currentTimeMillis() - backgroundedAt
         backgroundedAt = 0L
         if (elapsed >= SESSION_TIMEOUT_MS) {
@@ -113,11 +118,14 @@ internal class SessionManager(
         } else {
             updateEngagementTime()
         }
+        return true
     }
 
-    fun onBackground() {
+    fun onBackground(): Boolean {
+        if (!hasEnteredForeground || backgroundedAt != 0L) return false
         backgroundedAt = System.currentTimeMillis()
         currentSession?.let { saveSession(it.copy(lastActivityTime = backgroundedAt)) }
+        return true
     }
 
     // MARK: - Persistence (JSON via SharedPreferences)
@@ -176,9 +184,18 @@ internal class SessionManager(
         return CypienSessionSource.DIRECT
     }
 
-    private fun fireSessionEvents(isNewUser: Boolean) {
+    fun flushPendingSessionStart() {
+        if (!pendingSessionStart || !CypienSDK.isTelemetryEnabled) return
+        pendingSessionStart = false
         CypienSDK.conversionManager?.track("session_start")
-        if (isNewUser) CypienSDK.conversionManager?.track("first_visit")
+    }
+
+    private fun fireSessionEvents() {
+        if (CypienSDK.isTelemetryEnabled) {
+            CypienSDK.conversionManager?.track("session_start")
+        } else {
+            pendingSessionStart = true
+        }
     }
 
     private fun log(msg: String) = io.cypien.sdk.core.CypienSDK.log("[SessionManager] $msg")

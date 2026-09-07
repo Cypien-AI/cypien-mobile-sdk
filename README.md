@@ -903,8 +903,12 @@ CypienSDK.debug.forceEmit()
 
 ## Privacy / GDPR
 
+Tracking is fail-closed: after initialization, pass the host application's current consent before telemetry starts. Location additionally requires location consent and an OS-granted location permission; the SDK never requests that permission. Set `requireLocationPermissionForTracking: true` in `CypienConfig` when OS location permission must also gate all telemetry; revocation stops new collection and clears active location state.
+
 ```swift
 // iOS
+Cypien.shared.setTrackingConsent(true)
+Cypien.shared.setLocationConsent(true) // only after host + OS location consent
 Cypien.shared.optOut()          // Stop all tracking
 Cypien.shared.optIn()           // Resume tracking
 Cypien.shared.deleteUserData()  // Erase all user data (GDPR Art. 17)
@@ -912,6 +916,8 @@ Cypien.shared.deleteUserData()  // Erase all user data (GDPR Art. 17)
 
 ```kotlin
 // Android
+CypienSDK.setTrackingConsent(true)
+CypienSDK.setLocationConsent(true) // only after host + OS location consent
 CypienSDK.optOut()
 CypienSDK.optIn()
 CypienSDK.deleteUserData()
@@ -930,7 +936,7 @@ deleteUserData()
 
 ```
 1. SDK Init
-   └─ Fetches workspace settings: trigger rules, content slots, interest hierarchy
+   └─ Fetches workspace settings: trigger rules, content slots, interest hierarchy, geo-zones
 
 2. Behavioral Data Collection
    └─ trackScreen(), commerce.viewItem(), addToCart(), trackSearch() ...
@@ -973,7 +979,8 @@ CypienConfig(
     apiKey = "YOUR_API_KEY",           // Required — obtain from Cypien Dashboard
     environment = CypienEnvironment.PRODUCTION,
     debugMode = false,
-    emitInterval = 15L
+    emitInterval = 15L,
+    maxCypienGeofences = 20 // Slots explicitly allocated by the host app
 )
 ```
 
@@ -984,6 +991,7 @@ CypienConfig(
 | `debugMode` | `false` | Enables verbose console logging |
 | `emitInterval` | `15.0` | Seconds between event batch sends |
 | `environment` | `.production` | Target environment (`.production` only) |
+| `maxCypienGeofences` | `0` | Android slots allocated to Cypien; `0` disables geofencing |
 
 ---
 
@@ -1001,9 +1009,20 @@ CypienConfig(
 | `resetUser()` | Clear user identity (logout) |
 | `setUserProperties(_)` | Set persistent user properties |
 | `handleDeepLink(_)` | Process a deep link and capture UTM parameters |
+| `setTrackingConsent(_)` | Apply host tracking consent and reconcile collection immediately |
+| `setLocationConsent(_)` | Apply host location consent; revocation cancels and clears location |
 | `optOut()` | Stop all tracking |
 | `optIn()` | Resume tracking |
 | `deleteUserData()` | Erase all user data |
+
+Dashboard geo-zones are available after settings fetch through
+`Cypien.shared.workspaceSettings.geoZones` (iOS) or
+`CypienSDK.workspaceSettings.geoZones` (Android). Ticket 12 delivers the
+Native registration is consent-gated and supports typed
+circle `enter`/`exit` transitions. iOS reserves capacity after counting host
+regions. Android requires fine location and an explicit `maxCypienGeofences`
+allocation because its 100-alert platform limit is shared with host alerts.
+The SDK only reconciles its `cypien.geo.*` identifiers.
 
 ### Commerce (`commerce`)
 

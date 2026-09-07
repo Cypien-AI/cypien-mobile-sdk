@@ -3,7 +3,7 @@ import Foundation
 /// SDK environment — determines which backend endpoints are used.
 /// Similar to web's build-time vs runtime: mobile always fetches config at runtime.
 public enum CypienEnvironment {
-    /// Production — https://client-watch.cypien.ai
+    /// Production — https://gateway.cypien.ai
     case production
     /// Custom endpoint — for local development or self-hosted backends
     case custom(URL)
@@ -12,15 +12,15 @@ public enum CypienEnvironment {
     public var baseURL: URL {
         switch self {
         case .production:
-            return URL(string: "https://client-watch.cypien.ai")!
+            return URL(string: "https://gateway.cypien.ai")!
         case .custom(let url):
             return url
         }
     }
 
-    /// Track/emit endpoint URL — mirrors web's defaultAddress.emit = "/user-watch/register"
+    /// Track/emit endpoint URL — the public gateway Collect V3 route.
     internal var trackURL: URL {
-        baseURL.appendingPathComponent("/user-watch/register")
+        baseURL.appendingPathComponent("script/collect")
     }
 
     /// Human-readable description.
@@ -87,6 +87,9 @@ public struct CypienConfig {
     /// Enable automatic network request interception. Default: false
     public var autoInterceptNetwork: Bool
 
+    /// Require OS location permission before any telemetry starts. Default: false
+    public var requireLocationPermissionForTracking: Bool
+
     /// Optional separate base URL for workspace settings (mobile-settings endpoint).
     /// When set, the SDK fetches WorkspaceSettings from this URL instead of deriving
     /// it from endpointURL. Useful when the settings API is on a different host
@@ -107,7 +110,8 @@ public struct CypienConfig {
         debugMode: Bool = false,
         emitInterval: TimeInterval = 15.0,
         autoInterceptNetwork: Bool = false,
-        workspaceBaseURL: URL? = nil
+        workspaceBaseURL: URL? = nil,
+        requireLocationPermissionForTracking: Bool = false
     ) {
         self.workspaceId = workspaceId
         self.apiKey = apiKey
@@ -118,6 +122,7 @@ public struct CypienConfig {
         self.emitInterval = emitInterval
         self.autoInterceptNetwork = autoInterceptNetwork
         self.workspaceBaseURL = workspaceBaseURL
+        self.requireLocationPermissionForTracking = requireLocationPermissionForTracking
     }
 
     /// Initialize with explicit endpoint URL (backwards compatible).
@@ -129,7 +134,8 @@ public struct CypienConfig {
         debugMode: Bool = false,
         emitInterval: TimeInterval = 15.0,
         autoInterceptNetwork: Bool = false,
-        workspaceBaseURL: URL? = nil
+        workspaceBaseURL: URL? = nil,
+        requireLocationPermissionForTracking: Bool = false
     ) {
         self.workspaceId = workspaceId
         self.apiKey = apiKey
@@ -140,6 +146,7 @@ public struct CypienConfig {
         self.emitInterval = emitInterval
         self.autoInterceptNetwork = autoInterceptNetwork
         self.workspaceBaseURL = workspaceBaseURL
+        self.requireLocationPermissionForTracking = requireLocationPermissionForTracking
     }
 
     /// Returns a copy with the given settings applied (used internally after remote fetch).
@@ -152,7 +159,8 @@ public struct CypienConfig {
             debugMode: debugMode,
             emitInterval: emitInterval,
             autoInterceptNetwork: autoInterceptNetwork,
-            workspaceBaseURL: workspaceBaseURL
+            workspaceBaseURL: workspaceBaseURL,
+            requireLocationPermissionForTracking: requireLocationPermissionForTracking
         )
         return config
     }

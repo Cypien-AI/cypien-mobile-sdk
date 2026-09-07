@@ -26,10 +26,14 @@ internal final class StorageProvider {
 
     private enum Keys {
         static let userId        = "cypien_user_id"
+        static let anonymousId   = "cypien_anonymous_id"
         static let sessionNumber = "cypien_session_number"
         static let userProps     = "cypien_user_properties"
         static let currentSession = "cypien_current_session"
+        static let appFirstOpen  = "cypien_app_first_open"
     }
+
+    private let identityLock = NSLock()
 
     // MARK: - User ID (Keychain — persists across reinstalls)
 
@@ -38,24 +42,45 @@ internal final class StorageProvider {
     }
 
     func setUserId(_ userId: String) {
+        identityLock.lock()
+        defer { identityLock.unlock() }
+        if keychain.get(key: Keys.anonymousId) == nil {
+            keychain.set(key: Keys.anonymousId, value: keychain.get(key: Keys.userId) ?? UUID().uuidString)
+        }
         keychain.set(key: Keys.userId, value: userId)
         // Also write to memory for fast access
         memory.set(key: Keys.userId, value: userId)
     }
 
-    /// Returns existing userId or creates a new anonymous UUID
-    func getOrCreateUserId() -> String {
-        if let existing = getUserId() { return existing }
-        let newId = UUID().uuidString
-        setUserId(newId)
+    /// Returns the stable installation identifier, creating it if needed.
+    func getOrCreateAnonymousId() -> String {
+        identityLock.lock(); defer { identityLock.unlock() }
+        if let existing = keychain.get(key: Keys.anonymousId) { return existing }
+        let newId = keychain.get(key: Keys.userId) ?? UUID().uuidString
+        keychain.set(key: Keys.anonymousId, value: newId)
         return newId
     }
 
+    /// Returns the identified user ID, or the stable anonymous ID.
+    func getOrCreateUserId() -> String {
+        getUserId() ?? getOrCreateAnonymousId()
+    }
+
     func resetUser() {
-        let newId = UUID().uuidString
-        keychain.set(key: Keys.userId, value: newId)
-        memory.set(key: Keys.userId, value: newId)
+        identityLock.lock()
+        keychain.delete(key: Keys.userId)
+        keychain.set(key: Keys.anonymousId, value: UUID().uuidString)
+        identityLock.unlock()
+        memory.remove(key: Keys.userId)
         defaults.remove(key: Keys.userProps)
+    }
+
+    /// Atomically marks the first successful SDK initialization for this install.
+    func markAppFirstOpenIfNeeded() -> Bool {
+        identityLock.lock(); defer { identityLock.unlock() }
+        if (defaults.get(key: Keys.appFirstOpen) as Bool?) == true { return false }
+        defaults.set(key: Keys.appFirstOpen, value: true)
+        return true
     }
 
     // MARK: - Session Number (UserDefaults — increments across sessions)
@@ -78,7 +103,7 @@ internal final class StorageProvider {
 
     func setUserProperties(_ props: [String: Any]) {
         var existing = getUserProperties() ?? [:]
-        props.forEach { existing[$0.key] = $0.value }
+        PropertySanitizer.sanitize(props).forEach { existing[$0.key] = $0.value }
         defaults.setDict(key: Keys.userProps, value: existing)
     }
 

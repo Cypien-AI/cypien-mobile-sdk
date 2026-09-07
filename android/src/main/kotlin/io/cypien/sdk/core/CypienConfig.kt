@@ -7,10 +7,10 @@ import java.net.URL
  * Mobile always fetches config at runtime (unlike web's build-time prebuild).
  */
 enum class CypienEnvironment(val baseURL: String) {
-    /** Production — https://client-watch.cypien.ai */
-    PRODUCTION("https://client-watch.cypien.ai");
+    /** Production — https://gateway.cypien.ai */
+    PRODUCTION("https://gateway.cypien.ai");
 
-    val trackURL: URL get() = URL("$baseURL/v1/track")
+    val trackURL: URL get() = URL("$baseURL/script/collect")
 }
 
 /**
@@ -63,7 +63,13 @@ data class CypienConfig(
     val emitInterval: Long = 15L,
 
     /** Enable network request interception. Default: false */
-    val autoInterceptNetwork: Boolean = false
+    val autoInterceptNetwork: Boolean = false,
+
+    /** Require OS location permission before any telemetry starts. Default: false */
+    val requireLocationPermissionForTracking: Boolean = false,
+
+    /** Geofence slots allocated by the host app to Cypien. Zero disables Android geofencing. */
+    val maxCypienGeofences: Int = 0
 ) {
     /** Backwards-compatible constructor with explicit endpointURL (String). */
     constructor(
@@ -73,7 +79,9 @@ data class CypienConfig(
         workspaceSettings: CypienWorkspaceSettings? = null,
         debugMode: Boolean = false,
         emitInterval: Long = 15L,
-        autoInterceptNetwork: Boolean = false
+        autoInterceptNetwork: Boolean = false,
+        requireLocationPermissionForTracking: Boolean = false,
+        maxCypienGeofences: Int = 0
     ) : this(
         workspaceId = workspaceId,
         apiKey = apiKey,
@@ -82,7 +90,9 @@ data class CypienConfig(
         workspaceSettings = workspaceSettings,
         debugMode = debugMode,
         emitInterval = emitInterval,
-        autoInterceptNetwork = autoInterceptNetwork
+        autoInterceptNetwork = autoInterceptNetwork,
+        requireLocationPermissionForTracking = requireLocationPermissionForTracking,
+        maxCypienGeofences = maxCypienGeofences
     )
 
     /** Returns a copy with the given settings applied (used internally after remote fetch). */

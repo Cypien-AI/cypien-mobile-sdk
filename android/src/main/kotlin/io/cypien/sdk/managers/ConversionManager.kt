@@ -4,18 +4,24 @@ import io.cypien.sdk.core.*
 import io.cypien.sdk.emitters.Emitter
 import io.cypien.sdk.processors.ProcessorManager
 import io.cypien.sdk.storage.StorageProvider
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
 
 /**
  * Builds event payloads and routes through the 3-tier emit strategy.
  * Android mirror of iOS `ConversionManager.swift` — identical tier logic and dedup.
  */
 internal class ConversionManager(
-    private val config: CypienConfig,
     private val storage: StorageProvider,
     private val sessionManager: SessionManager,
     private val screenManager: ScreenManager,
     private val emitter: Emitter,
-    private val onEventRegistered: () -> Unit
+    private val onEventRegistered: () -> Unit,
+    private val settingsProvider: () -> CypienWorkspaceSettings = { CypienSDK.workspaceSettings },
+    private val telemetryEnabled: () -> Boolean = { true }
 ) {
     companion object {
         private val TIER1 = setOf("purchase", "begin_checkout", "add_to_cart")
@@ -29,21 +35,24 @@ internal class ConversionManager(
 
     // MARK: - Core track
 
-    fun track(event: String, parameters: Map<String, Any>? = null) {
-        val payload = buildPayload(event, parameters)
-
+    fun track(event: String, parameters: Map<String, Any>? = null, deduplicate: Boolean = true) {
+        val mobileSettings = settingsProvider().mobileSettings
+        if (!telemetryEnabled() || !mobileSettings.telemetryEnabled || !mobileSettings.isAutomaticEventEnabled(event)) return
         val key = "$event:${parameters.hashCode()}"
-        synchronized(lock) {
-            if (sentKeys.contains(key)) { log("Dedupe: $event"); return }
-            sentKeys.add(key)
+        if (deduplicate) {
+            synchronized(lock) {
+                if (sentKeys.contains(key)) { log("Dedupe: $event"); return }
+                sentKeys.add(key)
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                synchronized(lock) { sentKeys.remove(key) }
+            }, DEDUPE_WINDOW_MS)
         }
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            synchronized(lock) { sentKeys.remove(key) }
-        }, DEDUPE_WINDOW_MS)
 
         sessionManager.updateEngagementTime()
         ProcessorManager.registerEvent(event)
         onEventRegistered()
+        val payload = buildPayload(event, parameters)
         routeToTier(event, payload)
     }
 
@@ -67,12 +76,26 @@ internal class ConversionManager(
     // MARK: - Payload builder
 
     private fun buildPayload(event: String, parameters: Map<String, Any>?): Map<String, Any> {
+        val anonymousId = storage.getOrCreateAnonymousId()
+        val device = CypienSDK.application?.let { io.cypien.sdk.trackers.DeviceTracker.payloadDict(it) } ?: emptyMap()
+        val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
         val payload = mutableMapOf<String, Any>(
             "event"        to event,
-            "timestamp"    to System.currentTimeMillis(),
-            "workspace_id" to config.workspaceId,
-            "user_id"      to storage.getOrCreateUserId()
+            "event_id"     to UUID.randomUUID().toString(),
+            "event_name"   to event,
+            "occurred_at"  to formatter.format(Date()),
+            "session_id"   to (sessionManager.currentSession?.sessionId ?: ""),
+            "anonymous_id" to anonymousId,
+            "platform"     to "android",
+            "app_version"  to (device["app_version"] ?: "unknown"),
+            "app_build"    to (device["build_number"] ?: "unknown"),
+            "sdk_version"  to "1.0.0",
+            "properties"   to (parameters ?: emptyMap<String, Any>())
         )
+
+        storage.getUserId()?.let { payload["user_id"] = it }
 
         sessionManager.currentSession?.let { s ->
             payload["session_id"]            = s.sessionId
@@ -90,7 +113,6 @@ internal class ConversionManager(
         // Segment / pattern / risk scores
         payload.putAll(ProcessorManager.analyticsPayload())
 
-        parameters?.let { payload.putAll(it) }
         return payload
     }
 
@@ -208,4 +230,5 @@ internal class ConversionManager(
     }
 
     private fun log(msg: String) = io.cypien.sdk.core.CypienSDK.log("[ConversionManager] $msg")
+
 }

@@ -30,32 +30,33 @@ internal final class ConversionManager {
 
     // MARK: - Dependencies
 
-    private let config: CypienConfig
     private let storage: StorageProvider
     private let sessionManager: SessionManager
     private let screenManager: ScreenManager
     private let emitter: Emitter
     private let settingsProvider: () -> CypienWorkspaceSettings
     private let onEventRegistered: () -> Void
+    private let telemetryEnabled: () -> Bool
+    private var pendingSessionStart = false
 
     // MARK: - Init
 
     init(
-        config: CypienConfig,
         storage: StorageProvider,
         sessionManager: SessionManager,
         screenManager: ScreenManager,
         emitter: Emitter,
         settingsProvider: @escaping () -> CypienWorkspaceSettings,
-        onEventRegistered: @escaping () -> Void
+        onEventRegistered: @escaping () -> Void,
+        telemetryEnabled: @escaping () -> Bool = { true }
     ) {
-        self.config = config
         self.storage = storage
         self.sessionManager = sessionManager
         self.screenManager = screenManager
         self.emitter = emitter
         self.settingsProvider = settingsProvider
         self.onEventRegistered = onEventRegistered
+        self.telemetryEnabled = telemetryEnabled
 
         // Wire back-reference into ScreenManager
         screenManager.setConversionManager(self)
@@ -76,19 +77,22 @@ internal final class ConversionManager {
     // MARK: - Core track method
 
     /// Route an arbitrary event through the 3-tier emit system.
-    func track(event: String, parameters: [String: Any]? = nil) {
-        // Dedup check (thread-safe via serial queue)
-        let dedupeKey = "\(event):\(stableHash(parameters))"
-        let isDuplicate = dedupeQueue.sync { () -> Bool in
-            if sentEventKeys.contains(dedupeKey) { return true }
-            sentEventKeys.insert(dedupeKey)
-            return false
-        }
-        if isDuplicate { return }
+    func track(event: String, parameters: [String: Any]? = nil, deduplicate: Bool = true) {
+        let mobileSettings = settingsProvider().mobileSettings
+        guard telemetryEnabled(), mobileSettings.telemetryEnabled,
+              mobileSettings.isAutomaticEventEnabled(event) else { return }
+        if deduplicate {
+            let dedupeKey = "\(event):\(stableHash(parameters))"
+            let isDuplicate = dedupeQueue.sync { () -> Bool in
+                if sentEventKeys.contains(dedupeKey) { return true }
+                sentEventKeys.insert(dedupeKey)
+                return false
+            }
+            if isDuplicate { return }
 
-        // Clear dedup key after window
-        dedupeQueue.asyncAfter(deadline: .now() + dedupeWindowMs / 1000) { [weak self] in
-            self?.sentEventKeys.remove(dedupeKey)
+            dedupeQueue.asyncAfter(deadline: .now() + dedupeWindowMs / 1000) { [weak self] in
+                self?.sentEventKeys.remove(dedupeKey)
+            }
         }
 
         sessionManager.updateEngagementTime()
@@ -118,15 +122,27 @@ internal final class ConversionManager {
     // MARK: - Payload builder
 
     private func buildPayload(event: String, parameters: [String: Any]?) -> [String: Any] {
+        let device = DeviceTracker.shared.payloadDict()
+        let anonymousId = storage.getOrCreateAnonymousId()
         var payload: [String: Any] = [
             "event": event,
-            "timestamp": Date().timeIntervalSince1970 * 1000,
-            "workspace_id": config.workspaceId,
-            "user_id": storage.getOrCreateUserId(),
+            "event_id": UUID().uuidString,
+            "event_name": event,
+            "occurred_at": ISO8601DateFormatter().string(from: Date()),
+            "session_id": sessionManager.currentSession?.sessionId ?? "",
+            "anonymous_id": anonymousId,
+            "platform": "ios",
+            "app_version": device["app_version"] as? String ?? "unknown",
+            "app_build": device["build_number"] as? String ?? "unknown",
+            "sdk_version": "1.0.0",
+            "properties": parameters ?? [:],
         ]
 
+        if let userId = storage.getUserId() {
+            payload["user_id"] = userId
+        }
+
         if let session = sessionManager.currentSession {
-            payload["session_id"] = session.sessionId
             payload["session_number"] = session.sessionNumber
             payload["engagement_time_msec"] = session.engagementTimeMs
         }
@@ -143,8 +159,6 @@ internal final class ConversionManager {
         // Attach latest segment/pattern/risk scores
         let analytics = ProcessorManager.shared.analyticsPayload()
         analytics.forEach { payload[$0.key] = $0.value }
-
-        parameters?.forEach { payload[$0.key] = $0.value }
 
         return payload
     }
@@ -332,12 +346,17 @@ internal final class ConversionManager {
     @objc private func onSessionStarted(_ notification: Notification) {
         dedupeQueue.sync { sentEventKeys.removeAll() }
 
-        let isNewUser = notification.userInfo?["isNewUser"] as? Bool ?? false
-
-        track(event: "session_start", parameters: nil)
-        if isNewUser {
-            track(event: "first_visit", parameters: nil)
+        if telemetryEnabled() {
+            track(event: "session_start", parameters: nil)
+        } else {
+            pendingSessionStart = true
         }
+    }
+
+    func flushPendingSessionStart() {
+        guard pendingSessionStart, telemetryEnabled() else { return }
+        pendingSessionStart = false
+        track(event: "session_start", parameters: nil)
     }
 
     // MARK: - Helpers

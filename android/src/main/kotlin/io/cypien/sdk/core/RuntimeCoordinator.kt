@@ -49,7 +49,7 @@ internal class RuntimeCoordinator(
     fun settingsDidInstall(settings: CypienWorkspaceSettings, pendingDeepLink: Uri?) = onMain {
         installSettings(settings)
         interestManager.refreshSubInterests()
-        triggerManager.start()
+        if (CypienSDK.isTelemetryEnabled) triggerManager.start() else triggerManager.stop()
 
         if (pendingDeepLink != null) {
             val hadScreen = screenManager.currentScreen != null

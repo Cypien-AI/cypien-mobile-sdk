@@ -207,11 +207,10 @@ final class PriorityFlowTests: XCTestCase {
         let sessionManager = SessionManager(storage: storage)
         let screenManager = ScreenManager(settingsProvider: { .empty })
         let manager = ConversionManager(
-            config: config,
             storage: storage,
             sessionManager: sessionManager,
             screenManager: screenManager,
-            emitter: Emitter(config: config, storage: storage),
+            emitter: Emitter(config: config),
             settingsProvider: { .empty },
             onEventRegistered: {}
         )
@@ -246,11 +245,9 @@ final class PriorityFlowTests: XCTestCase {
         var capturedEvents: [[String: Any]] = []
         let emitter = Emitter(
             config: config,
-            storage: storage,
             enqueueObserver: { capturedEvents.append($0) }
         )
         let conversionManager = ConversionManager(
-            config: config,
             storage: storage,
             sessionManager: sessionManager,
             screenManager: screenManager,
@@ -268,10 +265,42 @@ final class PriorityFlowTests: XCTestCase {
 
         let currentSessionId = sessionManager.currentSession?.sessionId
         let payload = capturedEvents.first {
-            $0["event"] as? String == "custom_after_rollover"
+            $0["event_name"] as? String == "custom_after_rollover"
         }
         XCTAssertNotEqual(currentSessionId, previousSession.sessionId)
         XCTAssertEqual(payload?["session_id"] as? String, currentSessionId)
+    }
+
+    func testEmitterBuildsCanonicalCollectV3Envelope() throws {
+        let config = testConfig()
+        let emitter = Emitter(config: config)
+        let event: [String: Any] = [
+            "event": "legacy_name",
+            "event_id": "evt_123456",
+            "event_name": "custom_event",
+            "occurred_at": "2026-09-03T00:00:00.000Z",
+            "session_id": "session_123456",
+            "anonymous_id": "anon_123456",
+            "platform": "ios",
+            "app_version": "1.2.3",
+            "app_build": "42",
+            "sdk_version": "1.0.0",
+            "properties": ["plan": "pro"],
+            "internal_only": true,
+        ]
+
+        let request = try XCTUnwrap(emitter.buildRequest(events: [event]))
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Cypien-Client"), "mobile_sdk")
+        let body = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: Any]
+        )
+        XCTAssertEqual(body["protocolVersion"] as? Int, 3)
+        let events = try XCTUnwrap(body["events"] as? [[String: Any]])
+        XCTAssertEqual(Set(events[0].keys), Set([
+            "event_id", "event_name", "occurred_at", "session_id", "anonymous_id",
+            "platform", "app_version", "app_build", "sdk_version", "properties",
+        ]))
+        XCTAssertEqual(events[0]["event_id"] as? String, "evt_123456")
     }
 
     func testProcessorStateIsSafeUnderConcurrentEventRegistration() {

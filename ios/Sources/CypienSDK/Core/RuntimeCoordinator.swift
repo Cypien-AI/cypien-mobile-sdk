@@ -54,7 +54,8 @@ internal final class RuntimeCoordinator {
         onMain {
             self.installSettings(settings)
             self.interestManager.refreshSubInterests()
-            self.triggerManager.start()
+            if Cypien.shared.isTelemetryEnabled { self.triggerManager.start() }
+            else { self.triggerManager.stop() }
 
             if let pendingDeepLink {
                 let hadScreen = self.screenManager.currentScreen != nil

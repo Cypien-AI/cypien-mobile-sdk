@@ -1,35 +1,50 @@
 package io.cypien.sdk.emitters
 
 import android.content.Context
-import androidx.work.*
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import io.cypien.sdk.core.CypienConfig
 import io.cypien.sdk.core.CypienSDK
+import io.cypien.sdk.core.PropertySanitizer
+import io.cypien.sdk.core.WorkspaceSettingsFetcher
 import io.cypien.sdk.storage.StorageProvider
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
-import java.util.concurrent.CopyOnWriteArrayList
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.Random
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
-/**
- * 3-tier backend emit strategy — Android mirror of iOS `Emitter.swift`.
- *
- * Tier 1 — immediate:  [emitImmediate] — fire-and-forget on background thread
- * Tier 2/3 — buffered: [enqueue] → flushed every [config.emitInterval] seconds
- */
+/** Durable, bounded Collect V3 delivery for Android. */
 internal class Emitter(
     private val ctx: Context,
     private val config: CypienConfig,
-    private val storage: StorageProvider
+    queueOverride: DurableEventQueue? = null,
+    retryAttemptStart: Int = 0,
+    private val telemetryEnabled: () -> Boolean = { true }
 ) {
-    private val buffer = CopyOnWriteArrayList<Map<String, Any>>()
+    private val queue = queueOverride ?: DurableEventQueue.shared(StorageProvider(ctx).prefs)
     private val executor = Executors.newSingleThreadScheduledExecutor()
     private var timerFuture: ScheduledFuture<*>? = null
+    private var retryAttempt = retryAttemptStart
+    private var retryFuture: ScheduledFuture<*>? = null
+    @Volatile private var flushFuture: Future<*>? = null
+    @Volatile private var activeConnection: HttpURLConnection? = null
 
-    // MARK: - Timer
+    init {
+        if (queue.evictionCount > 0) log("Evicted ${queue.evictionCount} expired/capacity event(s) while loading")
+    }
 
     fun startPeriodicEmit() {
         timerFuture?.cancel(false)
@@ -41,220 +56,332 @@ internal class Emitter(
         )
     }
 
-    fun stopPeriodicEmit() { timerFuture?.cancel(false) }
-
-    // MARK: - Enqueue
+    fun stopPeriodicEmit() {
+        timerFuture?.cancel(false)
+        retryFuture?.cancel(false)
+        retryFuture = null
+        flushFuture?.cancel(true)
+        activeConnection?.disconnect()
+    }
 
     fun enqueue(event: Map<String, Any>) {
-        buffer.add(event)
-        log("Enqueued: ${event["event"]}")
+        if (!telemetryEnabled()) return
+        val canonical = canonicalEvent(event, io.cypien.sdk.trackers.DeviceTracker.payloadDict(ctx))
+        if (canonical == null) {
+            log("Dropped invalid event before persistence")
+            return
+        }
+        val evicted = queue.append(listOf(canonical))
+        if (evicted > 0) log("Evicted $evicted queued event(s)")
+        log("Enqueued: ${canonical["event_name"]}")
     }
-
-    // MARK: - Tier 1: Immediate
 
     fun emitImmediate(events: List<Map<String, Any>>) {
-        val toSend = mutableListOf<Map<String, Any>>().apply {
-            addAll(events)
-            addAll(buffer)
-        }
-        buffer.clear()
-        executor.submit { send(toSend) }
+        if (!telemetryEnabled()) return
+        val device = io.cypien.sdk.trackers.DeviceTracker.payloadDict(ctx)
+        val canonical = events.mapNotNull { canonicalEvent(it, device) }
+        val evicted = queue.append(canonical)
+        if (evicted > 0) log("Evicted $evicted queued event(s)")
+        flushBuffer()
     }
-
-    // MARK: - Tier 2/3: Periodic flush
 
     fun flushBuffer() {
-        if (buffer.isEmpty()) return
-        val toSend = buffer.toList()
-        buffer.clear()
-        send(toSend)
+        if (!telemetryEnabled()) return
+        flushFuture = executor.submit { sendQueued() }
     }
 
-    // MARK: - Background flush via WorkManager
-
+    /** Enqueues a process-safe worker; the worker reloads this same persisted queue. */
     fun flushBackground() {
-        if (buffer.isEmpty()) return
-        val toSend = buffer.toList()
-        buffer.clear()
-
-        val bodyJson = buildBodyJson(toSend).toString()
+        if (!telemetryEnabled()) return
+        if (queue.count == 0) return
         val data = workDataOf(
-            EmitWorker.KEY_BODY    to bodyJson,
-            EmitWorker.KEY_URL     to config.endpointURL.toString(),
+            EmitWorker.KEY_URL to config.endpointURL.toString(),
             EmitWorker.KEY_API_KEY to config.apiKey
         )
         val request = OneTimeWorkRequestBuilder<EmitWorker>()
             .setInputData(data)
+            .setInitialDelay(RetryPolicy.delayMillis(1), TimeUnit.MILLISECONDS)
             .setConstraints(Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build())
             .build()
-        WorkManager.getInstance(ctx).enqueue(request)
-        log("Background WorkManager emit: ${toSend.size} event(s)")
+        WorkManager.getInstance(ctx).enqueueUniqueWork(
+            EmitWorker.UNIQUE_NAME,
+            ExistingWorkPolicy.KEEP,
+            request
+        )
+        log("Background WorkManager delivery scheduled")
     }
 
-    // MARK: - HTTP send (synchronous, runs on executor)
+    fun clearQueue() { queue.clear() }
 
-    private fun send(events: List<Map<String, Any>>, onComplete: (() -> Unit)? = null) {
-        if (events.isEmpty()) { onComplete?.invoke(); return }
+    /** Synchronous worker entry point; one call drains batches until a retry is needed. */
+    internal fun flushNow(): FlushResult {
+        if (!telemetryEnabled()) return FlushResult.Empty
+        var sentAny = false
+        while (telemetryEnabled()) {
+            val events = nextBatch() ?: run {
+                val oversized = queue.events.firstOrNull()
+                if (oversized != null) {
+                    queue.remove(listOf(oversized))
+                    log("Removed queued event that exceeds the 256 KiB batch limit")
+                    return@run emptyList()
+                }
+                return if (sentAny) FlushResult.Sent else FlushResult.Empty
+            }
+            if (events.isEmpty()) continue
+            when (val result = sendBatch(events)) {
+                BatchResult.Sent -> {
+                    sentAny = true
+                    retryAttempt = 0
+                }
+                is BatchResult.Retry -> {
+                    retryAttempt++
+                    return FlushResult.Retry(
+                        result.delayMillis ?: RetryPolicy.delayMillis(retryAttempt),
+                        retryAttempt
+                    )
+                }
+            }
+        }
+        return if (sentAny) FlushResult.Sent else FlushResult.Empty
+    }
 
-        try {
-            val url = java.net.URL(config.endpointURL.toString())
-            val conn = url.openConnection() as HttpURLConnection
-            conn.apply {
+    internal fun applyResponse(
+        responseBody: String,
+        events: List<Map<String, Any>>,
+        batchId: String
+    ): Boolean {
+        return try {
+            val body = JSONObject(responseBody)
+            if (body.optString("batchId") != batchId) return false
+            val results = body.optJSONArray("results") ?: return false
+            if (results.length() != events.size) return false
+
+            val eventById = events.associateBy { it["event_id"]?.toString() ?: "" }
+            if (eventById.size != events.size) return false
+            val seen = mutableSetOf<String>()
+            val removable = mutableListOf<Map<String, Any>>()
+            val counts = mutableMapOf("accepted" to 0, "duplicate" to 0, "rejected" to 0, "retryable" to 0)
+
+            for (index in 0 until results.length()) {
+                val result = results.optJSONObject(index) ?: return false
+                val eventId = result.optString("eventId", "")
+                val status = result.optString("status", "")
+                if (!eventById.containsKey(eventId) || !seen.add(eventId) || !counts.containsKey(status)) return false
+                counts[status] = counts.getValue(status) + 1
+                if (status != "retryable") removable += eventById.getValue(eventId)
+            }
+
+            val responseCounts = listOf("accepted", "duplicate", "rejected", "retryable").map {
+                if (!body.has(it)) return false
+                body.optInt(it, -1)
+            }
+            val expectedCounts = listOf(
+                counts.getValue("accepted"), counts.getValue("duplicate"),
+                counts.getValue("rejected"), counts.getValue("retryable")
+            )
+            if (responseCounts != expectedCounts || responseCounts.sum() != events.size) return false
+            if (!body.has("serverTimeMicros")) return false
+
+            queue.remove(removable)
+            if (counts.getValue("rejected") > 0) {
+                log("Removed ${counts.getValue("rejected")} permanently rejected event(s)")
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    internal fun queuedEventCount(): Int = queue.count
+
+    private fun sendQueued() {
+        if (!telemetryEnabled()) return
+        when (val result = flushNow()) {
+            FlushResult.Empty, FlushResult.Sent -> Unit
+            is FlushResult.Retry -> if (telemetryEnabled()) scheduleRetry(result.delayMillis)
+        }
+    }
+
+    private fun scheduleRetry(delayMillis: Long) {
+        retryFuture?.cancel(false)
+        retryFuture = executor.schedule(::sendQueued, delayMillis.coerceIn(1, RetryPolicy.MAX_DELAY_MS), TimeUnit.MILLISECONDS)
+    }
+
+    private fun nextBatch(): List<Map<String, Any>>? {
+        val events = queue.batch { candidate ->
+            buildBodyJson(candidate).toString().toByteArray(Charsets.UTF_8).size
+        }
+        return events.takeIf { it.isNotEmpty() }
+    }
+
+    private fun sendBatch(events: List<Map<String, Any>>): BatchResult {
+        val body = buildBodyJson(events)
+        val connection = try {
+            (URL(config.endpointURL.toString()).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("X-Cypien-Api-Key", config.apiKey)
+                setRequestProperty("X-Cypien-Client", "mobile_sdk")
                 setRequestProperty("User-Agent", "CypienSDK-Android/1.0")
                 doOutput = true
                 connectTimeout = 10_000
-                readTimeout    = 10_000
+                readTimeout = 10_000
             }
+        } catch (error: Exception) {
+            log("Send setup error: ${error.message} — retaining queued events")
+            return BatchResult.Retry(null)
+        }
+        activeConnection = connection
 
-            val body = buildBodyJson(events).toString()
-            OutputStreamWriter(conn.outputStream).use { it.write(body) }
-
-            val code = conn.responseCode
-            if (code in 200..299) {
+        return try {
+            if (!telemetryEnabled()) return BatchResult.Retry(null)
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val responseBody = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }
+            if (code in 200..299 && responseBody != null && applyResponse(responseBody, events, body.getString("batchId"))) {
                 log("Sent ${events.size} event(s) → HTTP $code")
+                BatchResult.Sent
             } else {
-                log("Send failed HTTP $code — re-queuing")
-                requeue(events)
+                log("Send failed HTTP $code — retaining queued events")
+                BatchResult.Retry(retryAfter(connection))
             }
-            conn.disconnect()
-        } catch (e: Exception) {
-            log("Send error: ${e.message} — re-queuing")
-            requeue(events)
+        } catch (error: Exception) {
+            if (telemetryEnabled()) log("Send error: ${error.message} — retaining queued events")
+            BatchResult.Retry(null)
+        } finally {
+            connection.disconnect()
+            if (activeConnection === connection) activeConnection = null
         }
-
-        onComplete?.invoke()
     }
 
-    private fun buildBodyJson(events: List<Map<String, Any>>): JSONObject {
+    internal fun buildBodyJson(events: List<Map<String, Any>>): JSONObject {
+        val device = io.cypien.sdk.trackers.DeviceTracker.payloadDict(ctx)
         val eventsArray = JSONArray()
-        events.forEach { eventsArray.put(mapToJson(it)) }
-
-        val sdk = io.cypien.sdk.core.CypienSDK
-        val processor = io.cypien.sdk.processors.ProcessorManager
-
-        val body = JSONObject().apply {
-            put("events",       eventsArray)
-            put("sent_at",      System.currentTimeMillis())
-            put("workspace_id", config.workspaceId)
-            put("api_key",      config.apiKey)
-            put("device",       mapToJson(io.cypien.sdk.trackers.DeviceTracker.payloadDict(ctx)))
-            put("mobile",       true)
-            put("platform",     "android")
-            // TrackEventDto required fields
-            put("temp_uid",     java.util.UUID.randomUUID().toString())
-            put("userId",       storage.getUserId() ?: "")
-            put("sessionId",    sdk.sessionManager?.currentSession?.sessionId ?: "")
+        events.forEach { event ->
+            canonicalEvent(event, device)?.let { eventsArray.put(mapToJson(it)) }
         }
-
-        // Session payload (TrackEventDto.session)
-        sdk.sessionManager?.currentSession?.let { session ->
-            body.put("session", JSONObject().apply {
-                put("session_id",     session.sessionId)
-                put("is_new_session", session.isNewSession)
-                put("session_source", session.sessionSource.name)
-                put("session_number", session.sessionNumber)
-            })
-            body.put("sessionMetrics", JSONObject().apply {
-                put("total_duration_ms",           session.engagementTimeMs)
-                put("engagement_time_ms",          session.engagementTimeMs)
-                put("engagement_event_count",      session.engagementEventCount)
-                put("session_start_time",          session.sessionStart)
-                put("session_last_activity_time",  session.lastActivityTime)
-            })
+        return JSONObject().apply {
+            put("protocolVersion", 3)
+            put("batchId", java.util.UUID.randomUUID().toString())
+            put("events", eventsArray)
         }
-
-        // Processor data (TrackEventDto.segmentScores, patternScores, etc.)
-        processor.segmentPayload()?.let { body.put("segmentScores", mapToJson(it)) }
-        processor.patternPayload()?.let { body.put("patternScores", mapToJson(it)) }
-        val analytics = processor.analyticsPayload()
-        body.put("bounceRisk",       analytics["bounce_risk"] ?: 0.0)
-        body.put("cartAbdomen",      analytics["cart_abdomen"] ?: 0.1)
-        body.put("conversionIntent", analytics["conversion_intent"] ?: 0.0)
-
-        // Search data
-        val searchData = io.cypien.sdk.managers.SearchManager.getSearchTracks()
-        if (searchData.isNotEmpty()) {
-            body.put("searchData", org.json.JSONArray(searchData.map { mapToJson(it) }))
-        }
-
-        // Interest (from InterestManager — FAZ 2)
-        CypienSDK.interestManager?.effectiveInterest?.let {
-            if (it.isNotEmpty()) body.put("interest", it)
-        }
-
-        // A/B test variant assignments and exposures (FAZ 3)
-        CypienSDK.abTestManager?.let { mgr ->
-            val assignments = mgr.variantAssignments
-            if (assignments.isNotEmpty()) {
-                body.put("cyVariant", org.json.JSONArray(assignments.map { mapToJson(it) }))
-            }
-            val exposures = mgr.exposures
-            if (exposures.isNotEmpty()) {
-                body.put("abTestExposures", org.json.JSONArray(exposures.map { mapToJson(it) }))
-            }
-        }
-
-        return body
     }
 
-    private fun requeue(events: List<Map<String, Any>>) {
-        buffer.addAll(0, events)
+    private fun canonicalEvent(
+        event: Map<String, Any>,
+        device: Map<String, Any>
+    ): Map<String, Any>? {
+        val eventId = event["event_id"] ?: return null
+        val eventName = event["event_name"] ?: return null
+        val occurredAt = event["occurred_at"] ?: return null
+        val sessionId = event["session_id"] ?: return null
+        val anonymousId = event["anonymous_id"] ?: return null
+        val platform = event["platform"] ?: return null
+        val appVersion = event["app_version"] ?: device["app_version"] ?: return null
+        val appBuild = event["app_build"] ?: device["build_number"] ?: return null
+        val sdkVersion = event["sdk_version"] ?: return null
+        val properties = (event["properties"] as? Map<*, *>)?.let(PropertySanitizer::sanitize) ?: return null
+        val canonical = mutableMapOf<String, Any>(
+            "event_id" to eventId,
+            "event_name" to eventName,
+            "occurred_at" to occurredAt,
+            "session_id" to sessionId,
+            "anonymous_id" to anonymousId,
+            "platform" to platform,
+            "app_version" to appVersion,
+            "app_build" to appBuild,
+            "sdk_version" to sdkVersion,
+            "properties" to properties
+        )
+        event["user_id"]?.let { canonical["user_id"] = it }
+        return canonical
     }
 
-    private fun mapToJson(map: Map<String, Any>): JSONObject {
-        val json = JSONObject()
-        map.forEach { (k, v) ->
-            when (v) {
-                is Map<*, *>  -> json.put(k, mapToJson(@Suppress("UNCHECKED_CAST")(v as Map<String, Any>)))
-                is List<*>    -> {
-                    val arr = JSONArray()
-                    v.forEach { item ->
-                        if (item is Map<*, *>) arr.put(mapToJson(@Suppress("UNCHECKED_CAST")(item as Map<String, Any>)))
-                        else arr.put(item)
-                    }
-                    json.put(k, arr)
-                }
-                else          -> json.put(k, v)
-            }
+    private fun retryAfter(connection: HttpURLConnection): Long? {
+        val value = connection.getHeaderField("Retry-After")?.trim() ?: return null
+        value.toLongOrNull()?.takeIf { it >= 0 }?.let {
+            return (it * 1000).coerceIn(1000, RetryPolicy.MAX_DELAY_MS)
         }
-        return json
+        val formatter = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US)
+        val date = formatter.parse(value) ?: return null
+        return (date.time - System.currentTimeMillis()).coerceIn(1000, RetryPolicy.MAX_DELAY_MS)
     }
 
     private fun log(msg: String) = io.cypien.sdk.core.CypienSDK.log("[Emitter] $msg")
+
+    internal sealed class FlushResult {
+        object Empty : FlushResult()
+        object Sent : FlushResult()
+        data class Retry(val delayMillis: Long, val attempt: Int) : FlushResult()
+    }
+
+    private sealed class BatchResult {
+        object Sent : BatchResult()
+        data class Retry(val delayMillis: Long?) : BatchResult()
+    }
+}
+
+internal object RetryPolicy {
+    const val MAX_DELAY_MS = 5 * 60 * 1000L
+
+    fun delayMillis(attempt: Int, random: Double = Random().nextDouble()): Long {
+        val exponent = (attempt - 1).coerceIn(0, 9)
+        val base = (1000L shl exponent).coerceAtMost(MAX_DELAY_MS)
+        return if (base == 1000L) 1000L else (1000 + ((base - 1000) * random.coerceIn(0.0, 1.0))).toLong()
+    }
 }
 
 // MARK: - WorkManager Worker (background delivery)
 
 internal class EmitWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
-
     companion object {
-        const val KEY_BODY    = "body"
-        const val KEY_URL     = "url"
+        const val UNIQUE_NAME = "io.cypien.sdk.collect-v3-delivery"
+        const val KEY_URL = "url"
         const val KEY_API_KEY = "api_key"
+        const val KEY_ATTEMPT = "attempt"
     }
 
     override fun doWork(): Result {
-        val body   = inputData.getString(KEY_BODY)    ?: return Result.failure()
-        val urlStr = inputData.getString(KEY_URL)     ?: return Result.failure()
+        val url = inputData.getString(KEY_URL) ?: return Result.failure()
         val apiKey = inputData.getString(KEY_API_KEY) ?: return Result.failure()
-
-        return try {
-            val url  = java.net.URL(urlStr)
-            val conn = url.openConnection() as HttpURLConnection
-            conn.apply {
-                requestMethod = "POST"
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("X-Cypien-Api-Key", apiKey)
-                setRequestProperty("User-Agent", "CypienSDK-Android/1.0")
-                doOutput = true
+        val attempt = inputData.getInt(KEY_ATTEMPT, 0)
+        val emitter = Emitter(
+            applicationContext,
+            CypienConfig(workspaceId = "background", apiKey = apiKey, endpointURL = URL(url)),
+            retryAttemptStart = attempt,
+            telemetryEnabled = {
+                val telemetry = applicationContext.getSharedPreferences(CypienSDK.TELEMETRY_PREFS_NAME, Context.MODE_PRIVATE)
+                val privacy = applicationContext.getSharedPreferences(CypienSDK.STORAGE_PREFS_NAME, Context.MODE_PRIVATE)
+                telemetry.getBoolean(WorkspaceSettingsFetcher.TELEMETRY_RESOLVED_KEY, false) &&
+                    telemetry.getBoolean(WorkspaceSettingsFetcher.TELEMETRY_ENABLED_KEY, false) &&
+                    telemetry.getBoolean(CypienSDK.TRACKING_CONSENT_KEY, false) &&
+                    privacy.getString(CypienSDK.OPT_OUT_KEY, "false") != "true"
             }
-            OutputStreamWriter(conn.outputStream).use { it.write(body) }
-            if (conn.responseCode in 200..299) Result.success() else Result.retry()
-        } catch (_: Exception) { Result.retry() }
+        )
+        return when (val result = emitter.flushNow()) {
+            Emitter.FlushResult.Empty, Emitter.FlushResult.Sent -> Result.success()
+            is Emitter.FlushResult.Retry -> {
+                val request = OneTimeWorkRequestBuilder<EmitWorker>()
+                    .setInputData(workDataOf(
+                        KEY_URL to url,
+                        KEY_API_KEY to apiKey,
+                        KEY_ATTEMPT to result.attempt
+                    ))
+                    .setInitialDelay(result.delayMillis.coerceIn(1, RetryPolicy.MAX_DELAY_MS), TimeUnit.MILLISECONDS)
+                    .setConstraints(Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build())
+                    .build()
+                WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+                    UNIQUE_NAME,
+                    ExistingWorkPolicy.REPLACE,
+                    request
+                )
+                Result.success()
+            }
+        }
     }
 }

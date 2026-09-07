@@ -6,9 +6,7 @@ import io.cypien.sdk.core.*
  * Resolves screen names to [CypienScreenType] and tracks screen lifecycle.
  * Android mirror of iOS `ScreenManager.swift`.
  *
- * Auto-tracking: [AppLifecycleObserver] calls [trackScreen] from
- * `ActivityLifecycleCallbacks.onActivityResumed` and
- * `FragmentManager.FragmentLifecycleCallbacks.onFragmentResumed`.
+ * Screen tracking is host-driven through [CypienSDK.trackScreen].
  */
 internal class ScreenManager(private val config: CypienConfig) {
 

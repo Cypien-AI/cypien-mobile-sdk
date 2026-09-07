@@ -33,7 +33,7 @@ final class CypienBridgeCodecTests: XCTestCase {
 
         let defaulted = try XCTUnwrap(CypienBridgeCodec.config(from: ["workspaceId": "42"]))
         XCTAssertEqual(defaulted.apiKey, "")
-        XCTAssertEqual(defaulted.endpointURL.host, "client-watch.cypien.ai")
+        XCTAssertEqual(defaulted.endpointURL.host, "gateway.cypien.ai")
         XCTAssertNil(CypienBridgeCodec.config(from: ["workspaceId": "42", "endpointURL": "relative"]))
 
         let items = CypienBridgeCodec.items(from: [[

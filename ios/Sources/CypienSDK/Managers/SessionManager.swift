@@ -26,6 +26,7 @@ internal final class SessionManager {
     private let storage: StorageProvider
 
     private var backgroundedAt: Date?
+    private var hasEnteredForeground = false
 
     /// Seconds elapsed since session start. Used by TriggerManager and DynamicContentManager.
     var sessionDurationSeconds: TimeInterval {
@@ -120,11 +121,17 @@ internal final class SessionManager {
 
     // MARK: - App Lifecycle (mirror visibility tracking in sessionManager.ts)
 
-    func applicationDidBecomeActive() {
+    @discardableResult
+    func applicationDidBecomeActive() -> Bool {
         lock.lock()
+        if hasEnteredForeground && backgroundedAt == nil {
+            lock.unlock()
+            return false
+        }
+        hasEnteredForeground = true
         guard let bg = backgroundedAt else {
             lock.unlock()
-            return
+            return true
         }
         backgroundedAt = nil
 
@@ -145,16 +152,20 @@ internal final class SessionManager {
         lock.unlock()
         if let reason = result.reason { log(reason) }
         if let created = result.created { finishNewSession(created) }
+        return true
     }
 
-    func applicationDidEnterBackground() {
+    @discardableResult
+    func applicationDidEnterBackground() -> Bool {
         lock.lock(); defer { lock.unlock() }
+        guard hasEnteredForeground, backgroundedAt == nil else { return false }
         backgroundedAt = Date()
         if var session = storedSession {
             session.lastActivityTime = Date().timeIntervalSince1970 * 1000
             storedSession = session
             storage.saveSession(session)
         }
+        return true
     }
 
     // MARK: - Private helpers
@@ -205,8 +216,7 @@ internal final class SessionManager {
         return .direct
     }
 
-    /// Fire session_start and optionally first_visit events via NotificationCenter
-    /// (ConversionManager listens for these to emit them through the 3-tier system)
+    /// Notify ConversionManager when a new session starts.
     private func fireSessionEvents(session: CypienUserSession, isNewUser: Bool) {
         NotificationCenter.default.post(
             name: .cypienSessionStarted,

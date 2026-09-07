@@ -17,20 +17,29 @@ internal final class ErrorTracker {
     private init() {}
 
     private let pendingErrorKey = "cypien_pending_crash"
+    private var isTracking = false
+    private var handlersInstalled = false
 
     // MARK: - Start
 
     func start() {
+        isTracking = true
         checkPendingCrash()
-        installHandlers()
+        if !handlersInstalled {
+            installHandlers()
+            handlersInstalled = true
+        }
         log("ErrorTracker started")
     }
+
+    func stop() { isTracking = false }
 
     // MARK: - Install handlers
 
     private func installHandlers() {
         // Objective-C uncaught exception handler
         NSSetUncaughtExceptionHandler { exception in
+            guard ErrorTracker.shared.isTracking else { return }
             ErrorTracker.shared.saveCrash(
                 name: exception.name.rawValue,
                 reason: exception.reason ?? "unknown",
@@ -41,6 +50,7 @@ internal final class ErrorTracker {
         // Signal handlers for Swift crashes
         for sig in [SIGABRT, SIGSEGV, SIGFPE, SIGBUS, SIGILL] {
             signal(sig) { _ in
+                guard ErrorTracker.shared.isTracking else { return }
                 ErrorTracker.shared.saveCrash(
                     name: "SIGNAL",
                     reason: "Fatal signal received",

@@ -6,4 +6,8 @@
     <!-- Network state for DeviceTracker -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <receiver
+        android:name=".core.CypienGeofenceReceiver"
+        android:exported="false" />
+
 </manifest>

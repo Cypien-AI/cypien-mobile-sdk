@@ -1,5 +1,31 @@
 import Foundation
 
+/// A location captured for foreground context. It is retained in memory only
+/// and is not emitted or logged automatically.
+public struct CypienLocationSnapshot: Equatable {
+    public let latitude: Double
+    public let longitude: Double
+    public let accuracyMeters: Double
+    public let capturedAt: Date
+    public let precision: CypienLocationPrecision
+
+    internal func isValid(
+        at now: Date,
+        maxAge: TimeInterval,
+        maxAccuracyMeters: Double = Double.greatestFiniteMagnitude
+    ) -> Bool {
+        guard latitude.isFinite, (-90...90).contains(latitude),
+              longitude.isFinite, (-180...180).contains(longitude),
+              accuracyMeters.isFinite, accuracyMeters >= 0,
+              precision != .unavailable,
+              maxAge >= 0,
+              maxAccuracyMeters.isFinite, maxAccuracyMeters >= 0,
+              accuracyMeters <= maxAccuracyMeters else { return false }
+        let age = now.timeIntervalSince(capturedAt)
+        return age >= 0 && age <= maxAge
+    }
+}
+
 // MARK: - Screen Track
 // Mirror of `PageTrack` in interfaces.ts — adapted for mobile screens
 

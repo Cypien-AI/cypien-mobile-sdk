@@ -22,6 +22,12 @@ public struct CypienWorkspaceSettings {
     /// Remote-controlled SDK behavior settings — tunable from dashboard
     public let sdkSettings: CypienSDKSettings
 
+    /// Versioned telemetry controls published by the workspace dashboard.
+    public let mobileSettings: CypienMobileTelemetrySettings
+
+    /// Geo-zones published by the workspace dashboard for location context.
+    public let geoZones: [CypienGeoZone]
+
     // MARK: - Phase 2: Content & Interest
 
     /// Content slot definitions and description settings
@@ -81,11 +87,15 @@ public struct CypienWorkspaceSettings {
         triggers: [CypienTriggerConfig] = [],
         moduleSettings: [String: Bool] = [:],
         cypienProductUrls: [String] = [],
-        workspaceSpace: String? = nil
+        workspaceSpace: String? = nil,
+        mobileSettings: CypienMobileTelemetrySettings = CypienMobileTelemetrySettings(),
+        geoZones: [CypienGeoZone] = []
     ) {
         self.pageSettings = pageSettings
         self.conversionSettings = conversionSettings
         self.sdkSettings = sdkSettings
+        self.mobileSettings = mobileSettings
+        self.geoZones = geoZones
         self.contentSettings = contentSettings
         self.interestHierarchy = interestHierarchy
         self.interestDetectRules = interestDetectRules
@@ -109,6 +119,92 @@ public struct CypienWorkspaceSettings {
     /// Check if a feature module is enabled (defaults to false if not specified)
     public func isModuleEnabled(_ module: String) -> Bool {
         moduleSettings[module] ?? false
+    }
+}
+
+public enum CypienGeoTransition: String, CaseIterable {
+    case enter
+    case exit
+
+    internal var eventName: String { "geo_\(rawValue)" }
+}
+
+/// A validated circular geo-zone delivered by remote workspace settings.
+public struct CypienGeoZone: Equatable {
+    public let zoneId: String
+    public let name: String
+    public let latitude: Double
+    public let longitude: Double
+    public let radiusMeters: Double
+    public let priority: Int
+    public let transitions: Set<CypienGeoTransition>
+    public let enabled: Bool
+
+    public init?(
+        zoneId: String,
+        name: String,
+        latitude: Double,
+        longitude: Double,
+        radiusMeters: Double,
+        priority: Int = 0,
+        transitions: Set<CypienGeoTransition> = [.enter, .exit],
+        enabled: Bool = true
+    ) {
+        guard !zoneId.isEmpty, !name.isEmpty,
+              latitude.isFinite, (-90...90).contains(latitude),
+              longitude.isFinite, (-180...180).contains(longitude),
+              radiusMeters.isFinite, radiusMeters > 0,
+              !transitions.isEmpty else { return nil }
+        self.zoneId = zoneId
+        self.name = name
+        self.latitude = latitude
+        self.longitude = longitude
+        self.radiusMeters = radiusMeters
+        self.priority = priority
+        self.transitions = transitions
+        self.enabled = enabled
+    }
+}
+
+/// Versioned remote controls for collection and automatic lifecycle events.
+public struct CypienMobileTelemetrySettings {
+    public let revision: Int
+    public let checksum: String
+    public let expiresAt: Date?
+    public let telemetryEnabled: Bool
+    public let locationEnabled: Bool
+    public let automaticEvents: [String: Bool]
+
+    public init(
+        revision: Int = 0,
+        checksum: String = "",
+        expiresAt: Date? = nil,
+        telemetryEnabled: Bool = true,
+        locationEnabled: Bool = true,
+        automaticEvents: [String: Bool] = Self.defaultAutomaticEvents
+    ) {
+        self.revision = revision
+        self.checksum = checksum
+        self.expiresAt = expiresAt
+        self.telemetryEnabled = telemetryEnabled
+        self.locationEnabled = locationEnabled
+        self.automaticEvents = automaticEvents
+    }
+
+    public static let defaultAutomaticEvents: [String: Bool] = [
+        "app_first_open": true,
+        "session_start": true,
+        "app_foreground": true,
+        "app_background": true,
+        "screen_view": true,
+        "sdk_initialized": true,
+    ]
+
+    public func isAutomaticEventEnabled(_ event: String) -> Bool {
+        if event == "first_visit" {
+            return automaticEvents["app_first_open"] ?? true
+        }
+        return automaticEvents[event] ?? true
     }
 }
 

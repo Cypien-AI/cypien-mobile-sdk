@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import io.cypien.sdk.core.PropertySanitizer
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
@@ -27,33 +29,53 @@ internal class StorageProvider(context: Context) {
 
     private object Keys {
         const val userId        = "cypien_user_id"
+        const val anonymousId   = "cypien_anonymous_id"
         const val sessionNumber = "cypien_session_number"
         const val userProps     = "cypien_user_properties"
         const val currentSession = "cypien_current_session"
+        const val appFirstOpen  = "cypien_app_first_open"
     }
+
+    private val identityLock = Any()
 
     // MARK: - User ID (EncryptedSharedPreferences — persists across reinstalls via backup)
 
     fun getUserId(): String? = encrypted.get(Keys.userId)
 
     fun setUserId(userId: String) {
-        encrypted.set(Keys.userId, userId)
+        synchronized(identityLock) {
+            if (encrypted.get(Keys.anonymousId) == null) {
+                encrypted.set(Keys.anonymousId, encrypted.get(Keys.userId) ?: java.util.UUID.randomUUID().toString())
+            }
+            encrypted.set(Keys.userId, userId)
+        }
         memory.set(Keys.userId, userId)
     }
 
+    fun getOrCreateAnonymousId(): String = synchronized(identityLock) {
+        encrypted.get(Keys.anonymousId)?.let { return@synchronized it }
+        val newId = encrypted.get(Keys.userId) ?: java.util.UUID.randomUUID().toString()
+        encrypted.set(Keys.anonymousId, newId)
+        newId
+    }
+
     fun getOrCreateUserId(): String {
-        return getUserId() ?: run {
-            val newId = java.util.UUID.randomUUID().toString()
-            setUserId(newId)
-            newId
-        }
+        return getUserId() ?: getOrCreateAnonymousId()
     }
 
     fun resetUser() {
-        val newId = java.util.UUID.randomUUID().toString()
-        encrypted.set(Keys.userId, newId)
-        memory.set(Keys.userId, newId)
+        synchronized(identityLock) {
+            encrypted.remove(Keys.userId)
+            encrypted.set(Keys.anonymousId, java.util.UUID.randomUUID().toString())
+        }
+        memory.remove(Keys.userId)
         prefs.remove(Keys.userProps)
+    }
+
+    fun markAppFirstOpenIfNeeded(): Boolean = synchronized(identityLock) {
+        if (prefs.getString(Keys.appFirstOpen) == "true") return@synchronized false
+        prefs.setStringAndWait(Keys.appFirstOpen, "true")
+        true
     }
 
     // MARK: - Session Number
@@ -75,7 +97,7 @@ internal class StorageProvider(context: Context) {
 
     fun setUserProperties(props: Map<String, Any>) {
         val existing = getUserProperties()?.toMutableMap() ?: mutableMapOf()
-        existing.putAll(props)
+        existing.putAll(PropertySanitizer.sanitize(props))
         prefs.setString(Keys.userProps, mapToJson(existing).toString())
     }
 
@@ -89,14 +111,34 @@ internal class StorageProvider(context: Context) {
 
     private fun jsonToMap(json: JSONObject): Map<String, Any> {
         val map = mutableMapOf<String, Any>()
-        for (key in json.keys()) map[key] = json.get(key)
+        for (key in json.keys()) {
+            when (val value = json.get(key)) {
+                is JSONObject -> map[key] = jsonToMap(value)
+                is JSONArray -> map[key] = (0 until value.length()).mapNotNull { index ->
+                    value.opt(index)?.let { nested ->
+                        if (nested is JSONObject) jsonToMap(nested) else nested
+                    }
+                }
+                else -> map[key] = value
+            }
+        }
         return map
     }
 
     private fun mapToJson(map: Map<String, Any>): JSONObject {
         val json = JSONObject()
-        map.forEach { json.put(it.key, it.value) }
+        map.forEach { (key, value) -> json.put(key, jsonValue(value)) }
         return json
+    }
+
+    private fun jsonValue(value: Any?): Any? = when (value) {
+        is Map<*, *> -> mapToJson(value.entries.mapNotNull { entry ->
+            val key = entry.key as? String
+            val nested = entry.value
+            if (key == null || nested == null) null else key to nested
+        }.toMap())
+        is Iterable<*> -> JSONArray().apply { value.forEach { put(jsonValue(it)) } }
+        else -> value
     }
 }
 
@@ -142,6 +184,7 @@ internal class PrefsStorage(context: Context) {
         context.getSharedPreferences("io.cypien.sdk.prefs", Context.MODE_PRIVATE)
 
     fun setString(key: String, value: String) = prefs.edit().putString(key, value).apply()
+    fun setStringAndWait(key: String, value: String) = prefs.edit().putString(key, value).commit()
     fun getString(key: String): String?        = prefs.getString(key, null)
 
     fun setInt(key: String, value: Int)  = prefs.edit().putInt(key, value).apply()

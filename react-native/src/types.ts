@@ -99,6 +99,8 @@ export interface CypienConfig {
   emitInterval?: number;
   /** Automatically intercept network requests (default false) */
   autoInterceptNetwork?: boolean;
+  /** Android geofence slots allocated by the host app. Zero disables geofencing. */
+  maxCypienGeofences?: number;
 }
 
 // ── E-Commerce ─────────────────────────────────────────────────────────────

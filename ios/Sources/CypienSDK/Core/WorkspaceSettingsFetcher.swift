@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Fetches and caches `CypienWorkspaceSettings` from the Cypien backend.
 ///
@@ -19,15 +20,18 @@ public final class WorkspaceSettingsFetcher {
 
     struct Load {
         let initial: CypienWorkspaceSettings
+        let telemetryResolved: Bool
         private let refreshOperation: (() async -> CypienWorkspaceSettings?)?
         private let installFreshSettings: (CypienWorkspaceSettings) async -> Void
 
         fileprivate init(
             initial: CypienWorkspaceSettings,
+            telemetryResolved: Bool,
             refreshOperation: (() async -> CypienWorkspaceSettings?)?,
             installFreshSettings: @escaping (CypienWorkspaceSettings) async -> Void
         ) {
             self.initial = initial
+            self.telemetryResolved = telemetryResolved
             self.refreshOperation = refreshOperation
             self.installFreshSettings = installFreshSettings
         }
@@ -106,6 +110,7 @@ public final class WorkspaceSettingsFetcher {
             sdkLog("📦 Using manually supplied workspace settings")
             return Load(
                 initial: manualSettings,
+                telemetryResolved: true,
                 refreshOperation: nil,
                 installFreshSettings: installFreshSettings
             )
@@ -113,10 +118,11 @@ public final class WorkspaceSettingsFetcher {
 
         let cached = cachedSettings()
         let initial = cached ?? .empty
-        guard cached == nil || !isCacheFresh else {
+        guard cached == nil || !isCacheFresh || isExpired(cached!) else {
             sdkLog("📦 Using fresh cached workspace settings")
             return Load(
                 initial: initial,
+                telemetryResolved: true,
                 refreshOperation: nil,
                 installFreshSettings: installFreshSettings
             )
@@ -125,6 +131,7 @@ public final class WorkspaceSettingsFetcher {
         sdkLog("📡 Cache stale/empty — scheduling workspace settings refresh")
         return Load(
             initial: initial,
+            telemetryResolved: cached != nil,
             refreshOperation: { await self.fetch() },
             installFreshSettings: installFreshSettings
         )
@@ -157,6 +164,10 @@ public final class WorkspaceSettingsFetcher {
         let mobile = await loadEndpoint("/script/workspace/mobile-settings")
         switch mobile {
         case .success(let settings, let data):
+            guard accepts(settings) else {
+                sdkLog("❌ mobile-settings rejected — expired or stale revision")
+                return nil
+            }
             persist(settingsData: data)
             return settings
         case .unauthorized:
@@ -167,6 +178,10 @@ public final class WorkspaceSettingsFetcher {
 
         let fallback = await loadEndpoint("/script/workspace/conversion-settings")
         guard case .success(let settings, let data) = fallback else { return nil }
+        guard accepts(settings) else {
+            sdkLog("❌ conversion-settings rejected — expired or stale revision")
+            return nil
+        }
         persist(settingsData: data)
         return settings
     }
@@ -218,6 +233,27 @@ public final class WorkspaceSettingsFetcher {
     private func persist(settingsData: Data) {
         defaults?.set(settingsData, forKey: Self.cacheDataKey(for: workspaceId))
         defaults?.set(now(), forKey: Self.cacheTTLKey(for: workspaceId))
+        if let settings = try? Self.decode(settingsData) {
+            defaults?.set(settings.mobileSettings.telemetryEnabled, forKey: "cypien_mobile_telemetry_enabled")
+        }
+    }
+
+    private func isExpired(_ settings: CypienWorkspaceSettings) -> Bool {
+        guard let expiresAt = settings.mobileSettings.expiresAt else { return false }
+        return expiresAt.timeIntervalSince1970 <= now()
+    }
+
+    private func accepts(_ settings: CypienWorkspaceSettings) -> Bool {
+        let incoming = settings.mobileSettings
+        guard incoming.revision == 0 else {
+            guard incoming.expiresAt != nil, !isExpired(settings) else { return false }
+            guard let current = cachedSettings() else { return true }
+            let active = current.mobileSettings
+            if active.revision == 0 { return true }
+            if incoming.revision < active.revision { return false }
+            return incoming.revision != active.revision || incoming.checksum == active.checksum
+        }
+        return (cachedSettings()?.mobileSettings.revision ?? 0) == 0
     }
 
     private func sdkLog(_ msg: String) {
@@ -234,9 +270,48 @@ public final class WorkspaceSettingsFetcher {
                     debugDescription: "Workspace settings response was not successful"
                 ))
             }
+            try validate(inner)
             return inner.toSettings()
         }
-        return try decoder.decode(WorkspaceSettingsDTO.self, from: data).toSettings()
+        let dto = try decoder.decode(WorkspaceSettingsDTO.self, from: data)
+        try validate(dto)
+        return dto.toSettings()
+    }
+
+    private static let automaticEventKeys = [
+        "app_first_open", "session_start", "app_foreground",
+        "app_background", "screen_view", "sdk_initialized",
+    ]
+
+    private static func checksum(for settings: WorkspaceSettingsDTO.MobileTelemetrySettingsDTO) -> String {
+        let events = automaticEventKeys.map {
+            "\"\($0)\":\(settings.automaticEvents[$0] == true ? "true" : "false")"
+        }.joined(separator: ",")
+        let canonical = "{\"telemetryEnabled\":\(settings.telemetryEnabled == true ? "true" : "false"),\"locationEnabled\":\(settings.locationEnabled == true ? "true" : "false"),\"automaticEvents\":{\(events)}}"
+        return SHA256.hash(data: Data(canonical.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func validate(_ dto: WorkspaceSettingsDTO) throws {
+        guard let mobile = dto.mobileSettings else { return } // legacy endpoint
+        guard
+            let revision = mobile.revision, revision > 0,
+            let checksumValue = mobile.checksum, !checksumValue.isEmpty,
+            let expiresAt = mobile.expiresAt,
+            Self.parseISO8601(expiresAt) != nil,
+            let telemetryEnabled = mobile.telemetryEnabled,
+            let locationEnabled = mobile.locationEnabled,
+            automaticEventKeys.allSatisfy({ mobile.automaticEvents[$0] != nil }),
+            checksumValue == checksum(for: mobile)
+        else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Incomplete mobile telemetry settings"))
+        }
+        _ = (revision, telemetryEnabled, locationEnabled)
+    }
+
+    fileprivate static func parseISO8601(_ value: String) -> Date? {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: value) ?? ISO8601DateFormatter().date(from: value)
     }
 
     /// Whether the cached value is still within TTL.
@@ -255,6 +330,39 @@ private struct WrappedResponseDTO: Decodable {
 }
 
 private struct WorkspaceSettingsDTO: Decodable {
+
+    struct MobileTelemetrySettingsDTO: Decodable {
+        let revision: Int?
+        let checksum: String?
+        let expiresAt: String?
+        let telemetryEnabled: Bool?
+        let locationEnabled: Bool?
+        let automaticEvents: [String: Bool]
+    }
+
+    struct GeoZoneDTO: Decodable {
+        let zoneId: String
+        let name: String
+        let type: String
+        let latitude: Double?
+        let longitude: Double?
+        let radiusMeters: Double?
+        let priority: Int?
+        let triggers: [String]?
+        let enabled: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case zoneId = "zone_id"
+            case name
+            case type
+            case latitude
+            case longitude
+            case radiusMeters = "radius_m"
+            case priority
+            case triggers
+            case enabled
+        }
+    }
 
     struct PageSettings: Decodable {
         let excludePaths: String?
@@ -456,6 +564,9 @@ private struct WorkspaceSettingsDTO: Decodable {
     let moduleSettings:       [String: Bool]?
     let cypienProductUrls:    [String]?
     let productUrls:          [String]?
+    let mobileSettings:       MobileTelemetrySettingsDTO?
+    let geoZones:             [GeoZoneDTO]?
+    let zones:                [GeoZoneDTO]?
 
     func toSettings() -> CypienWorkspaceSettings {
         // ── pageSettings ──────────────────────────────────────────────────────
@@ -601,6 +712,37 @@ private struct WorkspaceSettingsDTO: Decodable {
             )
         }
 
+        let mobileTelemetry = mobileSettings.map { settings in
+            CypienMobileTelemetrySettings(
+                revision: settings.revision ?? 0,
+                checksum: settings.checksum ?? "",
+                expiresAt: settings.expiresAt.flatMap(WorkspaceSettingsFetcher.parseISO8601),
+                telemetryEnabled: settings.telemetryEnabled ?? true,
+                locationEnabled: settings.locationEnabled ?? true,
+                automaticEvents: settings.automaticEvents
+            )
+        } ?? CypienMobileTelemetrySettings()
+
+        let remoteGeoZones = (geoZones ?? zones ?? []).compactMap { zone -> CypienGeoZone? in
+            guard zone.type.caseInsensitiveCompare("circle") == .orderedSame,
+                  let latitude = zone.latitude,
+                  let longitude = zone.longitude,
+                  let radiusMeters = zone.radiusMeters else { return nil }
+            let transitions = zone.triggers.map {
+                Set($0.compactMap { CypienGeoTransition(rawValue: $0.lowercased()) })
+            } ?? [.enter, .exit]
+            return CypienGeoZone(
+                zoneId: zone.zoneId,
+                name: zone.name,
+                latitude: latitude,
+                longitude: longitude,
+                radiusMeters: radiusMeters,
+                priority: zone.priority ?? 0,
+                transitions: transitions,
+                enabled: zone.enabled ?? true
+            )
+        }
+
         return CypienWorkspaceSettings(
             pageSettings: CypienWorkspacePageSettings(excludePaths: excludeList, pages: pages),
             conversionSettings: CypienWorkspaceConversionSettings(
@@ -617,7 +759,9 @@ private struct WorkspaceSettingsDTO: Decodable {
             triggers: triggerConfigs,
             moduleSettings: moduleSettings ?? [:],
             cypienProductUrls: cypienProductUrls ?? productUrls ?? [],
-            workspaceSpace: space ?? workspaceSpace
+            workspaceSpace: space ?? workspaceSpace,
+            mobileSettings: mobileTelemetry,
+            geoZones: remoteGeoZones
         )
     }
 }
