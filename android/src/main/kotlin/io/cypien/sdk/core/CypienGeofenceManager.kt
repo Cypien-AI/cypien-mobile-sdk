@@ -1,5 +1,6 @@
 package io.cypien.sdk.core
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -24,6 +25,8 @@ internal interface CypienProximityMonitoring {
 private class LocationManagerProximityMonitoring(
     private val manager: LocationManager?
 ) : CypienProximityMonitoring {
+    // The SDK gates registration on permission; revocation is handled below.
+    @SuppressLint("MissingPermission")
     override fun add(zone: CypienGeoZone, pendingIntent: PendingIntent): Boolean {
         val manager = manager ?: return false
         return try {
@@ -42,6 +45,8 @@ private class LocationManagerProximityMonitoring(
         }
     }
 
+    // Cleanup must still be attempted after permission revocation.
+    @SuppressLint("MissingPermission")
     override fun remove(pendingIntent: PendingIntent): Boolean {
         val manager = manager ?: return false
         return try {

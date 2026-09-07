@@ -151,11 +151,13 @@ class CypienConfig {
   final String workspaceId;
   final String apiKey;
   final String endpointURL;
+
   /// Pass null to have the SDK fetch settings from the backend automatically.
   final CypienWorkspaceSettings? workspaceSettings;
   final bool debugMode;
   final int emitInterval;
   final bool autoInterceptNetwork;
+
   /// Android geofence slots allocated by the host app. Zero disables geofencing.
   final int maxCypienGeofences;
 
@@ -219,16 +221,16 @@ class CypienItem {
   Map<String, dynamic> toMap() => {
         'itemId': itemId,
         'itemName': itemName,
-        if (currency != null)     'currency': currency,
-        if (price != null)        'price': price,
-        if (quantity != null)     'quantity': quantity,
-        if (itemBrand != null)    'itemBrand': itemBrand,
+        if (currency != null) 'currency': currency,
+        if (price != null) 'price': price,
+        if (quantity != null) 'quantity': quantity,
+        if (itemBrand != null) 'itemBrand': itemBrand,
         if (itemCategory != null) 'itemCategory': itemCategory,
-        if (itemVariant != null)  'itemVariant': itemVariant,
-        if (index != null)        'index': index,
-        if (itemListId != null)   'itemListId': itemListId,
+        if (itemVariant != null) 'itemVariant': itemVariant,
+        if (index != null) 'index': index,
+        if (itemListId != null) 'itemListId': itemListId,
         if (itemListName != null) 'itemListName': itemListName,
-        if (discount != null)     'discount': discount,
-        if (coupon != null)       'coupon': coupon,
+        if (discount != null) 'discount': discount,
+        if (coupon != null) 'coupon': coupon,
       };
 }
