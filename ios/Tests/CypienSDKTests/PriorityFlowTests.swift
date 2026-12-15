@@ -294,13 +294,14 @@ final class PriorityFlowTests: XCTestCase {
         let body = try XCTUnwrap(
             JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: Any]
         )
-        XCTAssertEqual(body["protocolVersion"] as? Int, 3)
+        XCTAssertEqual(body["platform"] as? String, "ios")
+        XCTAssertNotNil(body["sessionContext"])
         let events = try XCTUnwrap(body["events"] as? [[String: Any]])
         XCTAssertEqual(Set(events[0].keys), Set([
-            "event_id", "event_name", "occurred_at", "session_id", "anonymous_id",
-            "platform", "app_version", "app_build", "sdk_version", "properties",
+            "eventId", "name", "timestampMicros", "params",
         ]))
-        XCTAssertEqual(events[0]["event_id"] as? String, "evt_123456")
+        XCTAssertEqual(events[0]["eventId"] as? String, "evt_123456")
+        XCTAssertEqual(events[0]["name"] as? String, "custom_event")
     }
 
     func testProcessorStateIsSafeUnderConcurrentEventRegistration() {

@@ -26,6 +26,7 @@ internal class WorkspaceSettingsFetcher(
     endpointURL: String,
     private val prefs: SharedPreferences,
     private val apiKey: String = "",
+    private val appId: String = "",
     private val debugMode: Boolean = false,
     private val now: () -> Long = System::currentTimeMillis,
     private val endpointLoader: (suspend (String) -> EndpointResult)? = null
@@ -33,6 +34,7 @@ internal class WorkspaceSettingsFetcher(
     companion object {
         private const val CACHE_DATA_KEY = "cypien_ws_settings_v4_"
         private const val CACHE_TTL_KEY  = "cypien_ws_settings_ttl_v4_"
+        private const val CACHE_ETAG_KEY = "cypien_ws_settings_etag_v4_"
         private const val CACHE_TTL_MS   = 3600_000L // 1 hour
         internal const val TELEMETRY_ENABLED_KEY = "cypien_mobile_telemetry_enabled"
         internal const val TELEMETRY_RESOLVED_KEY = "cypien_mobile_telemetry_resolved"
@@ -44,6 +46,7 @@ internal class WorkspaceSettingsFetcher(
 
     private val cacheDataKey = CACHE_DATA_KEY + workspaceId
     private val cacheTTLKey = CACHE_TTL_KEY + workspaceId
+    private val cacheETagKey = CACHE_ETAG_KEY + workspaceId
 
     internal class Load(
         val initial: CypienWorkspaceSettings,
@@ -59,7 +62,8 @@ internal class WorkspaceSettingsFetcher(
     }
 
     internal sealed interface EndpointResult {
-        data class Success(val settings: CypienWorkspaceSettings, val raw: String) : EndpointResult
+        data class Success(val settings: CypienWorkspaceSettings, val raw: String, val etag: String? = null) : EndpointResult
+        data object NotModified : EndpointResult
         data object Unauthorized : EndpointResult
         data object Unavailable : EndpointResult
     }
@@ -111,12 +115,30 @@ internal class WorkspaceSettingsFetcher(
     // ── Remote fetch ──────────────────────────────────────────────────────────
 
     /** Fetches fresh settings from the backend.
-     * First tries the unified mobile-settings endpoint, then falls back to conversion-settings. */
+     * Primary: GET /sdk/v1/config (with ETag / If-None-Match).
+     * Fallbacks: /script/workspace/mobile-settings -> /script/workspace/conversion-settings. */
     suspend fun fetch(): CypienWorkspaceSettings? = withContext(Dispatchers.IO) {
+        when (val primary = loadEndpoint("/sdk/v1/config")) {
+            is EndpointResult.Success -> {
+                if (!accepts(primary.settings)) return@withContext null
+                return@withContext persist(primary)
+            }
+            EndpointResult.NotModified -> {
+                prefs.edit().putLong(cacheTTLKey, now()).apply()
+                return@withContext cachedSettings()
+            }
+            EndpointResult.Unauthorized -> return@withContext null
+            EndpointResult.Unavailable -> Unit
+        }
+
         when (val mobile = loadEndpoint("/script/workspace/mobile-settings")) {
             is EndpointResult.Success -> {
                 if (!accepts(mobile.settings)) return@withContext null
                 return@withContext persist(mobile)
+            }
+            EndpointResult.NotModified -> {
+                prefs.edit().putLong(cacheTTLKey, now()).apply()
+                return@withContext cachedSettings()
             }
             EndpointResult.Unauthorized -> return@withContext null
             EndpointResult.Unavailable -> Unit
@@ -124,6 +146,10 @@ internal class WorkspaceSettingsFetcher(
 
         when (val fallback = loadEndpoint("/script/workspace/conversion-settings")) {
             is EndpointResult.Success -> if (accepts(fallback.settings)) persist(fallback) else null
+            EndpointResult.NotModified -> {
+                prefs.edit().putLong(cacheTTLKey, now()).apply()
+                cachedSettings()
+            }
             EndpointResult.Unauthorized, EndpointResult.Unavailable -> null
         }
     }
@@ -132,13 +158,21 @@ internal class WorkspaceSettingsFetcher(
         endpointLoader?.invoke(path) ?: fetchFromEndpoint(path)
 
     private fun fetchFromEndpoint(path: String): EndpointResult {
-        val url = "$baseURL${path}?workspaceId=$workspaceId"
+        val url = if (path == "/sdk/v1/config") "$baseURL$path" else "$baseURL${path}?workspaceId=$workspaceId"
         val conn = try {
             (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod  = "GET"
                 setRequestProperty("Accept", "application/json")
                 if (apiKey.isNotEmpty()) {
                     setRequestProperty("X-Cypien-Api-Key", apiKey)
+                }
+                if (appId.isNotEmpty()) {
+                    setRequestProperty("X-Cypien-App-Id", appId)
+                }
+                if (path == "/sdk/v1/config") {
+                    prefs.getString(cacheETagKey, null)?.takeIf { it.isNotEmpty() }?.let {
+                        setRequestProperty("If-None-Match", it)
+                    }
                 }
                 connectTimeout = 10_000
                 readTimeout    = 10_000
@@ -149,13 +183,15 @@ internal class WorkspaceSettingsFetcher(
 
         return try {
             when (conn.responseCode) {
+                304 -> EndpointResult.NotModified
                 401 -> {
                     CypienSDK.log("[WorkspaceSettingsFetcher] 🔑 HTTP 401 — invalid API key, stopping fallback")
                     EndpointResult.Unauthorized
                 }
                 200 -> {
                     val body = conn.inputStream.bufferedReader().readText()
-                    EndpointResult.Success(parseResponse(JSONObject(body)), body)
+                    val etag = conn.getHeaderField("ETag")
+                    EndpointResult.Success(parseResponse(JSONObject(body)), body, etag)
                 }
                 else -> EndpointResult.Unavailable
             }
@@ -167,12 +203,15 @@ internal class WorkspaceSettingsFetcher(
     }
 
     private fun persist(result: EndpointResult.Success): CypienWorkspaceSettings {
-        prefs.edit()
+        val editor = prefs.edit()
             .putString(cacheDataKey, result.raw)
             .putLong(cacheTTLKey, now())
             .putBoolean(TELEMETRY_ENABLED_KEY, result.settings.mobileSettings.telemetryEnabled)
             .putBoolean(TELEMETRY_RESOLVED_KEY, true)
-            .apply()
+        if (!result.etag.isNullOrEmpty()) {
+            editor.putString(cacheETagKey, result.etag)
+        }
+        editor.apply()
         return result.settings
     }
 

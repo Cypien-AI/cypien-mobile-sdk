@@ -18,9 +18,9 @@ public enum CypienEnvironment {
         }
     }
 
-    /// Track/emit endpoint URL — the public gateway Collect V3 route.
+    /// Track/emit endpoint URL — the public gateway SDK v1 collect route.
     internal var trackURL: URL {
-        baseURL.appendingPathComponent("script/collect")
+        baseURL.appendingPathComponent("sdk/v1/collect")
     }
 
     /// Human-readable description.
@@ -100,6 +100,31 @@ public struct CypienConfig {
     public var workspaceBaseURL: URL?
 
     // MARK: - Init (minimal — just workspaceId)
+
+    /// Initialize with integer workspace ID.
+    public init(
+        workspaceId: Int,
+        apiKey: String = "",
+        environment: CypienEnvironment = .production,
+        workspaceSettings: CypienWorkspaceSettings? = nil,
+        debugMode: Bool = false,
+        emitInterval: TimeInterval = 15.0,
+        autoInterceptNetwork: Bool = false,
+        workspaceBaseURL: URL? = nil,
+        requireLocationPermissionForTracking: Bool = false
+    ) {
+        self.init(
+            workspaceId: String(workspaceId),
+            apiKey: apiKey,
+            environment: environment,
+            workspaceSettings: workspaceSettings,
+            debugMode: debugMode,
+            emitInterval: emitInterval,
+            autoInterceptNetwork: autoInterceptNetwork,
+            workspaceBaseURL: workspaceBaseURL,
+            requireLocationPermissionForTracking: requireLocationPermissionForTracking
+        )
+    }
 
     /// Initialize with minimal config. Endpoint is determined by environment.
     public init(

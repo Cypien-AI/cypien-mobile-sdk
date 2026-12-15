@@ -5,17 +5,17 @@ plugins {
 
 android {
     namespace = 'io.cypien.sdk'
-    compileSdk = 37
+    compileSdk = 35
 
     defaultConfig {
         minSdk = 21
-        targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
-        // Match our AndroidX dependencies without forcing consumers onto the build SDK.
-        aarMetadata { minCompileSdk = 34 }
+        targetSdk = 35
+        versionCode = 2
+        versionName = "2.0.0"
+        // Allow consumers on compileSdk 24+ to integrate without bumping their build SDK.
+        aarMetadata { minCompileSdk = 24 }
         // Consumers automatically inherit these rules — no manual config needed
-        consumerProguardFiles "proguard-rules.pro"
+        consumerProguardFiles "consumer-rules.pro"
     }
 
     compileOptions {
@@ -29,9 +29,6 @@ android {
 }
 
 dependencies {
-    // Encrypted storage (Keychain equivalent)
-    implementation "androidx.security:security-crypto:1.1.0-alpha06"
-
     // WorkManager — guaranteed background delivery (willTerminate equivalent)
     implementation "androidx.work:work-runtime-ktx:2.9.0"
 
@@ -78,24 +75,44 @@ afterEvaluate {
         publications {
             release(MavenPublication) {
                 from components.release
-                groupId    = 'io.cypien'
-                artifactId = 'sdk-android'
-                version    = project.findProperty('version') ?: '1.0.0'
+                groupId    = 'ai.cypien'
+                artifactId = 'cypien-sdk'
+                version    = project.findProperty('version') ?: '2.0.0'
 
                 pom {
-                    name        = 'Cypien SDK Android'
-                    description = 'Client-side CRO SDK for Android'
+                    name        = 'Cypien SDK for Android'
+                    description = 'Cypien CRO & Analytics SDK for Android (Kotlin Core + Java-compatible API)'
                     url         = 'https://github.com/Cypien-AI/cypien-mobile-sdk'
                     licenses {
-                        license { name = 'MIT'; url = 'https://opensource.org/licenses/MIT' }
+                        license {
+                            name = 'MIT License'
+                            url  = 'https://opensource.org/licenses/MIT'
+                        }
                     }
                     developers {
-                        developer { id = 'cypien'; name = 'Cypien'; email = 'developer@cypien.ai' }
+                        developer {
+                            id    = 'cypien'
+                            name  = 'Cypien AI'
+                            email = 'developer@cypien.ai'
+                        }
+                    }
+                    scm {
+                        connection          = 'scm:git:git://github.com/Cypien-AI/cypien-mobile-sdk.git'
+                        developerConnection = 'scm:git:ssh://github.com/Cypien-AI/cypien-mobile-sdk.git'
+                        url                 = 'https://github.com/Cypien-AI/cypien-mobile-sdk'
                     }
                 }
             }
         }
         repositories {
+            maven {
+                name = 'MavenCentral'
+                url  = uri(project.findProperty('mavenCentralUrl') ?: 'https://ossrh-staging-api.central.sonatype.com/service/local/staging/deploy/maven2/')
+                credentials {
+                    username = project.findProperty('mavenCentralUsername') ?: System.getenv('MAVEN_CENTRAL_USERNAME')
+                    password = project.findProperty('mavenCentralPassword') ?: System.getenv('MAVEN_CENTRAL_PASSWORD')
+                }
+            }
             maven {
                 name = 'GitHubPackages'
                 url  = uri('https://maven.pkg.github.com/Cypien-AI/cypien-mobile-sdk')

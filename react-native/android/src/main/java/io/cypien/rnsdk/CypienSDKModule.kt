@@ -132,7 +132,31 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
     @ReactMethod
     fun resetUser() = CypienSDK.resetUser()
 
-    // MARK: - GDPR
+    // MARK: - GDPR & Consent
+
+    @ReactMethod
+    fun setTrackingConsent(granted: Boolean) = CypienSDK.setTrackingConsent(granted)
+
+    @ReactMethod
+    fun setLocationConsent(granted: Boolean) = CypienSDK.setLocationConsent(granted)
+
+    @ReactMethod
+    fun getWebViewBridgeContext(promise: Promise) {
+        val payload = io.cypien.sdk.webview.CypienWebViewBridge.buildBridgePayload()
+        val map = Arguments.createMap()
+        map.putInt("protocol", payload.optInt("protocol", 1))
+        map.putString("platform", payload.optString("platform", "webview_android"))
+        map.putString("anonymousId", payload.optString("anonymousId", ""))
+        map.putString("sessionId", payload.optString("sessionId", ""))
+        if (payload.has("userId")) {
+            map.putString("userId", payload.optString("userId"))
+        }
+        map.putBoolean("trackingConsent", payload.optBoolean("trackingConsent", false))
+        map.putString("appVersion", payload.optString("appVersion", "unknown"))
+        map.putString("sdkVersion", payload.optString("sdkVersion", "2.0.0"))
+        map.putString("apiKey", payload.optString("apiKey", ""))
+        promise.resolve(map)
+    }
 
     @ReactMethod
     fun optOut() = CypienSDK.optOut()

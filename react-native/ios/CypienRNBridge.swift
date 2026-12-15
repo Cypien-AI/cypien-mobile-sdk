@@ -43,6 +43,19 @@ import React       // RCTEventEmitter
 
     @objc public static func resetUser() { Cypien.shared.resetUser() }
 
+    @objc public static func setTrackingConsent(_ granted: Bool) {
+        Cypien.shared.setTrackingConsent(granted)
+    }
+
+    @objc public static func setLocationConsent(_ granted: Bool) {
+        Cypien.shared.setLocationConsent(granted)
+    }
+
+    @objc public static func getWebViewBridgeContext(_ resolve: @escaping RCTPromiseResolveBlock,
+                                                     rejecter reject: RCTPromiseRejectBlock) {
+        resolve(CypienWebViewBridge.bridgePayload())
+    }
+
     @objc public static func optOut() { Cypien.shared.optOut() }
 
     @objc public static func optIn() { Cypien.shared.optIn() }

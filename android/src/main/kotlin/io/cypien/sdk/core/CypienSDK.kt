@@ -111,6 +111,7 @@ object CypienSDK {
             endpointURL  = (config.workspaceBaseURL ?: URL("https://gateway.cypien.ai")).toString(),
             prefs        = ctx.getSharedPreferences("io.cypien.sdk", Context.MODE_PRIVATE),
             apiKey       = config.apiKey,
+            appId        = ctx.packageName,
             debugMode    = config.debugMode
         )
         val settingsLoad = fetcher.load(config.workspaceSettings) { fresh ->
@@ -220,13 +221,46 @@ object CypienSDK {
 
     // MARK: - Screen Tracking
 
+    @JvmStatic
+    @JvmOverloads
     fun trackScreen(screenName: String, title: String? = null, params: Map<String, Any>? = null) {
         if (!checkTracking()) return
         screenManager?.trackScreen(screenName, title, params)
     }
 
+    @JvmStatic
+    @JvmOverloads
+    fun trackScreenWithPath(
+        screenName: String,
+        path: String,
+        title: String? = null,
+        params: Map<String, Any>? = null
+    ) {
+        if (!checkTracking()) return
+        val merged = mutableMapOf<String, Any>(
+            "page_location" to path,
+            "screen_path" to path
+        )
+        params?.let { merged.putAll(it) }
+        screenManager?.trackScreen(screenName, title, merged)
+    }
+
+    // MARK: - WebView Bridge
+
+    @JvmStatic
+    fun attachWebView(webView: android.webkit.WebView) {
+        io.cypien.sdk.webview.CypienWebViewBridge.attach(webView)
+    }
+
+    @JvmStatic
+    fun detachWebView(webView: android.webkit.WebView) {
+        io.cypien.sdk.webview.CypienWebViewBridge.detach(webView)
+    }
+
     // MARK: - Event Tracking
 
+    @JvmStatic
+    @JvmOverloads
     fun track(event: String, parameters: Map<String, Any>? = null) {
         if (!checkTracking()) return
         conversionManager?.track(event, parameters)
@@ -287,6 +321,8 @@ object CypienSDK {
 
     val currentSessionId: String? get() = sessionManager?.currentSession?.sessionId
     val currentUserId: String?    get() = storage?.getUserId()
+    val anonymousId: String?      get() = storage?.getOrCreateAnonymousId()
+    val trackingConsentGranted: Boolean get() = locationController.trackingConsentGranted
 
     /** Returns the current effective interest (override if active, otherwise backend interest). */
     val currentInterest: String? get() = interestManager?.effectiveInterest
@@ -494,7 +530,6 @@ object CypienSDK {
         val networkActive = active && config?.autoInterceptNetwork == true &&
             (workspaceSettings.mobileSettings.revision == 0 || trackers.network)
         if (networkActive) NetworkInterceptor.register() else NetworkInterceptor.unregister()
-        if (active) ProcessorManager.start() else ProcessorManager.stop()
         if (active) emitter?.startPeriodicEmit() else {
             emitter?.stopPeriodicEmit()
             application?.let {

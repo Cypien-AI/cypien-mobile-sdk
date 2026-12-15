@@ -1,11 +1,11 @@
 Pod::Spec.new do |s|
   s.name             = 'CypienSDK'
-  s.version          = '1.0.0'
-  s.summary          = 'Cypien CRO SDK for iOS — personalization, A/B testing, and analytics'
+  s.version          = '2.0.0'
+  s.summary          = 'Cypien CRO & Analytics SDK for iOS — analytics, consent, offline queue, and WebView bridge'
   s.description      = <<-DESC
-    Cypien mobile SDK for iOS. Enables personalized product descriptions,
-    product images, A/B testing, dynamic content, interest-based targeting,
-    and backend analytics.
+    Cypien mobile SDK v2 for iOS. Provides fail-closed consent telemetry,
+    durable offline event queuing, remote config with ETag and SHA-256 verification,
+    standard commerce and screen analytics, and native-to-WebView identity bridging.
   DESC
 
   s.homepage         = 'https://github.com/Cypien-AI/cypien-mobile-sdk'
@@ -16,7 +16,7 @@ Pod::Spec.new do |s|
     :tag => "v#{s.version}"
   }
 
-  s.ios.deployment_target = '13.0'
+  s.ios.deployment_target = '14.0'
   s.swift_version         = '5.9'
 
   s.source_files  = 'Sources/CypienSDK/**/*.{swift}'
@@ -24,6 +24,6 @@ Pod::Spec.new do |s|
     'CypienSDKPrivacy' => ['Sources/CypienSDK/PrivacyInfo.xcprivacy']
   }
 
-  s.frameworks      = 'Foundation', 'UIKit', 'Network', 'CoreLocation'
+  s.frameworks      = 'Foundation', 'UIKit', 'WebKit', 'Network', 'CoreLocation'
   s.weak_frameworks = 'SwiftUI'
 end

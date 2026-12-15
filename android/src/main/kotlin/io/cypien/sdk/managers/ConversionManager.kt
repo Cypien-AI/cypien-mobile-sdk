@@ -78,21 +78,25 @@ internal class ConversionManager(
     private fun buildPayload(event: String, parameters: Map<String, Any>?): Map<String, Any> {
         val anonymousId = storage.getOrCreateAnonymousId()
         val device = CypienSDK.application?.let { io.cypien.sdk.trackers.DeviceTracker.payloadDict(it) } ?: emptyMap()
+        val nowMs = System.currentTimeMillis()
         val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
         val payload = mutableMapOf<String, Any>(
-            "event"        to event,
-            "event_id"     to UUID.randomUUID().toString(),
-            "event_name"   to event,
-            "occurred_at"  to formatter.format(Date()),
-            "session_id"   to (sessionManager.currentSession?.sessionId ?: ""),
-            "anonymous_id" to anonymousId,
-            "platform"     to "android",
-            "app_version"  to (device["app_version"] ?: "unknown"),
-            "app_build"    to (device["build_number"] ?: "unknown"),
-            "sdk_version"  to "1.0.0",
-            "properties"   to (parameters ?: emptyMap<String, Any>())
+            "event"            to event,
+            "event_id"         to UUID.randomUUID().toString(),
+            "event_name"       to event,
+            "occurred_at"      to formatter.format(Date(nowMs)),
+            "timestamp_micros" to (nowMs * 1000L).toString(),
+            "session_id"       to (sessionManager.currentSession?.sessionId ?: ""),
+            "anonymous_id"     to anonymousId,
+            "platform"         to "android",
+            "app_version"      to (device["app_version"] ?: "unknown"),
+            "app_build"        to (device["build_number"] ?: "unknown"),
+            "os_version"       to (device["os_version"] ?: "unknown"),
+            "device_model"     to (device["device_model"] ?: "unknown"),
+            "sdk_version"      to "2.0.0",
+            "properties"       to (parameters ?: emptyMap<String, Any>())
         )
 
         storage.getUserId()?.let { payload["user_id"] = it }
@@ -104,14 +108,12 @@ internal class ConversionManager(
         }
 
         screenManager.currentScreen?.let { s ->
-            payload["screen_name"] = s.screen
-            payload["screen_type"] = s.screenType.name
+            payload["screen_name"]  = s.screen
+            payload["screen_class"] = s.screen
+            payload["screen_type"]  = s.screenType.name
         }
 
         storage.getUserProperties()?.let { payload["user_properties"] = it }
-
-        // Segment / pattern / risk scores
-        payload.putAll(ProcessorManager.analyticsPayload())
 
         return payload
     }
@@ -120,12 +122,13 @@ internal class ConversionManager(
 
     fun autoTrackScreenView(track: CypienScreenTrack, extraParams: Map<String, Any>?) {
         val params = mutableMapOf<String, Any>(
-            "screen_name" to track.screen,
-            "screen_type" to track.screenType.name
+            "screen_name"  to track.screen,
+            "screen_class" to track.screen,
+            "screen_type"  to track.screenType.name
         )
         track.title?.let { params["screen_title"] = it }
         extraParams?.let { params.putAll(it) }
-        track(event = "screen_view", parameters = params)
+        track(event = "cypien_screen_view", parameters = params)
     }
 
     fun autoTrackScreenEvents(track: CypienScreenTrack) {

@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "CypienSDK",
     platforms: [
-        .iOS(.v13)
+        .iOS(.v14)
     ],
     products: [
         .library(

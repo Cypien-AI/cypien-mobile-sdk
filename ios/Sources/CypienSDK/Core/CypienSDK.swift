@@ -71,6 +71,11 @@ public final class Cypien {
 
     // MARK: - Initialize
 
+    /// Convenience alias for `initialize(config:)` aligned with v2 API.
+    public func configure(_ config: CypienConfig) {
+        initialize(config: config)
+    }
+
     /// Initialize the SDK. Must be called before any tracking.
     /// Typically called in `application(_:didFinishLaunchingWithOptions:)`.
     ///
@@ -226,6 +231,20 @@ public final class Cypien {
         screenManager?.trackScreen(screenName, title: title, params: params)
     }
 
+    /// Track a screen view with an explicit screen path (e.g. `/products/SKU-123`).
+    public func trackScreen(
+        _ screenName: String,
+        path: String,
+        title: String? = nil,
+        params: [String: Any]? = nil
+    ) {
+        guard checkTracking() else { return }
+        var merged = params ?? [:]
+        merged["page_location"] = path
+        merged["screen_path"] = path
+        screenManager?.trackScreen(screenName, title: title, params: merged)
+    }
+
     // MARK: - Custom Event Tracking
 
     /// Track a custom or standard analytics event.
@@ -308,9 +327,19 @@ public final class Cypien {
         sessionManager?.currentSession?.sessionId
     }
 
-    /// Returns the current user ID (anonymous or identified).
+    /// Returns the current user ID (identified).
     public var currentUserId: String? {
         storage?.getUserId()
+    }
+
+    /// Returns the stable anonymous installation ID, if initialized.
+    public var anonymousId: String? {
+        storage?.getOrCreateAnonymousId()
+    }
+
+    /// Whether explicit tracking consent has been granted by the user.
+    public var trackingConsentGranted: Bool {
+        locationController.trackingConsentGranted
     }
 
     /// Returns the current effective interest (override if active, otherwise backend interest).
@@ -479,7 +508,7 @@ public final class Cypien {
         abTestManager?.reset()
         dynamicContentManager?.reset()
         triggerManager?.reset()
-        ProcessorManager.shared.resetForNewSession()
+        ErrorTracker.shared.clearPendingCrash()
         TouchTracker.shared.clearAll()
         ScrollTracker.shared.clearAll()
         FormTracker.shared.resetForNewSession()
@@ -527,7 +556,6 @@ public final class Cypien {
         let networkActive = active && config?.autoInterceptNetwork == true &&
             (workspaceSettings.mobileSettings.revision == 0 || trackers.network)
         if networkActive { NetworkInterceptor.register() } else { NetworkInterceptor.unregister() }
-        if active { ProcessorManager.shared.start() } else { ProcessorManager.shared.stop() }
         if active { emitter?.startPeriodicEmit() } else { emitter?.stopPeriodicEmit() }
         if active { triggerManager?.start() } else { triggerManager?.stop() }
         reconcileGeofences()

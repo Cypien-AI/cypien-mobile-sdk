@@ -26,17 +26,13 @@ internal final class ScrollTracker {
     private var tracks: [String: CypienScrollTrack] = [:]
     private let lock = NSLock()
     private(set) var isTracking = false
-    private var didSwizzle = false
 
     // MARK: - Start / Stop
 
-    func start(autoTrack: Bool = true) {
+    func start(autoTrack: Bool = false) {
         guard !isTracking else { return }
         isTracking = true
-        if autoTrack {
-            swizzleUIScrollView()
-        }
-        Cypien.shared.log("[ScrollTracker] started autoTrack=\(autoTrack)")
+        Cypien.shared.log("[ScrollTracker] started (explicit delegate mode — UIScrollView swizzling disabled)")
     }
 
     func stop() {
@@ -144,33 +140,6 @@ internal final class ScrollTracker {
     func clearAll() {
         lock.lock(); defer { lock.unlock() }
         tracks.removeAll()
-    }
-
-    // MARK: - Auto-tracking via UIScrollView swizzle
-
-    private func swizzleUIScrollView() {
-        guard !didSwizzle else { return }
-        let original = class_getInstanceMethod(UIScrollView.self, #selector(UIScrollView.setContentOffset(_:animated:)))
-        let swizzled = class_getInstanceMethod(UIScrollView.self, #selector(UIScrollView.cypien_setContentOffset(_:animated:)))
-        if let o = original, let s = swizzled {
-            method_exchangeImplementations(o, s)
-            didSwizzle = true
-        }
-    }
-}
-
-// MARK: - UIScrollView swizzle extension
-
-extension UIScrollView {
-
-    @objc func cypien_setContentOffset(_ offset: CGPoint, animated: Bool) {
-        cypien_setContentOffset(offset, animated: animated)
-
-        guard ScrollTracker.shared.isTracking else { return }
-
-        // Resolve current screen name from ScreenManager
-        let screenName = Cypien.shared.screenManager?.currentScreen?.screen ?? "unknown"
-        ScrollTracker.shared.notifyScroll(scrollView: self, screenName: screenName)
     }
 }
 

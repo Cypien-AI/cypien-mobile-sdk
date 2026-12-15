@@ -29,6 +29,12 @@ internal final class TriggerManager {
 
     private static let showCountPrefix = "cypien_trigger_count_"
     private static let lastShownPrefix = "cypien_trigger_shown_"
+    private static let suiteName = "io.cypien.sdk"
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = UserDefaults(suiteName: TriggerManager.suiteName) ?? .standard) {
+        self.defaults = defaults
+    }
 
     // MARK: - State
 
@@ -128,8 +134,6 @@ internal final class TriggerManager {
     // MARK: - Display Limits
 
     private func canShow(_ trigger: CypienTriggerConfig) -> Bool {
-        let defaults = UserDefaults.standard
-
         // Check max show count (0 = unlimited)
         if trigger.maxShowCount > 0 {
             let count = defaults.integer(forKey: Self.showCountPrefix + trigger.uid)
@@ -149,7 +153,6 @@ internal final class TriggerManager {
     }
 
     private func recordShow(_ trigger: CypienTriggerConfig) {
-        let defaults = UserDefaults.standard
         let countKey = Self.showCountPrefix + trigger.uid
         let shownKey = Self.lastShownPrefix + trigger.uid
 
@@ -205,6 +208,10 @@ internal final class TriggerManager {
     func reset() {
         stop()
         firedThisSession.removeAll()
+        for key in defaults.dictionaryRepresentation().keys
+            where key.hasPrefix(Self.showCountPrefix) || key.hasPrefix(Self.lastShownPrefix) {
+            defaults.removeObject(forKey: key)
+        }
     }
 
     func start() {

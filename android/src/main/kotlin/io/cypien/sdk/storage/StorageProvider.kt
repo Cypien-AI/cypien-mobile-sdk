@@ -2,12 +2,19 @@ package io.cypien.sdk.storage
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import io.cypien.sdk.core.PropertySanitizer
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.KeyStore
 import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Unified storage layer — Android equivalent of iOS `StorageProvider`.
@@ -154,25 +161,71 @@ internal class MemoryStorage {
     fun clear() = store.clear()
 }
 
-// MARK: - EncryptedStorage (Keychain equivalent)
+// MARK: - EncryptedStorage (Android Keystore AES-GCM + SharedPreferences with safe fallback)
 
 internal class EncryptedStorage(context: Context) {
 
-    private val prefs: SharedPreferences by lazy {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            context,
-            "io.cypien.sdk.encrypted",
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
+    companion object {
+        private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+        private const val KEY_ALIAS = "io.cypien.sdk.identity.aes"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val GCM_TAG_LENGTH_BITS = 128
+        private const val ENC_PREFIX = "enc_v1:"
     }
 
-    fun set(key: String, value: String) = prefs.edit().putString(key, value).apply()
-    fun get(key: String): String?       = prefs.getString(key, null)
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("io.cypien.sdk.encrypted", Context.MODE_PRIVATE)
+
+    private fun getOrCreateSecretKey(): SecretKey? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
+        return runCatching {
+            val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+            (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return@runCatching it }
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+            val spec = KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+            generator.init(spec)
+            generator.generateKey()
+        }.getOrNull()
+    }
+
+    private fun encrypt(plaintext: String): String {
+        val key = getOrCreateSecretKey() ?: return plaintext
+        return runCatching {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+            val combined = ByteArray(1 + iv.size + ciphertext.size)
+            combined[0] = iv.size.toByte()
+            System.arraycopy(iv, 0, combined, 1, iv.size)
+            System.arraycopy(ciphertext, 0, combined, 1 + iv.size, ciphertext.size)
+            ENC_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP)
+        }.getOrDefault(plaintext)
+    }
+
+    private fun decrypt(stored: String): String? {
+        if (!stored.startsWith(ENC_PREFIX)) return stored
+        val key = getOrCreateSecretKey() ?: return null
+        return runCatching {
+            val combined = Base64.decode(stored.removePrefix(ENC_PREFIX), Base64.NO_WRAP)
+            val ivLength = combined[0].toInt() and 0xFF
+            val iv = combined.copyOfRange(1, 1 + ivLength)
+            val ciphertext = combined.copyOfRange(1 + ivLength, combined.size)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
+            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    fun set(key: String, value: String) = prefs.edit().putString(key, encrypt(value)).apply()
+    fun get(key: String): String?       = prefs.getString(key, null)?.let(::decrypt)
     fun remove(key: String)             = prefs.edit().remove(key).apply()
 }
 

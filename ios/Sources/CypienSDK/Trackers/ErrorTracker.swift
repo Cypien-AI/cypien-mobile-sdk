@@ -17,6 +17,8 @@ internal final class ErrorTracker {
     private init() {}
 
     private let pendingErrorKey = "cypien_pending_crash"
+    private let suiteName = "io.cypien.sdk"
+    private var defaults: UserDefaults { UserDefaults(suiteName: suiteName) ?? .standard }
     private var isTracking = false
     private var handlersInstalled = false
 
@@ -37,7 +39,8 @@ internal final class ErrorTracker {
     // MARK: - Install handlers
 
     private func installHandlers() {
-        // Objective-C uncaught exception handler
+        // Objective-C uncaught exception handler only (POSIX signal() handlers removed —
+        // calling Foundation/UserDefaults inside a signal handler is not async-signal-safe).
         NSSetUncaughtExceptionHandler { exception in
             guard ErrorTracker.shared.isTracking else { return }
             ErrorTracker.shared.saveCrash(
@@ -46,21 +49,9 @@ internal final class ErrorTracker {
                 stack: exception.callStackSymbols.prefix(10).joined(separator: "\n")
             )
         }
-
-        // Signal handlers for Swift crashes
-        for sig in [SIGABRT, SIGSEGV, SIGFPE, SIGBUS, SIGILL] {
-            signal(sig) { _ in
-                guard ErrorTracker.shared.isTracking else { return }
-                ErrorTracker.shared.saveCrash(
-                    name: "SIGNAL",
-                    reason: "Fatal signal received",
-                    stack: ""
-                )
-            }
-        }
     }
 
-    // MARK: - Save crash synchronously (called from signal/exception context)
+    // MARK: - Save crash synchronously
 
     private func saveCrash(name: String, reason: String, stack: String) {
         let entry: [String: Any] = [
@@ -69,22 +60,24 @@ internal final class ErrorTracker {
             "stack_trace":   stack,
             "timestamp":     Date().timeIntervalSince1970 * 1000
         ]
-        // UserDefaults.synchronize is synchronous — safe in crash context
-        UserDefaults.standard.set(entry, forKey: pendingErrorKey)
-        UserDefaults.standard.synchronize()
+        defaults.set(entry, forKey: pendingErrorKey)
     }
 
     // MARK: - Check pending crash on launch
 
     private func checkPendingCrash() {
-        guard let entry = UserDefaults.standard.dictionary(forKey: pendingErrorKey) else { return }
-        UserDefaults.standard.removeObject(forKey: pendingErrorKey)
+        guard let entry = defaults.dictionary(forKey: pendingErrorKey) else { return }
+        defaults.removeObject(forKey: pendingErrorKey)
 
         // Fire app_error event through ConversionManager on next runloop tick
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
             Cypien.shared.track(event: "app_error", parameters: entry)
             Cypien.shared.log("[ErrorTracker] Replayed crash: \(entry["error_name"] ?? "")")
         }
+    }
+
+    func clearPendingCrash() {
+        defaults.removeObject(forKey: pendingErrorKey)
     }
 
     // MARK: - Manual error tracking

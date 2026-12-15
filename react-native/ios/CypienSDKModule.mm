@@ -82,7 +82,20 @@ RCT_EXPORT_METHOD(resetUser) {
     [CypienRNBridge resetUser];
 }
 
-// MARK: - GDPR
+// MARK: - GDPR & Consent
+
+RCT_EXPORT_METHOD(setTrackingConsent:(BOOL)granted) {
+    [CypienRNBridge setTrackingConsent:granted];
+}
+
+RCT_EXPORT_METHOD(setLocationConsent:(BOOL)granted) {
+    [CypienRNBridge setLocationConsent:granted];
+}
+
+RCT_EXPORT_METHOD(getWebViewBridgeContext:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject) {
+    [CypienRNBridge getWebViewBridgeContext:resolve rejecter:reject];
+}
 
 RCT_EXPORT_METHOD(optOut) {
     [CypienRNBridge optOut];
