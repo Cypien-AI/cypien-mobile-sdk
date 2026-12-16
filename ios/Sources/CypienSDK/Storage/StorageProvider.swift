@@ -38,7 +38,7 @@ internal final class StorageProvider {
     // MARK: - User ID (Keychain — persists across reinstalls)
 
     func getUserId() -> String? {
-        keychain.get(key: Keys.userId)
+        keychain.get(key: Keys.userId) ?? memory.get(key: Keys.userId)
     }
 
     func setUserId(_ userId: String) {

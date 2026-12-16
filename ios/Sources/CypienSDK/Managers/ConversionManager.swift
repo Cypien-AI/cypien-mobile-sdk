@@ -124,17 +124,22 @@ internal final class ConversionManager {
     private func buildPayload(event: String, parameters: [String: Any]?) -> [String: Any] {
         let device = DeviceTracker.shared.payloadDict()
         let anonymousId = storage.getOrCreateAnonymousId()
+        let occurredAtDate = Date()
+        let timestampMicros = String(Int64(occurredAtDate.timeIntervalSince1970 * 1_000_000))
         var payload: [String: Any] = [
             "event": event,
             "event_id": UUID().uuidString,
             "event_name": event,
-            "occurred_at": ISO8601DateFormatter().string(from: Date()),
+            "occurred_at": ISO8601DateFormatter().string(from: occurredAtDate),
+            "timestamp_micros": timestampMicros,
             "session_id": sessionManager.currentSession?.sessionId ?? "",
             "anonymous_id": anonymousId,
             "platform": "ios",
             "app_version": device["app_version"] as? String ?? "unknown",
             "app_build": device["build_number"] as? String ?? "unknown",
-            "sdk_version": "1.0.0",
+            "os_version": device["os_version"] as? String ?? "unknown",
+            "device_model": device["device_model"] as? String ?? "unknown",
+            "sdk_version": "2.0.0",
             "properties": parameters ?? [:],
         ]
 
@@ -149,16 +154,13 @@ internal final class ConversionManager {
 
         if let screen = screenManager.currentScreen {
             payload["screen_name"] = screen.screen
+            payload["screen_class"] = screen.screen
             payload["screen_type"] = screen.screenType.rawValue
         }
 
         if let userProps = storage.getUserProperties() {
             payload["user_properties"] = userProps
         }
-
-        // Attach latest segment/pattern/risk scores
-        let analytics = ProcessorManager.shared.analyticsPayload()
-        analytics.forEach { payload[$0.key] = $0.value }
 
         return payload
     }
@@ -169,11 +171,12 @@ internal final class ConversionManager {
     func autoTrackScreenView(screenTrack: CypienScreenTrack, extraParams: [String: Any]?) {
         var params: [String: Any] = [
             "screen_name": screenTrack.screen,
+            "screen_class": screenTrack.screen,
             "screen_type": screenTrack.screenType.rawValue,
         ]
         if let title = screenTrack.title { params["screen_title"] = title }
         extraParams?.forEach { params[$0.key] = $0.value }
-        track(event: "screen_view", parameters: params)
+        track(event: "cypien_screen_view", parameters: params)
     }
 
     // Mirror of automatic page conversion events in pageManager.ts

@@ -94,7 +94,7 @@ class DurableEventQueueTest {
         )
         events.forEach(emitter::enqueue)
         assertEquals(
-            setOf("event_id", "event_name", "occurred_at", "session_id", "anonymous_id", "platform", "app_version", "app_build", "sdk_version", "properties"),
+            setOf("event_id", "event_name", "occurred_at", "session_id", "anonymous_id", "platform", "app_version", "app_build", "os_version", "device_model", "sdk_version", "properties"),
             queue.events.first().keys
         )
         val body = emitter.buildBodyJson(events)

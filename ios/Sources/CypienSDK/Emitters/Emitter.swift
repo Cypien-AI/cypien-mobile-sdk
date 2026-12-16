@@ -110,12 +110,12 @@ internal final class Emitter {
         flushBuffer()
     }
 
-    // MARK: - Termination flush (synchronous sendBeacon equivalent)
+    // MARK: - Termination flush (bounded synchronous sendBeacon equivalent)
 
-    func flushImmediate() {
+    func flushImmediate(timeout: TimeInterval = 2.0) {
         let semaphore = DispatchSemaphore(value: 0)
         flushBuffer(completion: { semaphore.signal() })
-        semaphore.wait()
+        _ = semaphore.wait(timeout: .now() + timeout)
     }
 
     func clearQueue() { queue.clear() }
@@ -216,11 +216,92 @@ internal final class Emitter {
         let canonicalEvents = events.compactMap(canonicalEvent)
         guard canonicalEvents.count == events.count else { return nil }
 
-        let body: [String: Any] = [
-            "protocolVersion": 3,
-            "batchId": UUID().uuidString,
-            "events": canonicalEvents,
+        let first = canonicalEvents[0]
+        let batchId = UUID().uuidString
+        let requestId = UUID().uuidString
+        let sentAt = Int64(Date().timeIntervalSince1970 * 1000)
+
+        let platform = first["platform"] as? String ?? "ios"
+        let anonymousId = first["anonymous_id"] as? String ?? ""
+        let appVersion = first["app_version"] as? String ?? "unknown"
+        let appBuild = first["app_build"] as? String ?? "unknown"
+        let sdkVersion = first["sdk_version"] as? String ?? "2.0.0"
+        let osVersion = first["os_version"] as? String ?? DeviceTracker.shared.deviceTrack.osVersion
+        let deviceModel = first["device_model"] as? String ?? DeviceTracker.shared.deviceTrack.model
+        let sessionId = first["session_id"] as? String ?? ""
+
+        var sessionContext: [String: Any] = [
+            "platform": platform,
+            "session_id": sessionId,
+            "client_id": anonymousId,
+            "anonymous_id": anonymousId,
+            "app_version": appVersion,
+            "app_build": appBuild,
+            "sdk_version": sdkVersion,
+            "os_version": osVersion,
+            "device_model": deviceModel,
         ]
+        if let sessionNumber = first["session_number"] {
+            sessionContext["session_number"] = sessionNumber
+        }
+
+        let wireEvents: [[String: Any]] = canonicalEvents.map { ev in
+            var params = (ev["properties"] as? [String: Any]) ?? [:]
+            params["session_id"] = ev["session_id"]
+            params["app_version"] = ev["app_version"]
+            params["app_build"] = ev["app_build"]
+            params["sdk_version"] = ev["sdk_version"]
+            if let v = ev["os_version"] { params["os_version"] = v }
+            if let v = ev["device_model"] { params["device_model"] = v }
+            if let v = ev["session_number"] { params["session_number"] = v }
+            if let v = ev["engagement_time_msec"] { params["engagement_time_msec"] = v }
+            if let v = ev["screen_name"], params["screen_name"] == nil { params["screen_name"] = v }
+            if let v = ev["screen_class"], params["screen_class"] == nil { params["screen_class"] = v }
+
+            let timestampMicros: String = {
+                if let micros = ev["timestamp_micros"] as? String, !micros.isEmpty { return micros }
+                if let occurredAt = ev["occurred_at"] as? String,
+                   let date = ISO8601DateFormatter().date(from: occurredAt) {
+                    return String(Int64(date.timeIntervalSince1970 * 1_000_000))
+                }
+                return String(sentAt * 1000)
+            }()
+
+            var wire: [String: Any] = [
+                "eventId": ev["event_id"] as? String ?? "",
+                "name": ev["event_name"] as? String ?? "",
+                "timestampMicros": timestampMicros,
+                "params": PropertySanitizer.sanitize(params),
+            ]
+            if let userProps = ev["user_properties"] as? [String: Any], !userProps.isEmpty {
+                wire["userProperties"] = PropertySanitizer.sanitize(userProps)
+            }
+            return wire
+        }
+
+        var body: [String: Any] = [
+            "batchId": batchId,
+            "clientId": anonymousId,
+            "anonymousId": anonymousId,
+            "platform": platform,
+            "appVersion": appVersion,
+            "appBuild": appBuild,
+            "sdkVersion": sdkVersion,
+            "osVersion": osVersion,
+            "deviceModel": deviceModel,
+            "request_id": requestId,
+            "sent_at": sentAt,
+            "sessionContext": sessionContext,
+            "events": wireEvents,
+        ]
+        if let wsInt = Int(config.workspaceId) {
+            body["workspaceId"] = wsInt
+        } else if !config.workspaceId.isEmpty {
+            body["workspaceId"] = config.workspaceId
+        }
+        if let userId = first["user_id"] as? String, !userId.isEmpty {
+            body["userId"] = userId
+        }
 
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
 
@@ -230,6 +311,9 @@ internal final class Emitter {
         request.setValue("mobile_sdk", forHTTPHeaderField: "X-Cypien-Client")
         if !config.apiKey.isEmpty {
             request.setValue(config.apiKey, forHTTPHeaderField: "X-Cypien-Api-Key")
+        }
+        if let bundleId = Bundle.main.bundleIdentifier, !bundleId.isEmpty {
+            request.setValue(bundleId, forHTTPHeaderField: "X-Cypien-App-Id")
         }
         request.httpBody = data
         return request
@@ -344,6 +428,16 @@ internal final class Emitter {
             "properties": properties,
         ]
         if let userId = event["user_id"] as? String { canonical["user_id"] = userId }
+        if let timestampMicros = event["timestamp_micros"] as? String { canonical["timestamp_micros"] = timestampMicros }
+        if let osVersion = event["os_version"] as? String { canonical["os_version"] = osVersion }
+        if let deviceModel = event["device_model"] as? String { canonical["device_model"] = deviceModel }
+        if let screenName = event["screen_name"] as? String { canonical["screen_name"] = screenName }
+        if let screenClass = event["screen_class"] as? String { canonical["screen_class"] = screenClass }
+        if let sessionNumber = event["session_number"] { canonical["session_number"] = sessionNumber }
+        if let engagementTime = event["engagement_time_msec"] { canonical["engagement_time_msec"] = engagementTime }
+        if let userProps = event["user_properties"] as? [String: Any] {
+            canonical["user_properties"] = PropertySanitizer.sanitize(userProps)
+        }
         return canonical
     }
 

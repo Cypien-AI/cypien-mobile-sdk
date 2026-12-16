@@ -25,7 +25,7 @@ final class WorkspaceSettingsFetcherTests: XCTestCase {
             endpointLoader: { path in
                 paths.append(path)
                 if useFallback {
-                    return path.hasSuffix("mobile-settings")
+                    return (path == "/sdk/v1/config" || path.hasSuffix("mobile-settings"))
                         ? .unavailable
                         : .success(freshSettings, freshData)
                 }
@@ -64,7 +64,8 @@ final class WorkspaceSettingsFetcherTests: XCTestCase {
         XCTAssertEqual(staleRefresh?.workspaceSpace, "fresh")
         XCTAssertEqual(installedSpaces, ["cached", "fresh"])
         XCTAssertEqual(paths, [
-            "/script/workspace/mobile-settings",
+            "/sdk/v1/config",
+            "/sdk/v1/config",
             "/script/workspace/mobile-settings",
             "/script/workspace/conversion-settings"
         ])
@@ -85,7 +86,7 @@ final class WorkspaceSettingsFetcherTests: XCTestCase {
         let debugRefresh = await debugLoad.refresh()
         XCTAssertEqual(debugLoad.initial.workspaceSpace, "fresh")
         XCTAssertNil(debugRefresh)
-        XCTAssertEqual(debugPaths, ["/script/workspace/mobile-settings"])
+        XCTAssertEqual(debugPaths, ["/sdk/v1/config"])
     }
 
     func testWrappedSettingsDecodeAndCacheKeysAreWorkspaceScoped() throws {
@@ -180,7 +181,7 @@ final class WorkspaceSettingsFetcherTests: XCTestCase {
             workspaceId: "66",
             baseURL: URL(string: "https://example.test")!,
             defaults: defaults,
-            now: { 10_000 },
+            now: { 1_800_000_000 },
             endpointLoader: { _ in .success(remote, remoteData) }
         )
 

@@ -222,9 +222,14 @@ internal class Emitter(
             (URL(config.endpointURL.toString()).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("X-Cypien-Api-Key", config.apiKey)
+                if (config.apiKey.isNotEmpty()) {
+                    setRequestProperty("X-Cypien-Api-Key", config.apiKey)
+                }
+                ctx.packageName?.takeIf { it.isNotEmpty() }?.let {
+                    setRequestProperty("X-Cypien-App-Id", it)
+                }
                 setRequestProperty("X-Cypien-Client", "mobile_sdk")
-                setRequestProperty("User-Agent", "CypienSDK-Android/1.0")
+                setRequestProperty("User-Agent", "CypienSDK-Android/2.0.0")
                 doOutput = true
                 connectTimeout = 10_000
                 readTimeout = 10_000
@@ -259,13 +264,86 @@ internal class Emitter(
 
     internal fun buildBodyJson(events: List<Map<String, Any>>): JSONObject {
         val device = io.cypien.sdk.trackers.DeviceTracker.payloadDict(ctx)
-        val eventsArray = JSONArray()
-        events.forEach { event ->
-            canonicalEvent(event, device)?.let { eventsArray.put(mapToJson(it)) }
+        val canonicalEvents = events.mapNotNull { canonicalEvent(it, device) }
+        val first = canonicalEvents.firstOrNull() ?: emptyMap()
+        val batchId = java.util.UUID.randomUUID().toString()
+        val requestId = java.util.UUID.randomUUID().toString()
+        val sentAt = System.currentTimeMillis()
+
+        val platform = first["platform"]?.toString() ?: "android"
+        val anonymousId = first["anonymous_id"]?.toString() ?: ""
+        val appVersion = first["app_version"]?.toString() ?: device["app_version"]?.toString() ?: "unknown"
+        val appBuild = first["app_build"]?.toString() ?: device["build_number"]?.toString() ?: "unknown"
+        val sdkVersion = first["sdk_version"]?.toString() ?: "2.0.0"
+        val osVersion = first["os_version"]?.toString() ?: device["os_version"]?.toString() ?: "unknown"
+        val deviceModel = first["device_model"]?.toString() ?: device["device_model"]?.toString() ?: "unknown"
+        val sessionId = first["session_id"]?.toString() ?: ""
+
+        val sessionContext = JSONObject().apply {
+            put("platform", platform)
+            put("session_id", sessionId)
+            put("client_id", anonymousId)
+            put("anonymous_id", anonymousId)
+            put("app_version", appVersion)
+            put("app_build", appBuild)
+            put("sdk_version", sdkVersion)
+            put("os_version", osVersion)
+            put("device_model", deviceModel)
+            first["session_number"]?.let { put("session_number", it) }
         }
+
+        val eventsArray = JSONArray()
+        canonicalEvents.forEach { ev ->
+            val params = mutableMapOf<String, Any>()
+            @Suppress("UNCHECKED_CAST")
+            (ev["properties"] as? Map<String, Any>)?.let { params.putAll(it) }
+            params["session_id"] = ev["session_id"] ?: ""
+            params["app_version"] = ev["app_version"] ?: appVersion
+            params["app_build"] = ev["app_build"] ?: appBuild
+            params["sdk_version"] = ev["sdk_version"] ?: sdkVersion
+            ev["os_version"]?.let { params["os_version"] = it }
+            ev["device_model"]?.let { params["device_model"] = it }
+            ev["session_number"]?.let { params["session_number"] = it }
+            ev["engagement_time_msec"]?.let { params["engagement_time_msec"] = it }
+            ev["screen_name"]?.let { if (!params.containsKey("screen_name")) params["screen_name"] = it }
+            ev["screen_class"]?.let { if (!params.containsKey("screen_class")) params["screen_class"] = it }
+
+            val timestampMicros = ev["timestamp_micros"]?.toString()?.takeIf { it.isNotEmpty() }
+                ?: (sentAt * 1000L).toString()
+
+            val wire = JSONObject().apply {
+                put("eventId", ev["event_id"]?.toString() ?: "")
+                put("name", ev["event_name"]?.toString() ?: "")
+                put("timestampMicros", timestampMicros)
+                put("params", mapToJson(PropertySanitizer.sanitize(params)))
+                @Suppress("UNCHECKED_CAST")
+                (ev["user_properties"] as? Map<String, Any>)?.takeIf { it.isNotEmpty() }?.let {
+                    put("userProperties", mapToJson(PropertySanitizer.sanitize(it)))
+                }
+            }
+            eventsArray.put(wire)
+        }
+
         return JSONObject().apply {
-            put("protocolVersion", 3)
-            put("batchId", java.util.UUID.randomUUID().toString())
+            put("batchId", batchId)
+            val wsInt = config.workspaceId.toIntOrNull()
+            if (wsInt != null) {
+                put("workspaceId", wsInt)
+            } else if (config.workspaceId.isNotEmpty()) {
+                put("workspaceId", config.workspaceId)
+            }
+            put("clientId", anonymousId)
+            put("anonymousId", anonymousId)
+            first["user_id"]?.toString()?.takeIf { it.isNotEmpty() }?.let { put("userId", it) }
+            put("platform", platform)
+            put("appVersion", appVersion)
+            put("appBuild", appBuild)
+            put("sdkVersion", sdkVersion)
+            put("osVersion", osVersion)
+            put("deviceModel", deviceModel)
+            put("request_id", requestId)
+            put("sent_at", sentAt)
+            put("sessionContext", sessionContext)
             put("events", eventsArray)
         }
     }
@@ -297,6 +375,16 @@ internal class Emitter(
             "properties" to properties
         )
         event["user_id"]?.let { canonical["user_id"] = it }
+        event["timestamp_micros"]?.let { canonical["timestamp_micros"] = it }
+        (event["os_version"] ?: device["os_version"])?.let { canonical["os_version"] = it }
+        (event["device_model"] ?: device["device_model"])?.let { canonical["device_model"] = it }
+        event["screen_name"]?.let { canonical["screen_name"] = it }
+        event["screen_class"]?.let { canonical["screen_class"] = it }
+        event["session_number"]?.let { canonical["session_number"] = it }
+        event["engagement_time_msec"]?.let { canonical["engagement_time_msec"] = it }
+        (event["user_properties"] as? Map<*, *>)?.let {
+            canonical["user_properties"] = PropertySanitizer.sanitize(it)
+        }
         return canonical
     }
 

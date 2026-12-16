@@ -204,6 +204,9 @@ public struct CypienMobileTelemetrySettings {
         if event == "first_visit" {
             return automaticEvents["app_first_open"] ?? true
         }
+        if event == "cypien_screen_view" {
+            return automaticEvents["screen_view"] ?? true
+        }
         return automaticEvents[event] ?? true
     }
 }

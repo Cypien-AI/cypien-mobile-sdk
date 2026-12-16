@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { NativeModules, NativeEventEmitter, Platform } from 'react-native';
 import type {
   CypienConfig,
@@ -11,6 +12,9 @@ import type {
   DynamicAction,
   DynamicListing,
   TriggerEvent,
+  CypienWebViewBridgeContext,
+  CypienWebViewMessageEvent,
+  CypienWebViewProps,
 } from './types';
 
 export * from './types';
@@ -41,6 +45,13 @@ const CypienSDKNative: Record<string, (...args: unknown[]) => unknown> =
  */
 export function initialize(config: CypienConfig): void {
   CypienSDKNative.initialize(config as unknown);
+}
+
+/**
+ * Convenience alias for `initialize(config)`.
+ */
+export function configure(config: CypienConfig): void {
+  initialize(config);
 }
 
 /**
@@ -89,7 +100,21 @@ export function handleDeepLink(url: string): void {
   CypienSDKNative.handleDeepLink(url);
 }
 
-// ── GDPR / Privacy ─────────────────────────────────────────────────────────
+// ── GDPR / Privacy & Consent ───────────────────────────────────────────────
+
+/**
+ * Grant or revoke explicit tracking consent. Telemetry is fail-closed until granted.
+ */
+export function setTrackingConsent(granted: boolean): void {
+  CypienSDKNative.setTrackingConsent(granted);
+}
+
+/**
+ * Grant or revoke explicit location consent.
+ */
+export function setLocationConsent(granted: boolean): void {
+  CypienSDKNative.setLocationConsent(granted);
+}
 
 /** Stop all tracking immediately. Persists across app restarts. */
 export function optOut(): void {
@@ -328,6 +353,125 @@ export function onTrigger(callback: (trigger: TriggerEvent) => void): () => void
   const sub = eventEmitter.addListener('CypienTrigger', callback);
   return () => sub.remove();
 }
+
+// ── WebView Bridge ─────────────────────────────────────────────────────────
+
+const DEFAULT_WEBVIEW_PLATFORM: 'webview_ios' | 'webview_android' =
+  Platform.OS === 'ios' ? 'webview_ios' : 'webview_android';
+
+/**
+ * Fetch the current native SDK identity & consent snapshot for WebView injection.
+ */
+export function getWebViewBridgeContext(): Promise<CypienWebViewBridgeContext> {
+  return CypienSDKNative.getWebViewBridgeContext() as Promise<CypienWebViewBridgeContext>;
+}
+
+/**
+ * Build the `injectedJavaScriptBeforeContentLoaded` script for `react-native-webview`
+ * that exposes `window.__cypienNativeBridge`.
+ */
+export function getCypienWebViewInjectedJS(
+  context: Partial<CypienWebViewBridgeContext> = {}
+): string {
+  const payload: CypienWebViewBridgeContext = {
+    protocol: 1,
+    platform: context.platform ?? DEFAULT_WEBVIEW_PLATFORM,
+    anonymousId: context.anonymousId ?? '',
+    sessionId: context.sessionId ?? '',
+    ...(context.userId ? { userId: context.userId } : {}),
+    trackingConsent: context.trackingConsent ?? false,
+    appVersion: context.appVersion ?? 'unknown',
+    sdkVersion: context.sdkVersion ?? '2.0.0',
+    apiKey: context.apiKey ?? '',
+  };
+  return `(function(){try{window.__cypienNativeBridge=Object.freeze(${JSON.stringify(payload)});}catch(e){}})();true;`;
+}
+
+/**
+ * React hook returning `injectedJavaScriptBeforeContentLoaded` and `onMessage` props
+ * ready to spread onto a `react-native-webview` `<WebView />`.
+ */
+export function useCypienWebViewProps(
+  onUserMessage?: (event: CypienWebViewMessageEvent) => void
+): CypienWebViewProps {
+  const [context, setContext] = useState<Partial<CypienWebViewBridgeContext>>({});
+
+  useEffect(() => {
+    let mounted = true;
+    getWebViewBridgeContext()
+      .then((ctx) => {
+        if (mounted && ctx) setContext(ctx);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const injectedJavaScriptBeforeContentLoaded = useMemo(
+    () => getCypienWebViewInjectedJS(context),
+    [context]
+  );
+
+  const onMessage = useCallback(
+    (event: CypienWebViewMessageEvent) => {
+      try {
+        const parsed = JSON.parse(event?.nativeEvent?.data ?? '{}') as Record<string, unknown>;
+        const action = (parsed.type ?? parsed.action) as string | undefined;
+        if (action === 'setTrackingConsent') {
+          const granted =
+            typeof parsed.granted === 'boolean'
+              ? parsed.granted
+              : typeof parsed.trackingConsent === 'boolean'
+                ? parsed.trackingConsent
+                : null;
+          if (granted !== null) setTrackingConsent(granted);
+        } else if (action === 'setLocationConsent' && typeof parsed.granted === 'boolean') {
+          setLocationConsent(parsed.granted);
+        } else if (action === 'setUserId' && typeof parsed.userId === 'string' && parsed.userId) {
+          setUserId(parsed.userId);
+        } else if (action === 'resetUser') {
+          resetUser();
+        }
+      } catch {
+        // Non-Cypien WebView message; forward to host handler.
+      }
+      onUserMessage?.(event);
+    },
+    [onUserMessage]
+  );
+
+  return { injectedJavaScriptBeforeContentLoaded, onMessage };
+}
+
+// ── Namespace export ───────────────────────────────────────────────────────
+
+export const Cypien = {
+  initialize,
+  configure,
+  setTrackingConsent,
+  setLocationConsent,
+  trackScreen,
+  track,
+  trackSearch,
+  trackFormStart,
+  trackFormSubmit,
+  setUserId,
+  setUserProperties,
+  resetUser,
+  forceNewSession,
+  handleDeepLink,
+  optOut,
+  optIn,
+  deleteUserData,
+  getCurrentInterest,
+  getCurrentSubInterests,
+  interestDetect,
+  getWebViewBridgeContext,
+  commerce,
+  content,
+  abTest,
+};
 
 // ── Platform info ──────────────────────────────────────────────────────────
 

@@ -42,7 +42,7 @@ class WorkspaceSettingsFetcherTest {
             endpointLoader = { path ->
                 paths += path
                 if (useFallback) {
-                    if (path.endsWith("mobile-settings")) {
+                    if (path == "/sdk/v1/config" || path.endsWith("mobile-settings")) {
                         WorkspaceSettingsFetcher.EndpointResult.Unavailable
                     } else {
                         WorkspaceSettingsFetcher.EndpointResult.Success(fresh, freshRaw)
@@ -75,7 +75,8 @@ class WorkspaceSettingsFetcherTest {
         assertEquals(listOf("cached", "fresh"), installedSpaces)
         assertEquals(
             listOf(
-                "/script/workspace/mobile-settings",
+                "/sdk/v1/config",
+                "/sdk/v1/config",
                 "/script/workspace/mobile-settings",
                 "/script/workspace/conversion-settings"
             ),
@@ -97,7 +98,7 @@ class WorkspaceSettingsFetcherTest {
         val debugLoad = debugFetcher.load(null)
         assertEquals("fresh", debugLoad.initial.workspaceSpace)
         assertNull(debugLoad.refresh())
-        assertEquals(listOf("/script/workspace/mobile-settings"), debugPaths)
+        assertEquals(listOf("/sdk/v1/config"), debugPaths)
     }
 
     @Test

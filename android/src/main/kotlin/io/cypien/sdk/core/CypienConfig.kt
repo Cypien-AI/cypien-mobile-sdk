@@ -10,7 +10,7 @@ enum class CypienEnvironment(val baseURL: String) {
     /** Production — https://gateway.cypien.ai */
     PRODUCTION("https://gateway.cypien.ai");
 
-    val trackURL: URL get() = URL("$baseURL/script/collect")
+    val trackURL: URL get() = URL("$baseURL/sdk/v1/collect")
 }
 
 /**
@@ -97,4 +97,58 @@ data class CypienConfig(
 
     /** Returns a copy with the given settings applied (used internally after remote fetch). */
     internal fun resolved(with: CypienWorkspaceSettings) = copy(workspaceSettings = with)
+
+    /**
+     * Java-friendly fluent builder for [CypienConfig].
+     *
+     * ```java
+     * CypienConfig config = new CypienConfig.Builder(66, "cyp_sdk_...")
+     *     .setDebugMode(BuildConfig.DEBUG)
+     *     .build();
+     * ```
+     */
+    class Builder(
+        private val workspaceId: String,
+        private val apiKey: String = ""
+    ) {
+        constructor(workspaceId: Int, apiKey: String) : this(workspaceId.toString(), apiKey)
+
+        private var environment: CypienEnvironment = CypienEnvironment.PRODUCTION
+        private var endpointURL: URL? = null
+        private var workspaceBaseURL: URL? = null
+        private var workspaceSettings: CypienWorkspaceSettings? = null
+        private var debugMode: Boolean = false
+        private var emitInterval: Long = 15L
+        private var autoInterceptNetwork: Boolean = false
+        private var requireLocationPermissionForTracking: Boolean = false
+        private var maxCypienGeofences: Int = 0
+
+        fun setEnvironment(environment: CypienEnvironment): Builder = apply { this.environment = environment }
+        fun setEndpointURL(url: String): Builder = apply { this.endpointURL = URL(url) }
+        fun setEndpointURL(url: URL): Builder = apply { this.endpointURL = url }
+        fun setWorkspaceBaseURL(url: String): Builder = apply { this.workspaceBaseURL = URL(url) }
+        fun setWorkspaceBaseURL(url: URL): Builder = apply { this.workspaceBaseURL = url }
+        fun setWorkspaceSettings(settings: CypienWorkspaceSettings?): Builder = apply { this.workspaceSettings = settings }
+        fun setDebugMode(enabled: Boolean): Builder = apply { this.debugMode = enabled }
+        fun setEmitInterval(seconds: Long): Builder = apply { this.emitInterval = seconds }
+        fun setAutoInterceptNetwork(enabled: Boolean): Builder = apply { this.autoInterceptNetwork = enabled }
+        fun setRequireLocationPermissionForTracking(required: Boolean): Builder = apply {
+            this.requireLocationPermissionForTracking = required
+        }
+        fun setMaxCypienGeofences(count: Int): Builder = apply { this.maxCypienGeofences = count }
+
+        fun build(): CypienConfig = CypienConfig(
+            workspaceId = workspaceId,
+            apiKey = apiKey,
+            environment = environment,
+            endpointURL = endpointURL ?: environment.trackURL,
+            workspaceBaseURL = workspaceBaseURL,
+            workspaceSettings = workspaceSettings,
+            debugMode = debugMode,
+            emitInterval = emitInterval,
+            autoInterceptNetwork = autoInterceptNetwork,
+            requireLocationPermissionForTracking = requireLocationPermissionForTracking,
+            maxCypienGeofences = maxCypienGeofences
+        )
+    }
 }

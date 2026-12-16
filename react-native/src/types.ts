@@ -38,6 +38,7 @@ export type CypienEventType =
   | 'form_submit'
   | 'form_input_fill'
   | 'screen_view'
+  | 'cypien_screen_view'
   | 'element_tap';
 
 // ── Workspace settings ─────────────────────────────────────────────────────
@@ -191,4 +192,29 @@ export interface TriggerEvent {
     ctaText?: string;
     ctaLink?: string;
   };
+}
+
+// ── WebView Bridge ────────────────────────────────────────────────────────
+
+export interface CypienWebViewBridgeContext {
+  protocol: 1;
+  platform: 'webview_ios' | 'webview_android';
+  anonymousId: string;
+  sessionId: string;
+  userId?: string;
+  trackingConsent: boolean;
+  appVersion: string;
+  sdkVersion: string;
+  apiKey: string;
+}
+
+export interface CypienWebViewMessageEvent {
+  nativeEvent: {
+    data: string;
+  };
+}
+
+export interface CypienWebViewProps {
+  injectedJavaScriptBeforeContentLoaded: string;
+  onMessage: (event: CypienWebViewMessageEvent) => void;
 }

@@ -88,8 +88,14 @@ data class CypienMobileTelemetrySettings(
         )
     }
 
-    fun isAutomaticEventEnabled(event: String): Boolean =
-        automaticEvents[if (event == "first_visit") "app_first_open" else event] ?: true
+    fun isAutomaticEventEnabled(event: String): Boolean {
+        val key = when (event) {
+            "first_visit" -> "app_first_open"
+            "cypien_screen_view" -> "screen_view"
+            else -> event
+        }
+        return automaticEvents[key] ?: true
+    }
 }
 
 // ── SDK Remote Settings (overridable from dashboard) ─────────────────────────

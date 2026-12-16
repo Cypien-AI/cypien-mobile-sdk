@@ -1,9 +1,18 @@
 {
   "name": "@cypien/react-native-sdk",
-  "version": "1.0.0",
-  "description": "Cypien CRO SDK — React Native thin wrapper over native iOS/Android implementations",
+  "version": "2.0.0",
+  "description": "Cypien CRO & Analytics SDK — React Native wrapper over native iOS/Android v2 SDKs with WebView bridge",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
+  "homepage": "https://github.com/Cypien-AI/cypien-mobile-sdk#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Cypien-AI/cypien-mobile-sdk.git",
+    "directory": "react-native"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "files": [
     "lib/",
     "ios/",
@@ -12,15 +21,23 @@
   ],
   "scripts": {
     "build": "tsc",
+    "typecheck": "tsc --noEmit",
     "prepare": "tsc"
   },
-  "keywords": ["react-native", "cypien", "cro", "analytics"],
+  "keywords": [
+    "react-native",
+    "cypien",
+    "cro",
+    "analytics",
+    "webview"
+  ],
   "license": "MIT",
   "peerDependencies": {
     "react": "*",
     "react-native": "*"
   },
   "devDependencies": {
+    "@types/react": "^18.3.33",
     "react": "18.2.0",
     "react-native": "0.73.11",
     "typescript": "^5.3.0"

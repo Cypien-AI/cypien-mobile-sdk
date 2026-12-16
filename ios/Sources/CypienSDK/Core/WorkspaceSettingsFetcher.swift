@@ -17,6 +17,7 @@ public final class WorkspaceSettingsFetcher {
 
     static func cacheDataKey(for workspaceId: String) -> String { "cypien_ws_settings_v4_\(workspaceId)" }
     static func cacheTTLKey(for workspaceId: String) -> String { "cypien_ws_settings_ttl_v4_\(workspaceId)" }
+    static func cacheETagKey(for workspaceId: String) -> String { "cypien_ws_settings_etag_v4_\(workspaceId)" }
 
     struct Load {
         let initial: CypienWorkspaceSettings
@@ -44,7 +45,8 @@ public final class WorkspaceSettingsFetcher {
     }
 
     enum EndpointResult {
-        case success(CypienWorkspaceSettings, Data)
+        case success(CypienWorkspaceSettings, Data, String? = nil)
+        case notModified
         case unauthorized
         case unavailable
     }
@@ -59,22 +61,18 @@ public final class WorkspaceSettingsFetcher {
 
     public init(
         workspaceId: String,
-        endpointURL _: URL,
+        endpointURL: URL,
         workspaceBaseURL: URL? = nil,
         apiKey: String = "",
         debugMode: Bool = false
     ) {
         self.workspaceId = workspaceId
         self.apiKey = apiKey
-        if let explicit = workspaceBaseURL {
-            var comps = URLComponents(url: explicit, resolvingAgainstBaseURL: false)
-            comps?.path  = ""
-            comps?.query = nil
-            self.baseURL = comps?.url ?? explicit
-        } else {
-            // Default: Cypien public gateway
-            self.baseURL = URL(string: "https://gateway.cypien.ai")!
-        }
+        let sourceURL = workspaceBaseURL ?? endpointURL
+        var comps = URLComponents(url: sourceURL, resolvingAgainstBaseURL: false)
+        comps?.path  = ""
+        comps?.query = nil
+        self.baseURL = comps?.url ?? sourceURL
         self.defaults = UserDefaults(suiteName: "io.cypien.sdk")
         self.debugMode = debugMode
         self.now = { Date().timeIntervalSince1970 }
@@ -161,15 +159,37 @@ public final class WorkspaceSettingsFetcher {
     /// Returns nil on network error or non-200 response.
     public func fetch() async -> CypienWorkspaceSettings? {
         sdkLog("📡 Fetching WS-\(workspaceId) settings")
+        let primary = await loadEndpoint("/sdk/v1/config")
+        switch primary {
+        case .success(let settings, let data, let etag):
+            guard accepts(settings) else {
+                sdkLog("❌ /sdk/v1/config rejected — expired or stale revision")
+                return nil
+            }
+            persist(settingsData: data, etag: etag)
+            return settings
+        case .notModified:
+            defaults?.set(now(), forKey: Self.cacheTTLKey(for: workspaceId))
+            sdkLog("✅ /sdk/v1/config → HTTP 304 Not Modified — reusing cached settings")
+            return cachedSettings()
+        case .unauthorized:
+            return nil
+        case .unavailable:
+            break
+        }
+
         let mobile = await loadEndpoint("/script/workspace/mobile-settings")
         switch mobile {
-        case .success(let settings, let data):
+        case .success(let settings, let data, let etag):
             guard accepts(settings) else {
                 sdkLog("❌ mobile-settings rejected — expired or stale revision")
                 return nil
             }
-            persist(settingsData: data)
+            persist(settingsData: data, etag: etag)
             return settings
+        case .notModified:
+            defaults?.set(now(), forKey: Self.cacheTTLKey(for: workspaceId))
+            return cachedSettings()
         case .unauthorized:
             return nil
         case .unavailable:
@@ -177,12 +197,12 @@ public final class WorkspaceSettingsFetcher {
         }
 
         let fallback = await loadEndpoint("/script/workspace/conversion-settings")
-        guard case .success(let settings, let data) = fallback else { return nil }
+        guard case .success(let settings, let data, let etag) = fallback else { return nil }
         guard accepts(settings) else {
             sdkLog("❌ conversion-settings rejected — expired or stale revision")
             return nil
         }
-        persist(settingsData: data)
+        persist(settingsData: data, etag: etag)
         return settings
     }
 
@@ -195,8 +215,10 @@ public final class WorkspaceSettingsFetcher {
 
     private func fetchFromEndpoint(_ path: String) async -> EndpointResult {
         var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-        comps?.path       = path
-        comps?.queryItems = [URLQueryItem(name: "workspaceId", value: workspaceId)]
+        comps?.path = path
+        if path != "/sdk/v1/config" {
+            comps?.queryItems = [URLQueryItem(name: "workspaceId", value: workspaceId)]
+        }
 
         guard let url = comps?.url else { return .unavailable }
 
@@ -208,10 +230,22 @@ public final class WorkspaceSettingsFetcher {
         if !apiKey.isEmpty {
             req.setValue(apiKey, forHTTPHeaderField: "X-Cypien-Api-Key")
         }
+        if let bundleId = Bundle.main.bundleIdentifier, !bundleId.isEmpty {
+            req.setValue(bundleId, forHTTPHeaderField: "X-Cypien-App-Id")
+        }
+        if path == "/sdk/v1/config",
+           let cachedETag = defaults?.string(forKey: Self.cacheETagKey(for: workspaceId)),
+           !cachedETag.isEmpty {
+            req.setValue(cachedETag, forHTTPHeaderField: "If-None-Match")
+        }
 
         do {
             let (data, response) = try await URLSession.shared.data(for: req)
-            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let http = response as? HTTPURLResponse
+            let statusCode = http?.statusCode ?? 0
+            if statusCode == 304 {
+                return .notModified
+            }
             if statusCode == 401 {
                 sdkLog("🔑 \(path) → HTTP 401 — invalid API key, stopping retries")
                 return .unauthorized
@@ -222,17 +256,21 @@ public final class WorkspaceSettingsFetcher {
             }
 
             let settings = try Self.decode(data)
+            let etag = http?.value(forHTTPHeaderField: "ETag")
             sdkLog("✅ \(path) → HTTP 200 — pages=\(settings.pageSettings.pages.count) conversions=\(settings.conversionSettings.screens.count) abTests=\(settings.abTests.count) triggers=\(settings.triggers.count) interests=\(settings.interestHierarchy?.interests.count ?? 0) slots=\(settings.contentSettings.slots.count) descEnabled=\(settings.contentSettings.descriptionEnabled) modules=\(settings.moduleSettings.count) bytes=\(data.count)")
-            return .success(settings, data)
+            return .success(settings, data, etag)
         } catch {
             sdkLog("❌ \(path) → error: \(error.localizedDescription)")
             return .unavailable
         }
     }
 
-    private func persist(settingsData: Data) {
+    private func persist(settingsData: Data, etag: String? = nil) {
         defaults?.set(settingsData, forKey: Self.cacheDataKey(for: workspaceId))
         defaults?.set(now(), forKey: Self.cacheTTLKey(for: workspaceId))
+        if let etag, !etag.isEmpty {
+            defaults?.set(etag, forKey: Self.cacheETagKey(for: workspaceId))
+        }
         if let settings = try? Self.decode(settingsData) {
             defaults?.set(settings.mobileSettings.telemetryEnabled, forKey: "cypien_mobile_telemetry_enabled")
         }

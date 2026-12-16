@@ -26,7 +26,6 @@ internal final class TouchTracker {
     private let moveThrottleMs: TimeInterval = 0.1  // 100ms — mirror of web mousemove throttle
 
     private var isTracking = false
-    private var didSwizzle = false
     /// Hard cap on stored MOVE events — prevents OOM on long sessions.
     private let maxMoves = 2000
 
@@ -35,29 +34,14 @@ internal final class TouchTracker {
     func start() {
         guard !isTracking else { return }
         isTracking = true
-        swizzleUIWindow()
-        log("TouchTracker started")
+        log("TouchTracker started (explicit event mode — global UIWindow swizzling disabled)")
     }
 
     func stop() {
         isTracking = false
     }
 
-    // MARK: - UIWindow swizzle
-
-    /// Swizzle UIWindow.sendEvent to intercept all touch events.
-    /// This is the mobile equivalent of `addEventListener('mousemove')` and `addEventListener('click')`.
-    private func swizzleUIWindow() {
-        guard !didSwizzle else { return }
-        let original = class_getInstanceMethod(UIWindow.self, #selector(UIWindow.sendEvent(_:)))
-        let swizzled = class_getInstanceMethod(UIWindow.self, #selector(UIWindow.cypien_sendEvent(_:)))
-        if let o = original, let s = swizzled {
-            method_exchangeImplementations(o, s)
-            didSwizzle = true
-        }
-    }
-
-    // MARK: - Handle touch event (called from swizzled method)
+    // MARK: - Handle touch event (explicitly forwarded by host app if desired)
 
     func handleEvent(_ event: UIEvent) {
         guard isTracking, event.type == .touches else { return }
@@ -187,17 +171,5 @@ internal final class TouchTracker {
 
     private func log(_ msg: String) {
         Cypien.shared.log("[TouchTracker] \(msg)")
-    }
-}
-
-// MARK: - UIWindow swizzle extension
-
-extension UIWindow {
-
-    @objc func cypien_sendEvent(_ event: UIEvent) {
-        // Call original implementation first
-        cypien_sendEvent(event)
-        // Then let TouchTracker handle it
-        TouchTracker.shared.handleEvent(event)
     }
 }
