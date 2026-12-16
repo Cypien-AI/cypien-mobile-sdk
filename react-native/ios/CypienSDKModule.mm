@@ -272,4 +272,49 @@ RCT_EXPORT_METHOD(abTestEvaluate:(NSString *)screenName sku:(NSString * _Nullabl
     [CypienRNBridge abTestEvaluate:screenName sku:sku];
 }
 
+// MARK: - Experiment V2 (Phase 2)
+
+RCT_EXPORT_METHOD(getExperimentArm:(NSString *)experimentKey
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject) {
+    [CypienRNBridge getExperimentArm:experimentKey resolver:resolve rejecter:reject];
+}
+
+RCT_EXPORT_METHOD(trackExperimentExposure:(NSString *)experimentKey
+                  surface:(NSString *)surface
+                  placementKey:(NSString * _Nullable)placementKey) {
+    [CypienRNBridge trackExperimentExposure:experimentKey surface:surface placementKey:placementKey];
+}
+
+// MARK: - Recommendations (Phase 2)
+
+RCT_EXPORT_METHOD(fetchRecommendations:(NSString *)slotKey
+                  sku:(NSString * _Nullable)sku
+                  limit:(NSNumber * _Nullable)limit
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject) {
+    [CypienRNBridge fetchRecommendations:slotKey sku:sku limit:limit resolver:resolve rejecter:reject];
+}
+
+RCT_EXPORT_METHOD(fetchRecentlyViewed:(nonnull NSNumber *)limit
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject) {
+    [CypienRNBridge fetchRecentlyViewed:limit resolver:resolve rejecter:reject];
+}
+
+RCT_EXPORT_METHOD(trackRecommendationImpression:(NSString *)slotKey
+                  cards:(NSArray *)cards
+                  strategy:(NSString * _Nullable)strategy
+                  listingUid:(NSString * _Nullable)listingUid) {
+    [CypienRNBridge trackRecommendationImpression:slotKey cards:cards strategy:strategy listingUid:listingUid];
+}
+
+RCT_EXPORT_METHOD(trackRecommendationClick:(NSString *)slotKey
+                  card:(NSDictionary *)card
+                  rank:(NSNumber * _Nullable)rank
+                  strategy:(NSString * _Nullable)strategy
+                  listingUid:(NSString * _Nullable)listingUid) {
+    [CypienRNBridge trackRecommendationClick:slotKey card:card rank:rank strategy:strategy listingUid:listingUid];
+}
+
 @end

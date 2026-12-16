@@ -35,6 +35,8 @@ public final class Cypien {
     internal var searchManager: SearchManager?
     internal var contentManager: ContentManager?
     internal var abTestManager: ABTestManager?
+    internal var experimentV2Manager: ExperimentV2Manager?
+    internal var recommendationManager: RecommendationManager?
     internal var dynamicContentManager: DynamicContentManager?
     internal var triggerManager: TriggerManager?
     internal var runtimeCoordinator: RuntimeCoordinator?
@@ -154,6 +156,21 @@ public final class Cypien {
         let searchMgr   = SearchManager()
         let contentMgr  = ContentManager(config: resolvedConfig)
         let abTestMgr   = ABTestManager(storage: storage, config: resolvedConfig)
+        let expV2Mgr    = ExperimentV2Manager(
+            config: resolvedConfig,
+            visitorIdProvider: { [weak storage] in storage?.getOrCreateAnonymousId() },
+            sessionIdProvider: { [weak sessionMgr] in sessionMgr?.currentSession?.sessionId },
+            eventEmitter: { [weak conversionMgr] event, params in
+                conversionMgr?.track(event: event, parameters: params, deduplicate: false)
+            }
+        )
+        let recoMgr     = RecommendationManager(
+            config: resolvedConfig,
+            visitorIdProvider: { [weak storage] in storage?.getOrCreateAnonymousId() },
+            eventEmitter: { [weak conversionMgr] event, params in
+                conversionMgr?.track(event: event, parameters: params, deduplicate: false)
+            }
+        )
         let dynContentMgr = DynamicContentManager()
         let triggerMgr    = TriggerManager()
 
@@ -165,6 +182,8 @@ public final class Cypien {
         self.searchManager = searchMgr
         self.contentManager = contentMgr
         self.abTestManager = abTestMgr
+        self.experimentV2Manager = expV2Mgr
+        self.recommendationManager = recoMgr
         self.dynamicContentManager = dynContentMgr
         self.triggerManager = triggerMgr
         self.emitter = emitter
@@ -211,6 +230,11 @@ public final class Cypien {
         // ── Background interest fetch ──────────────────────────────────────────
         Task.detached(priority: .utility) { [weak interestMgr] in
             await interestMgr?.fetchInterest()
+        }
+
+        // ── Background Experiment V2 manifest prefetch ─────────────────────────
+        Task.detached(priority: .utility) { [weak expV2Mgr] in
+            _ = await expV2Mgr?.refreshManifest()
         }
     }
 
@@ -391,6 +415,18 @@ public final class Cypien {
         return CypienABTestAPI(sdk: self)
     }
 
+    /// Experiment V2 API (`MURMUR3_32_BPS_V1` deterministic bucketing + manifest + QA preview).
+    /// Access via `Cypien.shared.experiments`.
+    public var experiments: CypienExperimentsAPI {
+        return CypienExperimentsAPI(sdk: self)
+    }
+
+    /// JSON Recommendations API (`GET /sdk/v1/recommendations/:slotKey` + local `RECENTLY_VIEWED`).
+    /// Access via `Cypien.shared.recommendations`.
+    public var recommendations: CypienRecommendationsAPI {
+        return CypienRecommendationsAPI(sdk: self)
+    }
+
     // MARK: - Dynamic Content
 
     /// Dynamic content API — condition-based show/hide/replace.
@@ -506,6 +542,8 @@ public final class Cypien {
         interestManager?.reset()
         contentManager?.reset()
         abTestManager?.reset()
+        experimentV2Manager?.reset()
+        recommendationManager?.reset()
         dynamicContentManager?.reset()
         triggerManager?.reset()
         ErrorTracker.shared.clearPendingCrash()
@@ -537,6 +575,8 @@ public final class Cypien {
             pendingDeepLinkURL = url
             log("📎 Deep link stored pending workspace overrides: \(url.absoluteString)")
         }
+        // Always apply Experiment V2 QA preview override (`cypien_ab_test_arm`) immediately
+        experimentV2Manager?.applyDeepLinkOverride(url: url)
         // Always call handle immediately so UTM params are stored even without overrides
         DeepLinkManager.shared.handle(url: url)
     }
@@ -822,6 +862,7 @@ public struct CypienCommerceAPI {
         value: Double? = nil,
         extraParams: [String: Any]? = nil
     ) {
+        sdk?.recommendationManager?.recordViewedProduct(sku: item.itemId)
         sdk?.conversionManager?.trackViewItem(item: item, currency: currency, value: value, extraParams: extraParams)
     }
 
@@ -1021,5 +1062,158 @@ public struct CypienDebugAPI {
         guard let sdk, sdk.config?.debugMode == true,
               ["popup", "banner", "toast", "bottomSheet"].contains(type) else { return }
         sdk.triggerManager?.showDebugTrigger(type: type, content: content)
+    }
+}
+
+
+// MARK: - Experiment V2 API
+
+/// Convenience wrapper for Experiment V2 (`MURMUR3_32_BPS_V1` bucketing + manifest + QA preview).
+/// Access via `Cypien.shared.experiments`.
+public struct CypienExperimentsAPI {
+
+    internal weak var sdk: Cypien?
+
+    internal init(sdk: Cypien) { self.sdk = sdk }
+
+    /// Fetches (or uses cached) Experiment V2 manifest and resolves the deterministic arm for `experimentKey`.
+    /// Emits `cypien_experiment_assigned` once per session for non-preview assignments.
+    public func getArm(experimentKey: String) async -> ExperimentV2ArmAssignment? {
+        await sdk?.experimentV2Manager?.getArm(experimentKey: experimentKey)
+    }
+
+    /// Synchronously resolves the arm from the cached manifest without network I/O.
+    public func cachedArm(experimentKey: String) -> ExperimentV2ArmAssignment? {
+        sdk?.experimentV2Manager?.cachedArm(experimentKey: experimentKey)
+    }
+
+    /// Refreshes the Experiment V2 manifest from the backend.
+    @discardableResult
+    public func refreshManifest(force: Bool = true) async -> ExperimentV2Manifest? {
+        await sdk?.experimentV2Manager?.refreshManifest(force: force)
+    }
+
+    /// Returns all currently assigned arms from the cached manifest (read-only, for debug/inspection).
+    public func allAssignedArms() -> [ExperimentV2ArmAssignment] {
+        sdk?.experimentV2Manager?.allAssignedArms() ?? []
+    }
+
+    /// Tracks a canonical `cypien_experiment_exposed` event, deduplicated per session.
+    public func trackExposure(
+        experimentKey: String,
+        surface: String = "mobile_app",
+        placementKey: String? = nil,
+        bindingUid: String? = nil,
+        moduleType: String? = nil
+    ) {
+        sdk?.experimentV2Manager?.trackExposure(
+            experimentKey: experimentKey,
+            surface: surface,
+            placementKey: placementKey,
+            bindingUid: bindingUid,
+            moduleType: moduleType
+        )
+    }
+
+    /// Tracks a canonical `cypien_experiment_exposed` event for a resolved assignment, deduplicated per session.
+    public func trackExposure(
+        assignment: ExperimentV2ArmAssignment,
+        surface: String = "mobile_app",
+        placementKey: String? = nil,
+        bindingUid: String? = nil,
+        moduleType: String? = nil
+    ) {
+        sdk?.experimentV2Manager?.trackExposure(
+            assignment: assignment,
+            surface: surface,
+            placementKey: placementKey,
+            bindingUid: bindingUid,
+            moduleType: moduleType
+        )
+    }
+
+    /// Active global QA preview override (`"control"`, `"variant"`, or arm key), if any.
+    public var activePreviewOverride: String? {
+        sdk?.experimentV2Manager?.activePreviewOverride
+    }
+
+    /// Manually sets a QA preview override (`"control"`, `"variant"`, arm key, or `nil`/`"off"` to clear).
+    public func setPreviewOverride(_ armOverride: String?) {
+        sdk?.experimentV2Manager?.setPreviewOverride(armOverride)
+    }
+
+    /// Clears all QA preview overrides.
+    public func clearPreviewOverride() {
+        sdk?.experimentV2Manager?.clearPreviewOverride()
+    }
+}
+
+// MARK: - Recommendations API
+
+/// Convenience wrapper for native JSON Recommendations and local `RECENTLY_VIEWED` tracking.
+/// Access via `Cypien.shared.recommendations`.
+public struct CypienRecommendationsAPI {
+
+    internal weak var sdk: Cypien?
+
+    internal init(sdk: Cypien) { self.sdk = sdk }
+
+    /// Fetches JSON recommendation cards from `GET /sdk/v1/recommendations/{slotKey}`.
+    public func fetch(
+        slotKey: String,
+        sku: String? = nil,
+        limit: Int? = nil
+    ) async -> CypienRecommendationResult {
+        guard let manager = sdk?.recommendationManager else {
+            return CypienRecommendationResult(slotKey: slotKey)
+        }
+        return await manager.fetch(slotKey: slotKey, sku: sku, limit: limit)
+    }
+
+    /// Records a viewed product SKU into the local `RECENTLY_VIEWED` store (max 50, 30-day TTL).
+    public func recordViewedProduct(sku: String) {
+        sdk?.recommendationManager?.recordViewedProduct(sku: sku)
+    }
+
+    /// Returns active locally tracked recently viewed SKUs, newest first.
+    public func getRecentlyViewedSkus(limit: Int = RecommendationManager.maxRecentlyViewedCount) -> [String] {
+        sdk?.recommendationManager?.getRecentlyViewedSkus(limit: limit) ?? []
+    }
+
+    /// Hydrates locally tracked recently viewed SKUs via `GET /script/products/v1/cards`.
+    public func fetchRecentlyViewed(limit: Int = 10) async -> [CypienProductCard] {
+        await sdk?.recommendationManager?.fetchRecentlyViewed(limit: limit) ?? []
+    }
+
+    /// Emits `cypien_recommendation_impression`.
+    public func trackImpression(
+        slotKey: String,
+        cards: [CypienProductCard],
+        strategy: String? = nil,
+        listingUid: String? = nil
+    ) {
+        sdk?.recommendationManager?.trackImpression(
+            slotKey: slotKey,
+            cards: cards,
+            strategy: strategy,
+            listingUid: listingUid
+        )
+    }
+
+    /// Emits `cypien_recommendation_click`.
+    public func trackClick(
+        slotKey: String,
+        card: CypienProductCard,
+        rank: Int? = nil,
+        strategy: String? = nil,
+        listingUid: String? = nil
+    ) {
+        sdk?.recommendationManager?.trackClick(
+            slotKey: slotKey,
+            card: card,
+            rank: rank,
+            strategy: strategy,
+            listingUid: listingUid
+        )
     }
 }

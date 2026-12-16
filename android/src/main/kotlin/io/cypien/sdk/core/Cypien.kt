@@ -68,6 +68,12 @@ object Cypien {
     fun commerce(): CypienCommerceAPI = CypienSDK.commerce
 
     @JvmStatic
+    fun experiments(): CypienExperimentsAPI = CypienSDK.experiments
+
+    @JvmStatic
+    fun recommendations(): CypienRecommendationsAPI = CypienSDK.recommendations
+
+    @JvmStatic
     @JvmOverloads
     fun trackSearch(query: String, params: Map<String, Any>? = null) {
         CypienSDK.trackSearch(query, params)

@@ -247,6 +247,82 @@ import React       // RCTEventEmitter
         Cypien.shared.abTest.evaluate(screenName: screenName, sku: sku)
     }
 
+    // MARK: - Experiment V2 (Phase 2)
+
+    @objc public static func getExperimentArm(_ experimentKey: String,
+                                              resolver resolve: @escaping RCTPromiseResolveBlock,
+                                              rejecter reject: @escaping RCTPromiseRejectBlock) {
+        Task {
+            let assignment = await Cypien.shared.experiments.getArm(experimentKey: experimentKey)
+            resolve(assignment?.toDictionary())
+        }
+    }
+
+    @objc public static func trackExperimentExposure(_ experimentKey: String,
+                                                     surface: String,
+                                                     placementKey: String?) {
+        Cypien.shared.experiments.trackExposure(
+            experimentKey: experimentKey,
+            surface: surface,
+            placementKey: placementKey
+        )
+    }
+
+    // MARK: - Recommendations (Phase 2)
+
+    @objc public static func fetchRecommendations(_ slotKey: String,
+                                                  sku: String?,
+                                                  limit: NSNumber?,
+                                                  resolver resolve: @escaping RCTPromiseResolveBlock,
+                                                  rejecter reject: @escaping RCTPromiseRejectBlock) {
+        Task {
+            let result = await Cypien.shared.recommendations.fetch(
+                slotKey: slotKey,
+                sku: sku,
+                limit: limit?.intValue
+            )
+            resolve(result.toDictionary())
+        }
+    }
+
+    @objc public static func fetchRecentlyViewed(_ limit: NSNumber,
+                                                 resolver resolve: @escaping RCTPromiseResolveBlock,
+                                                 rejecter reject: @escaping RCTPromiseRejectBlock) {
+        Task {
+            let cards = await Cypien.shared.recommendations.fetchRecentlyViewed(limit: limit.intValue)
+            resolve(cards.map { $0.toDictionary() })
+        }
+    }
+
+    @objc public static func trackRecommendationImpression(_ slotKey: String,
+                                                           cards: NSArray,
+                                                           strategy: String?,
+                                                           listingUid: String?) {
+        let parsed = cards.compactMap { ($0 as? [String: Any]).flatMap(CypienProductCard.fromDictionary) }
+        Cypien.shared.recommendations.trackImpression(
+            slotKey: slotKey,
+            cards: parsed,
+            strategy: strategy,
+            listingUid: listingUid
+        )
+    }
+
+    @objc public static func trackRecommendationClick(_ slotKey: String,
+                                                      card: NSDictionary,
+                                                      rank: NSNumber?,
+                                                      strategy: String?,
+                                                      listingUid: String?) {
+        guard let dict = card as? [String: Any],
+              let parsed = CypienProductCard.fromDictionary(dict) else { return }
+        Cypien.shared.recommendations.trackClick(
+            slotKey: slotKey,
+            card: parsed,
+            rank: rank?.intValue,
+            strategy: strategy,
+            listingUid: listingUid
+        )
+    }
+
     // MARK: - Event Listeners (Phase 2-4)
 
     @objc public static func wireEventListeners(emitter: RCTEventEmitter) {

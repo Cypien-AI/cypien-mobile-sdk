@@ -15,6 +15,10 @@ import type {
   CypienWebViewBridgeContext,
   CypienWebViewMessageEvent,
   CypienWebViewProps,
+  ExperimentV2ArmAssignment,
+  CypienProductCard,
+  CypienRecommendationResult,
+  FetchRecommendationsOptions,
 } from './types';
 
 export * from './types';
@@ -317,6 +321,101 @@ export const abTest = {
   },
 };
 
+// ── Experiment V2 (Phase 2) ───────────────────────────────────────────────
+
+/**
+ * Resolves the deterministic `MURMUR3_32_BPS_V1` arm for `experimentKey`.
+ */
+export function getExperimentArm(
+  experimentKey: string
+): Promise<ExperimentV2ArmAssignment | null> {
+  return CypienSDKNative.getExperimentArm(
+    experimentKey
+  ) as Promise<ExperimentV2ArmAssignment | null>;
+}
+
+/**
+ * Tracks a canonical `cypien_experiment_exposed` event for `experimentKey`.
+ */
+export function trackExperimentExposure(
+  experimentKey: string,
+  surface = 'mobile_app',
+  placementKey?: string
+): void {
+  CypienSDKNative.trackExperimentExposure(experimentKey, surface, placementKey ?? null);
+}
+
+export const experiments = {
+  getArm: getExperimentArm,
+  trackExposure: trackExperimentExposure,
+};
+
+// ── Recommendations (Phase 2) ─────────────────────────────────────────────
+
+/**
+ * Fetches JSON recommendation cards from `GET /sdk/v1/recommendations/:slotKey`.
+ */
+export function fetchRecommendations(
+  slotKey: string,
+  options?: FetchRecommendationsOptions
+): Promise<CypienRecommendationResult> {
+  return CypienSDKNative.fetchRecommendations(
+    slotKey,
+    options?.sku ?? null,
+    options?.limit ?? null
+  ) as Promise<CypienRecommendationResult>;
+}
+
+/**
+ * Hydrates locally tracked recently viewed SKUs via `GET /script/products/v1/cards`.
+ */
+export function fetchRecentlyViewed(limit = 10): Promise<CypienProductCard[]> {
+  return CypienSDKNative.fetchRecentlyViewed(limit) as Promise<CypienProductCard[]>;
+}
+
+/**
+ * Emits `cypien_recommendation_impression` when recommended cards become visible.
+ */
+export function trackRecommendationImpression(
+  slotKey: string,
+  cards: CypienProductCard[],
+  strategy?: string,
+  listingUid?: string
+): void {
+  CypienSDKNative.trackRecommendationImpression(
+    slotKey,
+    cards as unknown,
+    strategy ?? null,
+    listingUid ?? null
+  );
+}
+
+/**
+ * Emits `cypien_recommendation_click` when a user taps a recommended product card.
+ */
+export function trackRecommendationClick(
+  slotKey: string,
+  card: CypienProductCard,
+  rank?: number,
+  strategy?: string,
+  listingUid?: string
+): void {
+  CypienSDKNative.trackRecommendationClick(
+    slotKey,
+    card as unknown,
+    rank ?? null,
+    strategy ?? null,
+    listingUid ?? null
+  );
+}
+
+export const recommendations = {
+  fetch: fetchRecommendations,
+  fetchRecentlyViewed,
+  trackImpression: trackRecommendationImpression,
+  trackClick: trackRecommendationClick,
+};
+
 // ── Event Listeners (Phase 2-4) ───────────────────────────────────────────
 
 const eventEmitter = new NativeEventEmitter(NativeModules.CypienSDK);
@@ -468,9 +567,17 @@ export const Cypien = {
   getCurrentSubInterests,
   interestDetect,
   getWebViewBridgeContext,
+  getExperimentArm,
+  trackExperimentExposure,
+  fetchRecommendations,
+  fetchRecentlyViewed,
+  trackRecommendationImpression,
+  trackRecommendationClick,
   commerce,
   content,
   abTest,
+  experiments,
+  recommendations,
 };
 
 // ── Platform info ──────────────────────────────────────────────────────────

@@ -12,6 +12,9 @@ import io.cypien.sdk.content.CypienDynamicAction
 import io.cypien.sdk.content.DynamicContentManager
 import io.cypien.sdk.content.TriggerManager
 import io.cypien.sdk.content.CypienTriggerEvent
+import io.cypien.sdk.experiment.ExperimentV2ArmAssignment
+import io.cypien.sdk.experiment.ExperimentV2Manager
+import io.cypien.sdk.experiment.ExperimentV2Manifest
 import io.cypien.sdk.managers.ConversionManager
 import io.cypien.sdk.managers.DeepLinkManager
 import io.cypien.sdk.managers.ABTestManager
@@ -20,6 +23,9 @@ import io.cypien.sdk.managers.ScreenManager
 import io.cypien.sdk.managers.SearchManager
 import io.cypien.sdk.managers.SessionManager
 import io.cypien.sdk.processors.ProcessorManager
+import io.cypien.sdk.recommendations.CypienProductCard
+import io.cypien.sdk.recommendations.CypienRecommendationResult
+import io.cypien.sdk.recommendations.RecommendationManager
 import io.cypien.sdk.storage.StorageProvider
 import io.cypien.sdk.trackers.*
 import android.net.Uri
@@ -61,6 +67,8 @@ object CypienSDK {
     internal var interestManager: InterestManager? = null
     internal var contentManager: ContentManager? = null
     internal var abTestManager: ABTestManager? = null
+    internal var experimentV2Manager: ExperimentV2Manager? = null
+    internal var recommendationManager: RecommendationManager? = null
     internal var dynamicContentManager: DynamicContentManager? = null
     internal var triggerManager: TriggerManager? = null
     internal var runtimeCoordinator: RuntimeCoordinator? = null
@@ -149,6 +157,23 @@ object CypienSDK {
         val interestMgr   = InterestManager(storage, resolvedConfig)
         val contentMgr    = ContentManager(resolvedConfig)
         val abTestMgr     = ABTestManager(storage, resolvedConfig)
+        val expV2Mgr      = ExperimentV2Manager(
+            workspaceId = resolvedConfig.workspaceId,
+            apiKey = resolvedConfig.apiKey,
+            baseURL = (resolvedConfig.workspaceBaseURL ?: resolvedConfig.endpointURL).toString(),
+            visitorIdProvider = { storage.getOrCreateAnonymousId() },
+            sessionIdProvider = { sessionMgr.currentSession?.sessionId },
+            eventEmitter = { event, params -> conversionMgr.track(event, params, deduplicate = false) },
+            prefs = ctx.getSharedPreferences(TELEMETRY_PREFS_NAME, Context.MODE_PRIVATE)
+        )
+        val recoMgr       = RecommendationManager(
+            workspaceId = resolvedConfig.workspaceId,
+            apiKey = resolvedConfig.apiKey,
+            baseURL = (resolvedConfig.workspaceBaseURL ?: resolvedConfig.endpointURL).toString(),
+            visitorIdProvider = { storage.getOrCreateAnonymousId() },
+            eventEmitter = { event, params -> conversionMgr.track(event, params, deduplicate = false) },
+            prefs = ctx.getSharedPreferences(TELEMETRY_PREFS_NAME, Context.MODE_PRIVATE)
+        )
         val dynContentMgr = DynamicContentManager()
 
         this.storage               = storage
@@ -158,6 +183,8 @@ object CypienSDK {
         this.interestManager       = interestMgr
         this.contentManager        = contentMgr
         this.abTestManager         = abTestMgr
+        this.experimentV2Manager   = expV2Mgr
+        this.recommendationManager = recoMgr
         this.dynamicContentManager = dynContentMgr
         this.triggerManager        = triggerMgr
         this.emitter               = emitter
@@ -216,6 +243,11 @@ object CypienSDK {
         // ── Background interest fetch ──────────────────────────────────────────
         sdkScope.launch {
             interestMgr.fetchInterest()
+        }
+
+        // ── Background Experiment V2 manifest prefetch ─────────────────────────
+        sdkScope.launch {
+            expV2Mgr.refreshManifest()
         }
     }
 
@@ -360,6 +392,12 @@ object CypienSDK {
     /** A/B test API. */
     val abTest: CypienABTestAPI get() = CypienABTestAPI
 
+    /** Experiment V2 API (`MURMUR3_32_BPS_V1` deterministic bucketing + manifest + QA preview). */
+    val experiments: CypienExperimentsAPI get() = CypienExperimentsAPI
+
+    /** Native JSON Recommendations API (`GET /sdk/v1/recommendations/:slotKey` + local `RECENTLY_VIEWED`). */
+    val recommendations: CypienRecommendationsAPI get() = CypienRecommendationsAPI
+
     /** Dynamic content API — condition-based show/hide/replace. */
     val dynamicContent: CypienDynamicContentAPI get() = CypienDynamicContentAPI
 
@@ -377,6 +415,7 @@ object CypienSDK {
             pendingDeepLink = uri
             log("Deep link stored pending workspace overrides: $uri")
         }
+        experimentV2Manager?.applyDeepLinkOverride(uri)
         DeepLinkManager.handle(uri)
     }
 
@@ -504,6 +543,8 @@ object CypienSDK {
         interestManager?.reset()
         contentManager?.reset()
         abTestManager?.reset()
+        experimentV2Manager?.reset()
+        recommendationManager?.reset()
         dynamicContentManager?.reset()
         triggerManager?.reset()
         ProcessorManager.resetForNewSession()
@@ -711,6 +752,7 @@ object CypienDynamicListingAPI {
 object CypienCommerceAPI {
 
     fun viewItem(item: CypienItem, currency: String = "USD", value: Double? = null, extraParams: Map<String, Any>? = null) {
+        CypienSDK.recommendationManager?.recordViewedProduct(item.itemId)
         CypienSDK.conversionManager?.trackViewItem(item, currency, value, extraParams)
     }
 
@@ -816,4 +858,175 @@ object CypienDebugAPI {
 
     /** Force flush the event buffer immediately. */
     fun forceEmit() { CypienSDK.emitter?.flushBuffer() }
+}
+
+
+// MARK: - Experiment V2 API
+
+/**
+ * Convenience wrapper for Experiment V2 (`MURMUR3_32_BPS_V1` deterministic bucketing + manifest + QA preview).
+ * Accessible from Kotlin as `CypienSDK.experiments` and from Java as `Cypien.experiments()`.
+ */
+object CypienExperimentsAPI {
+
+    /** Kotlin coroutine API: fetches manifest if needed and returns assigned arm. */
+    suspend fun getArm(experimentKey: String): ExperimentV2ArmAssignment? =
+        CypienSDK.experimentV2Manager?.getArm(experimentKey)
+
+    /** Java-friendly callback API: fetches manifest if needed and delivers assigned arm on Main dispatcher. */
+    fun getArm(experimentKey: String, callback: CypienCallback<ExperimentV2ArmAssignment?>) {
+        CypienSDK.sdkScope.launch {
+            callback.onResult(CypienSDK.experimentV2Manager?.getArm(experimentKey))
+        }
+    }
+
+    /** Synchronously resolves the arm from the cached manifest without network I/O. */
+    fun cachedArm(experimentKey: String): ExperimentV2ArmAssignment? =
+        CypienSDK.experimentV2Manager?.cachedArm(experimentKey)
+
+    /** Returns all currently assigned arms from the cached manifest (read-only, for debug/inspection). */
+    fun allAssignedArms(): List<ExperimentV2ArmAssignment> =
+        CypienSDK.experimentV2Manager?.allAssignedArms() ?: emptyList()
+
+    /** Refreshes the Experiment V2 manifest from the backend. */
+    suspend fun refreshManifest(force: Boolean = true): ExperimentV2Manifest? =
+        CypienSDK.experimentV2Manager?.refreshManifest(force)
+
+    /** Java-friendly manifest refresh callback. */
+    @JvmOverloads
+    fun refreshManifest(force: Boolean = true, callback: CypienCallback<ExperimentV2Manifest?>? = null) {
+        CypienSDK.sdkScope.launch {
+            val manifest = CypienSDK.experimentV2Manager?.refreshManifest(force)
+            callback?.onResult(manifest)
+        }
+    }
+
+    /** Tracks a canonical `cypien_experiment_exposed` event, deduplicated per session. */
+    @JvmOverloads
+    fun trackExposure(
+        experimentKey: String,
+        surface: String = "mobile_app",
+        placementKey: String? = null,
+        bindingUid: String? = null,
+        moduleType: String? = null
+    ) {
+        CypienSDK.experimentV2Manager?.trackExposure(
+            experimentKey = experimentKey,
+            surface = surface,
+            placementKey = placementKey,
+            bindingUid = bindingUid,
+            moduleType = moduleType
+        )
+    }
+
+    /** Tracks a canonical `cypien_experiment_exposed` event for a resolved assignment. */
+    @JvmOverloads
+    fun trackExposure(
+        assignment: ExperimentV2ArmAssignment,
+        surface: String = "mobile_app",
+        placementKey: String? = null,
+        bindingUid: String? = null,
+        moduleType: String? = null
+    ) {
+        CypienSDK.experimentV2Manager?.trackExposure(
+            assignment = assignment,
+            surface = surface,
+            placementKey = placementKey,
+            bindingUid = bindingUid,
+            moduleType = moduleType
+        )
+    }
+
+    /** Active global QA preview override (`"control"`, `"variant"`, or arm key), if any. */
+    val activePreviewOverride: String?
+        get() = CypienSDK.experimentV2Manager?.activePreviewOverride
+
+    /** Manually sets a QA preview override (`"control"`, `"variant"`, arm key, or null/"off" to clear). */
+    fun setPreviewOverride(armOverride: String?) {
+        CypienSDK.experimentV2Manager?.setPreviewOverride(armOverride)
+    }
+
+    /** Clears all QA preview overrides. */
+    fun clearPreviewOverride() {
+        CypienSDK.experimentV2Manager?.clearPreviewOverride()
+    }
+}
+
+// MARK: - Recommendations API
+
+/**
+ * Convenience wrapper for native JSON Recommendations and local `RECENTLY_VIEWED` tracking.
+ * Accessible from Kotlin as `CypienSDK.recommendations` and from Java as `Cypien.recommendations()`.
+ */
+object CypienRecommendationsAPI {
+
+    /** Kotlin coroutine API: fetches JSON recommendation cards from `GET /sdk/v1/recommendations/:slotKey`. */
+    suspend fun fetch(
+        slotKey: String,
+        sku: String? = null,
+        limit: Int? = null
+    ): CypienRecommendationResult =
+        CypienSDK.recommendationManager?.fetch(slotKey, sku, limit)
+            ?: CypienRecommendationResult(slotKey)
+
+    /** Java-friendly callback API for `fetch(slotKey, sku, limit, callback)`. */
+    @JvmOverloads
+    fun fetch(
+        slotKey: String,
+        sku: String? = null,
+        limit: Int? = null,
+        callback: CypienCallback<CypienRecommendationResult>
+    ) {
+        CypienSDK.sdkScope.launch {
+            val result = CypienSDK.recommendationManager?.fetch(slotKey, sku, limit)
+                ?: CypienRecommendationResult(slotKey)
+            callback.onResult(result)
+        }
+    }
+
+    /** Records a viewed product SKU into the local `RECENTLY_VIEWED` store (max 50, 30-day TTL). */
+    fun recordViewedProduct(sku: String) {
+        CypienSDK.recommendationManager?.recordViewedProduct(sku)
+    }
+
+    /** Returns active locally tracked recently viewed SKUs, newest first. */
+    @JvmOverloads
+    fun getRecentlyViewedSkus(limit: Int = RecommendationManager.MAX_RECENTLY_VIEWED_COUNT): List<String> =
+        CypienSDK.recommendationManager?.getRecentlyViewedSkus(limit) ?: emptyList()
+
+    /** Kotlin coroutine API: hydrates recently viewed SKUs via `GET /script/products/v1/cards`. */
+    suspend fun fetchRecentlyViewed(limit: Int = 10): List<CypienProductCard> =
+        CypienSDK.recommendationManager?.fetchRecentlyViewed(limit) ?: emptyList()
+
+    /** Java-friendly callback API for `fetchRecentlyViewed`. */
+    @JvmOverloads
+    fun fetchRecentlyViewed(limit: Int = 10, callback: CypienCallback<List<CypienProductCard>>) {
+        CypienSDK.sdkScope.launch {
+            val cards = CypienSDK.recommendationManager?.fetchRecentlyViewed(limit) ?: emptyList()
+            callback.onResult(cards)
+        }
+    }
+
+    /** Emits `cypien_recommendation_impression`. */
+    @JvmOverloads
+    fun trackImpression(
+        slotKey: String,
+        cards: List<CypienProductCard>,
+        strategy: String? = null,
+        listingUid: String? = null
+    ) {
+        CypienSDK.recommendationManager?.trackImpression(slotKey, cards, strategy, listingUid)
+    }
+
+    /** Emits `cypien_recommendation_click`. */
+    @JvmOverloads
+    fun trackClick(
+        slotKey: String,
+        card: CypienProductCard,
+        rank: Int? = null,
+        strategy: String? = null,
+        listingUid: String? = null
+    ) {
+        CypienSDK.recommendationManager?.trackClick(slotKey, card, rank, strategy, listingUid)
+    }
 }

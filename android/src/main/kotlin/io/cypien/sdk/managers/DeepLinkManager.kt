@@ -18,6 +18,7 @@ internal object DeepLinkManager {
         val params = extractUTM(uri)
         applySessionSourceHint(params)
         storeUTM(params)
+        CypienSDK.experimentV2Manager?.applyDeepLinkOverride(uri)
         checkOverrideRules(uri, trackScreen)
     }
 

@@ -317,6 +317,55 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
         CypienSDK.abTest.evaluate(screenName, sku)
     }
 
+    // MARK: - Experiment V2 (Phase 2)
+
+    @ReactMethod
+    fun getExperimentArm(experimentKey: String, promise: Promise) {
+        CypienSDK.experiments.getArm(experimentKey) { assignment ->
+            if (assignment == null) {
+                promise.resolve(null)
+            } else {
+                promise.resolve(Arguments.makeNativeMap(assignment.toMap()))
+            }
+        }
+    }
+
+    @ReactMethod
+    fun trackExperimentExposure(experimentKey: String, surface: String, placementKey: String?) {
+        CypienSDK.experiments.trackExposure(experimentKey, surface, placementKey)
+    }
+
+    // MARK: - Recommendations (Phase 2)
+
+    @ReactMethod
+    fun fetchRecommendations(slotKey: String, sku: String?, limit: Double?, promise: Promise) {
+        CypienSDK.recommendations.fetch(slotKey, sku, limit?.toInt()) { result ->
+            promise.resolve(Arguments.makeNativeMap(result.toMap()))
+        }
+    }
+
+    @ReactMethod
+    fun fetchRecentlyViewed(limit: Double, promise: Promise) {
+        CypienSDK.recommendations.fetchRecentlyViewed(limit.toInt()) { cards ->
+            promise.resolve(Arguments.makeNativeArray(cards.map { it.toMap() }))
+        }
+    }
+
+    @ReactMethod
+    fun trackRecommendationImpression(slotKey: String, cards: ReadableArray, strategy: String?, listingUid: String?) {
+        val parsed = cards.toArrayList().mapNotNull { entry ->
+            @Suppress("UNCHECKED_CAST")
+            (entry as? Map<String, Any?>)?.let { io.cypien.sdk.recommendations.CypienProductCard.fromMap(it) }
+        }
+        CypienSDK.recommendations.trackImpression(slotKey, parsed, strategy, listingUid)
+    }
+
+    @ReactMethod
+    fun trackRecommendationClick(slotKey: String, card: ReadableMap, rank: Double?, strategy: String?, listingUid: String?) {
+        val parsed = io.cypien.sdk.recommendations.CypienProductCard.fromMap(card.toHashMap()) ?: return
+        CypienSDK.recommendations.trackClick(slotKey, parsed, rank?.toInt(), strategy, listingUid)
+    }
+
     // MARK: - Content result conversion
 
     private fun contentResultToMap(result: io.cypien.sdk.content.CypienContentResult): WritableMap {
