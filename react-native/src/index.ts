@@ -19,6 +19,9 @@ import type {
   CypienProductCard,
   CypienRecommendationResult,
   FetchRecommendationsOptions,
+  CypienInAppPresentation,
+  CypienInAppMessage,
+  ShowInAppPreviewOptions,
 } from './types';
 
 export * from './types';
@@ -543,6 +546,56 @@ export function useCypienWebViewProps(
   return { injectedJavaScriptBeforeContentLoaded, onMessage };
 }
 
+// ── GenUI In-App & Zero-Upload Studio (Phase 3) ────────────────────────────
+
+export const inApp = {
+  /** Present a GenUI HTML preview immediately (bypassing frequency caps). */
+  showPreview(
+    htmlOrOptions: string | ShowInAppPreviewOptions,
+    presentation: CypienInAppPresentation = 'popup',
+    layerUid = 'studio_preview',
+    name = 'Studio Preview'
+  ): void {
+    if (typeof htmlOrOptions === 'string') {
+      CypienSDKNative.showInAppPreview(htmlOrOptions, presentation, layerUid, name);
+    } else {
+      CypienSDKNative.showInAppPreview(
+        htmlOrOptions.html,
+        htmlOrOptions.presentation ?? 'popup',
+        htmlOrOptions.layerUid ?? 'studio_preview',
+        htmlOrOptions.name ?? 'Studio Preview'
+      );
+    }
+  },
+
+  /** Refresh the GenUI in-app manifest from `GET /sdk/v1/in-app/manifest`. */
+  refreshManifest(): Promise<void> {
+    return CypienSDKNative.refreshInAppManifest() as Promise<void>;
+  },
+
+  /** Dismiss any currently visible GenUI in-app overlay. */
+  dismiss(): void {
+    CypienSDKNative.dismissInApp();
+  },
+};
+
+export const studio = {
+  /** Pair with a Zero-Upload Studio session token and start live preview polling. */
+  pair(token: string): void {
+    CypienSDKNative.studioPair(token);
+  },
+
+  /** Unpair the active Studio session and stop polling. */
+  unpair(): void {
+    CypienSDKNative.studioUnpair();
+  },
+
+  /** Capture a privacy-safe JPEG snapshot of the current screen and upload to Studio. */
+  snapCurrentScreen(screenName?: string): void {
+    CypienSDKNative.studioSnapCurrentScreen(screenName ?? null);
+  },
+};
+
 // ── Namespace export ───────────────────────────────────────────────────────
 
 export const Cypien = {
@@ -578,6 +631,8 @@ export const Cypien = {
   abTest,
   experiments,
   recommendations,
+  inApp,
+  studio,
 };
 
 // ── Platform info ──────────────────────────────────────────────────────────

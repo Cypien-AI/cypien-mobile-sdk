@@ -317,4 +317,34 @@ RCT_EXPORT_METHOD(trackRecommendationClick:(NSString *)slotKey
     [CypienRNBridge trackRecommendationClick:slotKey card:card rank:rank strategy:strategy listingUid:listingUid];
 }
 
+// MARK: - GenUI In-App & Zero-Upload Studio (Phase 3)
+
+RCT_EXPORT_METHOD(showInAppPreview:(NSString *)html
+                  presentation:(NSString * _Nullable)presentation
+                  layerUid:(NSString * _Nullable)layerUid
+                  name:(NSString * _Nullable)name) {
+    [CypienRNBridge showInAppPreview:html presentation:presentation layerUid:layerUid name:name];
+}
+
+RCT_EXPORT_METHOD(refreshInAppManifest:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject) {
+    [CypienRNBridge refreshInAppManifest:resolve rejecter:reject];
+}
+
+RCT_EXPORT_METHOD(dismissInApp) {
+    [CypienRNBridge dismissInApp];
+}
+
+RCT_EXPORT_METHOD(studioPair:(NSString *)token) {
+    [CypienRNBridge studioPair:token];
+}
+
+RCT_EXPORT_METHOD(studioUnpair) {
+    [CypienRNBridge studioUnpair];
+}
+
+RCT_EXPORT_METHOD(studioSnapCurrentScreen:(NSString * _Nullable)screenName) {
+    [CypienRNBridge studioSnapCurrentScreen:screenName];
+}
+
 @end

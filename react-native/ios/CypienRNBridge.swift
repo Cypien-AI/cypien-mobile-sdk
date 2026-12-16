@@ -323,6 +323,45 @@ import React       // RCTEventEmitter
         )
     }
 
+    // MARK: - GenUI In-App & Zero-Upload Studio (Phase 3)
+
+    @objc public static func showInAppPreview(_ html: String,
+                                              presentation: String?,
+                                              layerUid: String?,
+                                              name: String?) {
+        let mode = presentation.flatMap(CypienInAppPresentation.init(rawString:)) ?? .popup
+        Cypien.shared.inApp.showPreview(
+            html: html,
+            presentation: mode,
+            layerUid: layerUid ?? "studio_preview",
+            name: name ?? "Studio Preview"
+        )
+    }
+
+    @objc public static func refreshInAppManifest(_ resolve: @escaping RCTPromiseResolveBlock,
+                                                  rejecter reject: @escaping RCTPromiseRejectBlock) {
+        Task {
+            _ = await Cypien.shared.inApp.refreshManifest()
+            resolve(nil)
+        }
+    }
+
+    @objc public static func dismissInApp() {
+        Cypien.shared.inApp.dismiss()
+    }
+
+    @objc public static func studioPair(_ token: String) {
+        Cypien.shared.studio.pair(sessionToken: token)
+    }
+
+    @objc public static func studioUnpair() {
+        Cypien.shared.studio.unpair()
+    }
+
+    @objc public static func studioSnapCurrentScreen(_ screenName: String?) {
+        Cypien.shared.studio.snapCurrentScreen(screenName: screenName)
+    }
+
     // MARK: - Event Listeners (Phase 2-4)
 
     @objc public static func wireEventListeners(emitter: RCTEventEmitter) {

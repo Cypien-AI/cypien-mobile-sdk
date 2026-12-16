@@ -276,3 +276,30 @@ export interface FetchRecommendationsOptions {
   sku?: string;
   limit?: number;
 }
+
+// ── GenUI In-App & Zero-Upload Studio (Phase 3) ───────────────────────────
+
+export type CypienInAppPresentation =
+  | 'popup'
+  | 'bottom_sheet'
+  | 'banner'
+  | 'toast'
+  | 'inline_slot';
+
+export interface CypienInAppMessage {
+  layerUid: string;
+  name: string;
+  presentation: CypienInAppPresentation;
+  html: string;
+  slotKey?: string;
+  screenPattern?: string;
+  maxShowCount?: number;
+  cooldownHours?: number;
+}
+
+export interface ShowInAppPreviewOptions {
+  html: string;
+  presentation?: CypienInAppPresentation;
+  layerUid?: string;
+  name?: string;
+}

@@ -37,6 +37,8 @@ public final class Cypien {
     internal var abTestManager: ABTestManager?
     internal var experimentV2Manager: ExperimentV2Manager?
     internal var recommendationManager: RecommendationManager?
+    internal var inAppPresenter: CypienInAppPresenter?
+    internal var studioPairing: CypienStudioPairing?
     internal var dynamicContentManager: DynamicContentManager?
     internal var triggerManager: TriggerManager?
     internal var runtimeCoordinator: RuntimeCoordinator?
@@ -171,6 +173,19 @@ public final class Cypien {
                 conversionMgr?.track(event: event, parameters: params, deduplicate: false)
             }
         )
+        let inAppMgr    = CypienInAppPresenter(
+            config: resolvedConfig,
+            eventEmitter: { [weak self] event, params in
+                self?.track(event: event, parameters: params)
+            }
+        )
+        let studioMgr   = CypienStudioPairing(
+            config: resolvedConfig,
+            presenter: inAppMgr,
+            logHandler: { [weak self] message in
+                self?.log(message)
+            }
+        )
         let dynContentMgr = DynamicContentManager()
         let triggerMgr    = TriggerManager()
 
@@ -184,6 +199,8 @@ public final class Cypien {
         self.abTestManager = abTestMgr
         self.experimentV2Manager = expV2Mgr
         self.recommendationManager = recoMgr
+        self.inAppPresenter = inAppMgr
+        self.studioPairing = studioMgr
         self.dynamicContentManager = dynContentMgr
         self.triggerManager = triggerMgr
         self.emitter = emitter
@@ -236,6 +253,11 @@ public final class Cypien {
         Task.detached(priority: .utility) { [weak expV2Mgr] in
             _ = await expV2Mgr?.refreshManifest()
         }
+
+        // ── Background GenUI In-App manifest prefetch ──────────────────────────
+        Task.detached(priority: .utility) { [weak inAppMgr] in
+            _ = await inAppMgr?.refreshManifest()
+        }
     }
 
     // MARK: - Screen Tracking
@@ -251,6 +273,8 @@ public final class Cypien {
         title: String? = nil,
         params: [String: Any]? = nil
     ) {
+        studioPairing?.onScreenTracked(screenName)
+        inAppPresenter?.evaluateForScreen(screenName)
         guard checkTracking() else { return }
         screenManager?.trackScreen(screenName, title: title, params: params)
     }
@@ -262,6 +286,8 @@ public final class Cypien {
         title: String? = nil,
         params: [String: Any]? = nil
     ) {
+        studioPairing?.onScreenTracked(screenName)
+        inAppPresenter?.evaluateForScreen(screenName)
         guard checkTracking() else { return }
         var merged = params ?? [:]
         merged["page_location"] = path
@@ -427,6 +453,18 @@ public final class Cypien {
         return CypienRecommendationsAPI(sdk: self)
     }
 
+    /// GenUI In-App Messaging API (`popup`, `bottomSheet`, `banner`, `toast`, `inlineSlot`).
+    /// Access via `Cypien.shared.inApp`.
+    public var inApp: CypienInAppAPI {
+        return CypienInAppAPI(sdk: self)
+    }
+
+    /// Zero-Upload Studio Pair & Snap API (`cypien-studio?session=<token>`).
+    /// Access via `Cypien.shared.studio`.
+    public var studio: CypienStudioAPI {
+        return CypienStudioAPI(sdk: self)
+    }
+
     // MARK: - Dynamic Content
 
     /// Dynamic content API — condition-based show/hide/replace.
@@ -544,6 +582,8 @@ public final class Cypien {
         abTestManager?.reset()
         experimentV2Manager?.reset()
         recommendationManager?.reset()
+        inAppPresenter?.reset()
+        studioPairing?.unpair()
         dynamicContentManager?.reset()
         triggerManager?.reset()
         ErrorTracker.shared.clearPendingCrash()
@@ -577,6 +617,8 @@ public final class Cypien {
         }
         // Always apply Experiment V2 QA preview override (`cypien_ab_test_arm`) immediately
         experimentV2Manager?.applyDeepLinkOverride(url: url)
+        // Always handle Zero-Upload Studio pairing (`cypien-studio?session=<token>`) immediately
+        studioPairing?.handleDeepLink(url)
         // Always call handle immediately so UTM params are stored even without overrides
         DeepLinkManager.shared.handle(url: url)
     }
@@ -1215,5 +1257,88 @@ public struct CypienRecommendationsAPI {
             strategy: strategy,
             listingUid: listingUid
         )
+    }
+}
+
+// MARK: - GenUI In-App API
+
+/// Convenience wrapper for GenUI In-App presentation and manifest management.
+/// Access via `Cypien.shared.inApp`.
+public struct CypienInAppAPI {
+
+    internal weak var sdk: Cypien?
+
+    internal init(sdk: Cypien) { self.sdk = sdk }
+
+    /// Fetches `GET /sdk/v1/in-app/manifest` and updates cached messages.
+    @discardableResult
+    public func refreshManifest() async -> [CypienInAppMessage] {
+        await sdk?.inAppPresenter?.refreshManifest() ?? []
+    }
+
+    /// Returns currently cached manifest messages.
+    public func cachedMessages() -> [CypienInAppMessage] {
+        sdk?.inAppPresenter?.cachedMessagesSnapshot() ?? []
+    }
+
+    /// Presents a `CypienInAppMessage` using its configured presentation mode.
+    public func present(_ message: CypienInAppMessage, ignoreFrequencyCap: Bool = false) {
+        sdk?.inAppPresenter?.present(message, ignoreFrequencyCap: ignoreFrequencyCap)
+    }
+
+    /// Convenience helper to present an HTML preview immediately (bypassing frequency caps).
+    public func showPreview(
+        html: String,
+        presentation: CypienInAppPresentation = .popup,
+        layerUid: String = "studio_preview",
+        name: String = "Studio Preview"
+    ) {
+        sdk?.inAppPresenter?.presentPreview(
+            html: html,
+            presentation: presentation,
+            layerUid: layerUid,
+            name: name
+        )
+    }
+
+    /// Dismisses any currently visible in-app overlay.
+    public func dismiss() {
+        sdk?.inAppPresenter?.dismiss(emitCloseEvent: false)
+    }
+}
+
+// MARK: - Zero-Upload Studio Pair & Snap API
+
+/// Convenience wrapper for Zero-Upload Studio pairing and live screen snapshots.
+/// Access via `Cypien.shared.studio`.
+public struct CypienStudioAPI {
+
+    internal weak var sdk: Cypien?
+
+    internal init(sdk: Cypien) { self.sdk = sdk }
+
+    /// Whether the SDK is currently paired with a Studio session.
+    public var isPaired: Bool {
+        sdk?.studioPairing?.isPaired ?? false
+    }
+
+    /// Active Studio session token, if paired.
+    public var sessionToken: String? {
+        sdk?.studioPairing?.sessionToken
+    }
+
+    /// Pairs the SDK with a Studio session token and starts 2.5s preview polling.
+    public func pair(sessionToken: String) {
+        sdk?.studioPairing?.pair(sessionToken: sessionToken)
+    }
+
+    /// Unpairs the active Studio session and stops polling.
+    public func unpair() {
+        sdk?.studioPairing?.unpair()
+    }
+
+    /// Captures a privacy-safe JPEG snapshot of the current key window and POSTs to `/sdk/v1/studio/snap`.
+    public func snapCurrentScreen(screenName: String? = nil) {
+        sdk?.studioPairing?.snapCurrentScreen(screenName: screenName)
     }
 }

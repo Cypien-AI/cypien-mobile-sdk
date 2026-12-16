@@ -74,6 +74,34 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
         // MARK: WebView Bridge
         case "getWebViewBridgeContext":       result(CypienWebViewBridge.bridgePayload())
 
+        // MARK: GenUI In-App & Zero-Upload Studio
+        case "showInAppPreview":
+            let html = args["html"] as? String ?? ""
+            let mode = (args["presentation"] as? String).flatMap(CypienInAppPresentation.init(rawString:)) ?? .popup
+            let layerUid = args["layerUid"] as? String ?? "studio_preview"
+            let name = args["name"] as? String ?? "Studio Preview"
+            Cypien.shared.inApp.showPreview(html: html, presentation: mode, layerUid: layerUid, name: name)
+            result(nil)
+        case "refreshInAppManifest":
+            Task {
+                _ = await Cypien.shared.inApp.refreshManifest()
+                DispatchQueue.main.async { result(nil) }
+            }
+        case "dismissInApp":
+            Cypien.shared.inApp.dismiss()
+            result(nil)
+        case "studioPair":
+            if let token = args["token"] as? String {
+                Cypien.shared.studio.pair(sessionToken: token)
+            }
+            result(nil)
+        case "studioUnpair":
+            Cypien.shared.studio.unpair()
+            result(nil)
+        case "studioSnapCurrentScreen":
+            Cypien.shared.studio.snapCurrentScreen(screenName: args["screenName"] as? String)
+            result(nil)
+
         default:
             result(FlutterMethodNotImplemented)
         }
