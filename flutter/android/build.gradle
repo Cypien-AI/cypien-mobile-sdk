@@ -2,12 +2,12 @@ apply plugin: 'com.android.library'
 apply plugin: 'kotlin-android'
 
 android {
-    compileSdkVersion 34
+    compileSdkVersion 35
     namespace 'io.cypien.flutter'
 
     defaultConfig {
         minSdkVersion 21
-        targetSdkVersion 34
+        targetSdkVersion 35
     }
 
     compileOptions {
@@ -25,6 +25,12 @@ repositories {
 
 dependencies {
     // The host's Flutter Gradle plugin supplies the matching embedding.
-    // Cypien native Android SDK (local project)
-    implementation project(':cypien-sdk-android')
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3"
+
+    // Cypien native Android SDK v2 (prefers local monorepo project when present)
+    if (findProject(':cypien-sdk-android') != null) {
+        implementation project(':cypien-sdk-android')
+    } else {
+        implementation 'ai.cypien:cypien-sdk:2.0.0'
+    }
 }

@@ -1,222 +1,482 @@
 package io.cypien.flutter
 
+import android.app.Application
 import android.net.Uri
+import io.cypien.sdk.core.CypienBridgeCodec
+import io.cypien.sdk.core.CypienSDK
+import io.cypien.sdk.recommendations.CypienProductCard
+import io.cypien.sdk.recommendations.CypienRecommendationResult
+import io.cypien.sdk.webview.CypienWebViewBridge
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
-import io.cypien.sdk.core.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /**
- * Flutter plugin — routes MethodChannel calls to the native Cypien Android SDK.
- * Channel name mirrors iOS: "io.cypien.sdk/methods".
+ * Flutter MethodChannel plugin dispatching calls to the native Cypien Android SDK v2.
  */
 class CypienSDKPlugin : FlutterPlugin, MethodCallHandler {
 
-    private lateinit var channel: MethodChannel
-    private var appContext: android.app.Application? = null
-
-    // MARK: - FlutterPlugin
+    private var channel: MethodChannel? = null
+    private var application: Application? = null
+    private var pluginScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        appContext = binding.applicationContext as? android.app.Application
-        channel = MethodChannel(binding.binaryMessenger, "io.cypien.sdk/methods")
-        channel.setMethodCallHandler(this)
-    }
-
-    override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        channel.setMethodCallHandler(null)
-    }
-
-    // MARK: - MethodCallHandler
-
-    @Suppress("UNCHECKED_CAST")
-    override fun onMethodCall(call: MethodCall, result: Result) {
-        val args = call.arguments as? Map<String, Any?> ?: emptyMap()
-
-        when (call.method) {
-            // Core
-            "initialize"         -> onInitialize(args, result)
-            "trackScreen"        -> onTrackScreen(args, result)
-            "track"              -> onTrack(args, result)
-            "setUserId"          -> { CypienSDK.setUserId(args["userId"] as? String ?: ""); result.success(null) }
-            "setUserProperties"  -> onSetUserProperties(args, result)
-            "resetUser"          -> { CypienSDK.resetUser(); result.success(null) }
-            "forceNewSession"    -> { CypienSDK.startNewSession(); result.success(null) }
-            "trackSearch"        -> onTrackSearch(args, result)
-            "handleDeepLink"     -> onHandleDeepLink(args, result)
-            // GDPR
-            "optOut"             -> { CypienSDK.optOut(); result.success(null) }
-            "optIn"              -> { CypienSDK.optIn(); result.success(null) }
-            "deleteUserData"     -> { CypienSDK.deleteUserData(); result.success(null) }
-            // Form
-            "trackFormStart"     -> onTrackFormStart(args, result)
-            "trackFormSubmit"    -> onTrackFormSubmit(args, result)
-            // Commerce
-            "trackViewItem"        -> onTrackViewItem(args, result)
-            "trackViewItemList"    -> onTrackViewItemList(args, result)
-            "trackSelectItem"      -> onTrackSelectItem(args, result)
-            "trackAddToCart"       -> onTrackAddToCart(args, result)
-            "trackRemoveFromCart"  -> onTrackRemoveFromCart(args, result)
-            "trackViewCart"        -> onTrackViewCart(args, result)
-            "trackBeginCheckout"   -> onTrackBeginCheckout(args, result)
-            "trackPurchase"        -> onTrackPurchase(args, result)
-            "trackAddPaymentInfo"  -> onTrackAddPaymentInfo(args, result)
-            "trackAddShippingInfo" -> onTrackAddShippingInfo(args, result)
-            else                 -> result.notImplemented()
+        application = binding.applicationContext as? Application
+        pluginScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        channel = MethodChannel(binding.binaryMessenger, "io.cypien.sdk/methods").also {
+            it.setMethodCallHandler(this)
         }
     }
 
-    // MARK: - Core handlers
+    override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        channel?.setMethodCallHandler(null)
+        channel = null
+        application = null
+        pluginScope.cancel()
+    }
 
     @Suppress("UNCHECKED_CAST")
+    override fun onMethodCall(call: MethodCall, result: Result) {
+        val args = (call.arguments as? Map<String, Any?>) ?: emptyMap()
+        when (call.method) {
+            // Core
+            "initialize"                     -> onInitialize(args, result)
+            "trackScreen"                    -> onTrackScreen(args, result)
+            "track"                          -> onTrack(args, result)
+            "setUserId"                      -> onSetUserId(args, result)
+            "setUserProperties"              -> onSetUserProperties(args, result)
+            "resetUser"                      -> { CypienSDK.resetUser(); result.success(null) }
+            "forceNewSession"                -> { CypienSDK.startNewSession(); result.success(null) }
+            "trackSearch"                    -> onTrackSearch(args, result)
+            "handleDeepLink"                 -> onHandleDeepLink(args, result)
+
+            // Consent & GDPR
+            "setTrackingConsent"             -> onSetTrackingConsent(args, result)
+            "setLocationConsent"             -> onSetLocationConsent(args, result)
+            "optOut"                         -> { CypienSDK.optOut(); result.success(null) }
+            "optIn"                          -> { CypienSDK.optIn(); result.success(null) }
+            "deleteUserData"                 -> { CypienSDK.deleteUserData(); result.success(null) }
+
+            // Form
+            "trackFormStart"                 -> onTrackFormStart(args, result)
+            "trackFormSubmit"                -> onTrackFormSubmit(args, result)
+
+            // Commerce
+            "trackViewItem"                  -> onTrackViewItem(args, result)
+            "trackViewItemList"              -> onTrackViewItemList(args, result)
+            "trackSelectItem"                -> onTrackSelectItem(args, result)
+            "trackAddToCart"                 -> onTrackAddToCart(args, result)
+            "trackRemoveFromCart"            -> onTrackRemoveFromCart(args, result)
+            "trackViewCart"                  -> onTrackViewCart(args, result)
+            "trackBeginCheckout"             -> onTrackBeginCheckout(args, result)
+            "trackPurchase"                  -> onTrackPurchase(args, result)
+            "trackAddPaymentInfo"            -> onTrackAddPaymentInfo(args, result)
+            "trackAddShippingInfo"           -> onTrackAddShippingInfo(args, result)
+
+            // Experiment V2
+            "getExperimentArm"               -> onGetExperimentArm(args, result)
+            "getCachedExperimentArm"         -> onGetCachedExperimentArm(args, result)
+            "refreshExperimentsManifest"     -> onRefreshExperimentsManifest(args, result)
+            "trackExperimentExposure"        -> onTrackExperimentExposure(args, result)
+            "setExperimentPreviewOverride"   -> onSetExperimentPreviewOverride(args, result)
+            "clearExperimentPreviewOverride" -> {
+                CypienSDK.experiments.clearPreviewOverride()
+                result.success(null)
+            }
+
+            // JSON Recommendations
+            "fetchRecommendations"           -> onFetchRecommendations(args, result)
+            "fetchRecentlyViewed"            -> onFetchRecentlyViewed(args, result)
+            "recordViewedProduct"            -> onRecordViewedProduct(args, result)
+            "trackRecommendationImpression"  -> onTrackRecommendationImpression(args, result)
+            "trackRecommendationClick"       -> onTrackRecommendationClick(args, result)
+
+            // WebView Bridge
+            "getWebViewBridgeContext"        -> onGetWebViewBridgeContext(result)
+
+            else -> result.notImplemented()
+        }
+    }
+
+    // ── Core handlers ──────────────────────────────────────────────────────
+
     private fun onInitialize(args: Map<String, Any?>, result: Result) {
+        val app = application
+        if (app == null) {
+            result.error("NO_APPLICATION", "Application context is not attached", null)
+            return
+        }
         val config = CypienBridgeCodec.config(args)
-            ?: return result.error("INVALID", "Missing required config fields", null)
-        appContext?.let { CypienSDK.initialize(it, config) }
+        if (config == null) {
+            result.error("INVALID_ARGS", "Missing required config fields", null)
+            return
+        }
+        CypienSDK.initialize(app, config)
         result.success(null)
     }
 
-    @Suppress("UNCHECKED_CAST")
+    private fun onSetTrackingConsent(args: Map<String, Any?>, result: Result) {
+        val granted = args["granted"] as? Boolean
+        if (granted == null) {
+            result.error("INVALID_ARGS", "Missing boolean 'granted'", null)
+            return
+        }
+        CypienSDK.setTrackingConsent(granted)
+        result.success(null)
+    }
+
+    private fun onSetLocationConsent(args: Map<String, Any?>, result: Result) {
+        val granted = args["granted"] as? Boolean
+        if (granted == null) {
+            result.error("INVALID_ARGS", "Missing boolean 'granted'", null)
+            return
+        }
+        CypienSDK.setLocationConsent(granted)
+        result.success(null)
+    }
+
     private fun onTrackScreen(args: Map<String, Any?>, result: Result) {
-        val name = args["screenName"] as? String ?: return result.success(null)
-        CypienSDK.trackScreen(name, args["title"] as? String,
-                              args["params"] as? Map<String, Any>)
+        val name = args["screenName"] as? String ?: run { result.success(null); return }
+        val title = args["title"] as? String
+        val path = args["path"] as? String
+        val params = nonNullMap(args["params"])
+        if (!path.isNullOrEmpty()) {
+            CypienSDK.trackScreenWithPath(name, path, title, params)
+        } else {
+            CypienSDK.trackScreen(name, title, params)
+        }
         result.success(null)
     }
 
-    @Suppress("UNCHECKED_CAST")
     private fun onTrack(args: Map<String, Any?>, result: Result) {
-        val event = args["event"] as? String ?: return result.success(null)
-        CypienSDK.track(event, args["params"] as? Map<String, Any>)
+        val event = args["event"] as? String ?: run { result.success(null); return }
+        CypienSDK.track(event, nonNullMap(args["params"]))
         result.success(null)
     }
 
-    @Suppress("UNCHECKED_CAST")
+    private fun onSetUserId(args: Map<String, Any?>, result: Result) {
+        (args["userId"] as? String)?.let { CypienSDK.setUserId(it) }
+        result.success(null)
+    }
+
     private fun onSetUserProperties(args: Map<String, Any?>, result: Result) {
-        val props = args["properties"] as? Map<String, Any> ?: return result.success(null)
-        CypienSDK.setUserProperties(props)
+        nonNullMap(args["properties"])?.let { CypienSDK.setUserProperties(it) }
         result.success(null)
     }
 
-    @Suppress("UNCHECKED_CAST")
     private fun onTrackSearch(args: Map<String, Any?>, result: Result) {
-        val query = args["query"] as? String ?: return result.success(null)
-        CypienSDK.trackSearch(query, args["params"] as? Map<String, Any>)
+        val query = args["query"] as? String ?: run { result.success(null); return }
+        CypienSDK.trackSearch(query, nonNullMap(args["params"]))
         result.success(null)
     }
 
     private fun onHandleDeepLink(args: Map<String, Any?>, result: Result) {
-        val url = args["url"] as? String ?: return result.success(null)
-        CypienSDK.handleDeepLink(Uri.parse(url))
+        (args["url"] as? String)?.takeIf { it.isNotEmpty() }?.let {
+            CypienSDK.handleDeepLink(Uri.parse(it))
+        }
         result.success(null)
     }
 
-    // MARK: - Form handlers
+    // ── Form handlers ──────────────────────────────────────────────────────
 
     private fun onTrackFormStart(args: Map<String, Any?>, result: Result) {
-        val formId = args["formId"] as? String ?: return result.success(null)
+        val formId = args["formId"] as? String ?: run { result.success(null); return }
         CypienSDK.trackFormStart(formId, args["formName"] as? String)
         result.success(null)
     }
 
-    @Suppress("UNCHECKED_CAST")
     private fun onTrackFormSubmit(args: Map<String, Any?>, result: Result) {
-        val formId = args["formId"] as? String ?: return result.success(null)
-        val fields = (args["fields"] as? Map<String, Any?>)?.mapValues { it.value?.toString() ?: "" }
+        val formId = args["formId"] as? String ?: run { result.success(null); return }
+        val rawFields = args["fields"] as? Map<*, *>
+        val fields = rawFields?.entries
+            ?.mapNotNull { (k, v) -> if (k is String && v is String) k to v else null }
+            ?.toMap()
         CypienSDK.trackFormSubmit(formId, args["formName"] as? String, fields)
         result.success(null)
     }
 
-    // MARK: - Commerce handlers
+    // ── Commerce handlers ──────────────────────────────────────────────────
 
     @Suppress("UNCHECKED_CAST")
     private fun onTrackViewItem(args: Map<String, Any?>, result: Result) {
-        val itemMap  = args["item"] as? Map<String, Any?> ?: return result.success(null)
-        val currency = args["currency"] as? String ?: return result.success(null)
-        CypienSDK.commerce.viewItem(CypienBridgeCodec.item(itemMap), currency,
-                                    (args["value"] as? Number)?.toDouble(),
-                                    args["extraParams"] as? Map<String, Any>)
+        val itemMap = args["item"] as? Map<String, Any?> ?: run { result.success(null); return }
+        val currency = args["currency"] as? String ?: run { result.success(null); return }
+        CypienSDK.commerce.viewItem(
+            item = CypienBridgeCodec.item(itemMap),
+            currency = currency,
+            value = (args["value"] as? Number)?.toDouble(),
+            extraParams = nonNullMap(args["extraParams"])
+        )
         result.success(null)
     }
 
-    @Suppress("UNCHECKED_CAST")
     private fun onTrackViewItemList(args: Map<String, Any?>, result: Result) {
         val items = CypienBridgeCodec.items(args["items"])
-        CypienSDK.commerce.viewItemList(items, args["listName"] as? String, args["listId"] as? String)
+        CypienSDK.commerce.viewItemList(
+            items = items,
+            listName = args["listName"] as? String,
+            listId = args["listId"] as? String
+        )
         result.success(null)
     }
 
     @Suppress("UNCHECKED_CAST")
     private fun onTrackSelectItem(args: Map<String, Any?>, result: Result) {
-        val itemMap = args["item"] as? Map<String, Any?> ?: return result.success(null)
-        CypienSDK.commerce.selectItem(CypienBridgeCodec.item(itemMap), args["listName"] as? String)
+        val itemMap = args["item"] as? Map<String, Any?> ?: run { result.success(null); return }
+        CypienSDK.commerce.selectItem(
+            item = CypienBridgeCodec.item(itemMap),
+            listName = args["listName"] as? String
+        )
         result.success(null)
     }
 
     @Suppress("UNCHECKED_CAST")
     private fun onTrackAddToCart(args: Map<String, Any?>, result: Result) {
-        val itemMap  = args["item"] as? Map<String, Any?> ?: return result.success(null)
-        val currency = args["currency"] as? String ?: return result.success(null)
-        CypienSDK.commerce.addToCart(CypienBridgeCodec.item(itemMap), currency, (args["value"] as? Number)?.toDouble())
+        val itemMap = args["item"] as? Map<String, Any?> ?: run { result.success(null); return }
+        val currency = args["currency"] as? String ?: run { result.success(null); return }
+        CypienSDK.commerce.addToCart(
+            item = CypienBridgeCodec.item(itemMap),
+            currency = currency,
+            value = (args["value"] as? Number)?.toDouble()
+        )
         result.success(null)
     }
 
     @Suppress("UNCHECKED_CAST")
     private fun onTrackRemoveFromCart(args: Map<String, Any?>, result: Result) {
-        val itemMap  = args["item"] as? Map<String, Any?> ?: return result.success(null)
-        val currency = args["currency"] as? String ?: return result.success(null)
-        CypienSDK.commerce.removeFromCart(CypienBridgeCodec.item(itemMap), currency, (args["value"] as? Number)?.toDouble())
+        val itemMap = args["item"] as? Map<String, Any?> ?: run { result.success(null); return }
+        val currency = args["currency"] as? String ?: run { result.success(null); return }
+        CypienSDK.commerce.removeFromCart(
+            item = CypienBridgeCodec.item(itemMap),
+            currency = currency,
+            value = (args["value"] as? Number)?.toDouble()
+        )
         result.success(null)
     }
 
-    @Suppress("UNCHECKED_CAST")
     private fun onTrackViewCart(args: Map<String, Any?>, result: Result) {
-        val currency = args["currency"] as? String ?: return result.success(null)
-        CypienSDK.commerce.viewCart(CypienBridgeCodec.items(args["items"]), currency, (args["value"] as? Number)?.toDouble())
+        val currency = args["currency"] as? String ?: run { result.success(null); return }
+        val items = CypienBridgeCodec.items(args["items"])
+        CypienSDK.commerce.viewCart(
+            items = items,
+            currency = currency,
+            value = (args["value"] as? Number)?.toDouble()
+        )
         result.success(null)
     }
 
-    @Suppress("UNCHECKED_CAST")
     private fun onTrackBeginCheckout(args: Map<String, Any?>, result: Result) {
-        val currency = args["currency"] as? String ?: return result.success(null)
-        CypienSDK.commerce.beginCheckout(CypienBridgeCodec.items(args["items"]), currency,
-                                         (args["value"] as? Number)?.toDouble(),
-                                         args["coupon"] as? String)
+        val currency = args["currency"] as? String ?: run { result.success(null); return }
+        val items = CypienBridgeCodec.items(args["items"])
+        CypienSDK.commerce.beginCheckout(
+            items = items,
+            currency = currency,
+            value = (args["value"] as? Number)?.toDouble(),
+            coupon = args["coupon"] as? String
+        )
         result.success(null)
     }
 
-    @Suppress("UNCHECKED_CAST")
     private fun onTrackPurchase(args: Map<String, Any?>, result: Result) {
-        val txId     = args["transactionId"] as? String ?: return result.success(null)
-        val currency = args["currency"]      as? String ?: return result.success(null)
-        val value    = (args["value"] as? Number)?.toDouble() ?: return result.success(null)
+        val txId = args["transactionId"] as? String ?: run { result.success(null); return }
+        val currency = args["currency"] as? String ?: run { result.success(null); return }
+        val value = (args["value"] as? Number)?.toDouble() ?: run { result.success(null); return }
+        val items = CypienBridgeCodec.items(args["items"])
         CypienSDK.commerce.purchase(
-            txId, CypienBridgeCodec.items(args["items"]), currency, value,
-            (args["tax"]      as? Number)?.toDouble(),
-            (args["shipping"] as? Number)?.toDouble(),
-            args["coupon"]        as? String,
-            args["paymentMethod"] as? String)
+            transactionId = txId,
+            items = items,
+            currency = currency,
+            value = value,
+            tax = (args["tax"] as? Number)?.toDouble(),
+            shipping = (args["shipping"] as? Number)?.toDouble(),
+            coupon = args["coupon"] as? String,
+            paymentMethod = args["paymentMethod"] as? String
+        )
         result.success(null)
     }
 
-    @Suppress("UNCHECKED_CAST")
     private fun onTrackAddPaymentInfo(args: Map<String, Any?>, result: Result) {
-        val currency = args["currency"] as? String ?: return result.success(null)
-        CypienSDK.commerce.addPaymentInfo(CypienBridgeCodec.items(args["items"]), currency,
-                                          (args["value"] as? Number)?.toDouble(),
-                                          args["paymentType"] as? String)
+        val currency = args["currency"] as? String ?: run { result.success(null); return }
+        val items = CypienBridgeCodec.items(args["items"])
+        CypienSDK.commerce.addPaymentInfo(
+            items = items,
+            currency = currency,
+            value = (args["value"] as? Number)?.toDouble(),
+            paymentType = args["paymentType"] as? String
+        )
+        result.success(null)
+    }
+
+    private fun onTrackAddShippingInfo(args: Map<String, Any?>, result: Result) {
+        val currency = args["currency"] as? String ?: run { result.success(null); return }
+        val items = CypienBridgeCodec.items(args["items"])
+        CypienSDK.commerce.addShippingInfo(
+            items = items,
+            currency = currency,
+            value = (args["value"] as? Number)?.toDouble(),
+            shippingTier = args["shippingTier"] as? String
+        )
+        result.success(null)
+    }
+
+    // ── Experiment V2 handlers ─────────────────────────────────────────────
+
+    private fun onGetExperimentArm(args: Map<String, Any?>, result: Result) {
+        val key = args["experimentKey"] as? String
+        if (key.isNullOrEmpty()) {
+            result.success(null)
+            return
+        }
+        pluginScope.launch {
+            val assignment = CypienSDK.experiments.getArm(key)
+            result.success(assignment?.toMap())
+        }
+    }
+
+    private fun onGetCachedExperimentArm(args: Map<String, Any?>, result: Result) {
+        val key = args["experimentKey"] as? String
+        if (key.isNullOrEmpty()) {
+            result.success(null)
+            return
+        }
+        result.success(CypienSDK.experiments.cachedArm(key)?.toMap())
+    }
+
+    private fun onRefreshExperimentsManifest(args: Map<String, Any?>, result: Result) {
+        val force = args["force"] as? Boolean ?: true
+        pluginScope.launch {
+            CypienSDK.experiments.refreshManifest(force = force)
+            result.success(null)
+        }
+    }
+
+    private fun onTrackExperimentExposure(args: Map<String, Any?>, result: Result) {
+        val key = args["experimentKey"] as? String
+        if (key.isNullOrEmpty()) {
+            result.success(null)
+            return
+        }
+        val surface = args["surface"] as? String ?: "mobile_app"
+        CypienSDK.experiments.trackExposure(
+            experimentKey = key,
+            surface = surface,
+            placementKey = args["placementKey"] as? String,
+            bindingUid = args["bindingUid"] as? String,
+            moduleType = args["moduleType"] as? String
+        )
+        result.success(null)
+    }
+
+    private fun onSetExperimentPreviewOverride(args: Map<String, Any?>, result: Result) {
+        CypienSDK.experiments.setPreviewOverride(args["armOverride"] as? String)
+        result.success(null)
+    }
+
+    // ── JSON Recommendations handlers ──────────────────────────────────────
+
+    private fun onFetchRecommendations(args: Map<String, Any?>, result: Result) {
+        val slotKey = args["slotKey"] as? String
+        if (slotKey.isNullOrEmpty()) {
+            result.success(CypienRecommendationResult("").toMap())
+            return
+        }
+        val sku = args["sku"] as? String
+        val limit = (args["limit"] as? Number)?.toInt()
+        pluginScope.launch {
+            val reco = CypienSDK.recommendations.fetch(slotKey, sku, limit)
+            result.success(reco.toMap())
+        }
+    }
+
+    private fun onFetchRecentlyViewed(args: Map<String, Any?>, result: Result) {
+        val limit = (args["limit"] as? Number)?.toInt() ?: 10
+        pluginScope.launch {
+            val cards = CypienSDK.recommendations.fetchRecentlyViewed(limit)
+            result.success(cards.map { it.toMap() })
+        }
+    }
+
+    private fun onRecordViewedProduct(args: Map<String, Any?>, result: Result) {
+        val sku = args["sku"] as? String
+        if (!sku.isNullOrEmpty()) {
+            CypienSDK.recommendations.recordViewedProduct(sku)
+        }
         result.success(null)
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun onTrackAddShippingInfo(args: Map<String, Any?>, result: Result) {
-        val currency = args["currency"] as? String ?: return result.success(null)
-        CypienSDK.commerce.addShippingInfo(CypienBridgeCodec.items(args["items"]), currency,
-                                           (args["value"] as? Number)?.toDouble(),
-                                           args["shippingTier"] as? String)
+    private fun onTrackRecommendationImpression(args: Map<String, Any?>, result: Result) {
+        val slotKey = args["slotKey"] as? String
+        if (slotKey.isNullOrEmpty()) {
+            result.success(null)
+            return
+        }
+        val rawCards = args["cards"] as? List<*> ?: emptyList<Any>()
+        val cards = rawCards.mapNotNull { entry ->
+            (entry as? Map<String, Any?>)?.let { CypienProductCard.fromMap(it) }
+        }
+        CypienSDK.recommendations.trackImpression(
+            slotKey = slotKey,
+            cards = cards,
+            strategy = args["strategy"] as? String,
+            listingUid = args["listingUid"] as? String
+        )
         result.success(null)
     }
 
+    @Suppress("UNCHECKED_CAST")
+    private fun onTrackRecommendationClick(args: Map<String, Any?>, result: Result) {
+        val slotKey = args["slotKey"] as? String
+        val rawCard = args["card"] as? Map<String, Any?>
+        val card = rawCard?.let { CypienProductCard.fromMap(it) }
+        if (slotKey.isNullOrEmpty() || card == null) {
+            result.success(null)
+            return
+        }
+        CypienSDK.recommendations.trackClick(
+            slotKey = slotKey,
+            card = card,
+            rank = (args["rank"] as? Number)?.toInt(),
+            strategy = args["strategy"] as? String,
+            listingUid = args["listingUid"] as? String
+        )
+        result.success(null)
+    }
+
+    // ── WebView Bridge handlers ────────────────────────────────────────────
+
+    private fun onGetWebViewBridgeContext(result: Result) {
+        val json: JSONObject = CypienWebViewBridge.buildBridgePayload()
+        val map = mutableMapOf<String, Any?>()
+        val keys = json.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = json.opt(k)
+            if (v != JSONObject.NULL) {
+                map[k] = v
+            }
+        }
+        result.success(map)
+    }
+
+    // ── Helpers ────────────────────────────────────────────────────────────
+
+    private fun nonNullMap(value: Any?): Map<String, Any>? {
+        val raw = value as? Map<*, *> ?: return null
+        val out = mutableMapOf<String, Any>()
+        for ((k, v) in raw) {
+            if (k is String && v != null) {
+                out[k] = v
+            }
+        }
+        return out
+    }
 }
