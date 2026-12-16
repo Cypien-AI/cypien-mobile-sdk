@@ -108,7 +108,7 @@ object CypienSDK {
         // ── Resolve workspace settings (stale-while-revalidate) ───────────────
         val fetcher = WorkspaceSettingsFetcher(
             workspaceId  = config.workspaceId,
-            endpointURL  = (config.workspaceBaseURL ?: URL("https://gateway.cypien.ai")).toString(),
+            endpointURL  = (config.workspaceBaseURL ?: config.endpointURL).toString(),
             prefs        = ctx.getSharedPreferences("io.cypien.sdk", Context.MODE_PRIVATE),
             apiKey       = config.apiKey,
             appId        = ctx.packageName,

@@ -61,22 +61,18 @@ public final class WorkspaceSettingsFetcher {
 
     public init(
         workspaceId: String,
-        endpointURL _: URL,
+        endpointURL: URL,
         workspaceBaseURL: URL? = nil,
         apiKey: String = "",
         debugMode: Bool = false
     ) {
         self.workspaceId = workspaceId
         self.apiKey = apiKey
-        if let explicit = workspaceBaseURL {
-            var comps = URLComponents(url: explicit, resolvingAgainstBaseURL: false)
-            comps?.path  = ""
-            comps?.query = nil
-            self.baseURL = comps?.url ?? explicit
-        } else {
-            // Default: Cypien public gateway
-            self.baseURL = URL(string: "https://gateway.cypien.ai")!
-        }
+        let sourceURL = workspaceBaseURL ?? endpointURL
+        var comps = URLComponents(url: sourceURL, resolvingAgainstBaseURL: false)
+        comps?.path  = ""
+        comps?.query = nil
+        self.baseURL = comps?.url ?? sourceURL
         self.defaults = UserDefaults(suiteName: "io.cypien.sdk")
         self.debugMode = debugMode
         self.now = { Date().timeIntervalSince1970 }
