@@ -74,6 +74,12 @@ object Cypien {
     fun recommendations(): CypienRecommendationsAPI = CypienSDK.recommendations
 
     @JvmStatic
+    fun inApp(): CypienInAppAPI = CypienSDK.inApp
+
+    @JvmStatic
+    fun studio(): CypienStudioAPI = CypienSDK.studio
+
+    @JvmStatic
     @JvmOverloads
     fun trackSearch(query: String, params: Map<String, Any>? = null) {
         CypienSDK.trackSearch(query, params)

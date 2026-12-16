@@ -26,6 +26,12 @@ abstract final class Cypien {
   static const CypienRecommendationsApi recommendations =
       CypienRecommendationsApi._();
 
+  /// GenUI In-App Messaging API (`popup`, `bottomSheet`, `banner`, `toast`, `inlineSlot`).
+  static const CypienInAppApi inApp = CypienInAppApi._();
+
+  /// Zero-Upload Studio Pair & Snap API (`cypien-studio?session=<token>`).
+  static const CypienStudioApi studio = CypienStudioApi._();
+
   /// Initialize the Cypien SDK. Call once in `main` before `runApp`.
   static Future<void> initialize(CypienConfig config) =>
       _channel.invokeMethod<void>('initialize', config.toMap());
@@ -623,3 +629,47 @@ Future<void> trackFormSubmit(
   Map<String, String>? fields,
 }) =>
     Cypien.trackFormSubmit(formId, formName: formName, fields: fields);
+
+// ── GenUI In-App & Zero-Upload Studio API (Phase 3) ────────────────────────
+
+final class CypienInAppApi {
+  const CypienInAppApi._();
+
+  /// Present a GenUI HTML preview immediately (bypassing frequency caps).
+  Future<void> showPreview(
+    String html, {
+    CypienInAppPresentation presentation = CypienInAppPresentation.popup,
+    String layerUid = 'studio_preview',
+    String name = 'Studio Preview',
+  }) =>
+      _channel.invokeMethod<void>('showInAppPreview', {
+        'html': html,
+        'presentation': presentation.wireValue,
+        'layerUid': layerUid,
+        'name': name,
+      });
+
+  /// Refresh the GenUI in-app manifest from `GET /sdk/v1/in-app/manifest`.
+  Future<void> refreshManifest() =>
+      _channel.invokeMethod<void>('refreshInAppManifest');
+
+  /// Dismiss any currently visible GenUI in-app overlay.
+  Future<void> dismiss() => _channel.invokeMethod<void>('dismissInApp');
+}
+
+final class CypienStudioApi {
+  const CypienStudioApi._();
+
+  /// Pair with a Zero-Upload Studio session token and start live preview polling.
+  Future<void> pair(String token) =>
+      _channel.invokeMethod<void>('studioPair', {'token': token});
+
+  /// Unpair the active Studio session and stop polling.
+  Future<void> unpair() => _channel.invokeMethod<void>('studioUnpair');
+
+  /// Capture a privacy-safe JPEG snapshot of the current screen and upload to Studio.
+  Future<void> snapCurrentScreen({String? screenName}) =>
+      _channel.invokeMethod<void>('studioSnapCurrentScreen', {
+        if (screenName != null) 'screenName': screenName,
+      });
+}

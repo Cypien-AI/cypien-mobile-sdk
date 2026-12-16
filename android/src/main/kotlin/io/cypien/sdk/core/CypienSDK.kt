@@ -1,11 +1,18 @@
 package io.cypien.sdk.core
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import android.util.Log
 import io.cypien.sdk.emitters.Emitter
 import io.cypien.sdk.emitters.EmitWorker
+import io.cypien.sdk.inapp.CypienInAppMessage
+import io.cypien.sdk.inapp.CypienInAppPresentation
+import io.cypien.sdk.inapp.CypienInAppPresenter
+import io.cypien.sdk.studio.CypienStudioPairing
+import java.lang.ref.WeakReference
 import io.cypien.sdk.content.ContentManager
 import io.cypien.sdk.content.CypienContentResult
 import io.cypien.sdk.content.CypienDynamicAction
@@ -69,7 +76,11 @@ object CypienSDK {
     internal var abTestManager: ABTestManager? = null
     internal var experimentV2Manager: ExperimentV2Manager? = null
     internal var recommendationManager: RecommendationManager? = null
+    internal var inAppPresenter: CypienInAppPresenter? = null
+    internal var studioPairing: CypienStudioPairing? = null
     internal var dynamicContentManager: DynamicContentManager? = null
+    @Volatile private var currentActivityRef: WeakReference<Activity>? = null
+    private var activityCallbacksRegistered = false
     internal var triggerManager: TriggerManager? = null
     internal var runtimeCoordinator: RuntimeCoordinator? = null
     @SuppressLint("StaticFieldLeak")
@@ -174,6 +185,22 @@ object CypienSDK {
             eventEmitter = { event, params -> conversionMgr.track(event, params, deduplicate = false) },
             prefs = ctx.getSharedPreferences(TELEMETRY_PREFS_NAME, Context.MODE_PRIVATE)
         )
+        val inAppMgr      = CypienInAppPresenter(
+            workspaceId = resolvedConfig.workspaceId,
+            apiKey = resolvedConfig.apiKey,
+            baseURL = (resolvedConfig.workspaceBaseURL ?: resolvedConfig.endpointURL).toString(),
+            activityProvider = { currentActivityRef?.get() },
+            eventEmitter = { event, params -> track(event, params) },
+            prefs = ctx.getSharedPreferences(TELEMETRY_PREFS_NAME, Context.MODE_PRIVATE)
+        )
+        val studioMgr     = CypienStudioPairing(
+            workspaceId = resolvedConfig.workspaceId,
+            apiKey = resolvedConfig.apiKey,
+            baseURL = (resolvedConfig.workspaceBaseURL ?: resolvedConfig.endpointURL).toString(),
+            presenter = inAppMgr,
+            activityProvider = { currentActivityRef?.get() },
+            logHandler = { log(it) }
+        )
         val dynContentMgr = DynamicContentManager()
 
         this.storage               = storage
@@ -185,6 +212,8 @@ object CypienSDK {
         this.abTestManager         = abTestMgr
         this.experimentV2Manager   = expV2Mgr
         this.recommendationManager = recoMgr
+        this.inAppPresenter        = inAppMgr
+        this.studioPairing         = studioMgr
         this.dynamicContentManager = dynContentMgr
         this.triggerManager        = triggerMgr
         this.emitter               = emitter
@@ -230,6 +259,7 @@ object CypienSDK {
         sessionMgr.startSession()
 
         isInitialized = true
+        registerActivityTracker(application)
         AppLifecycleObserver.register()
         applyTelemetryState()
         emitStartupEventsIfReady()
@@ -249,6 +279,39 @@ object CypienSDK {
         sdkScope.launch {
             expV2Mgr.refreshManifest()
         }
+
+        // ── Background GenUI In-App manifest prefetch ──────────────────────────
+        sdkScope.launch {
+            inAppMgr.refreshManifest()
+        }
+    }
+
+    private fun registerActivityTracker(app: Application) {
+        if (activityCallbacksRegistered) return
+        activityCallbacksRegistered = true
+        app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: Activity) {
+                currentActivityRef = WeakReference(activity)
+            }
+            override fun onActivityPaused(activity: Activity) {
+                if (currentActivityRef?.get() === activity) {
+                    currentActivityRef = null
+                }
+            }
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                currentActivityRef = WeakReference(activity)
+            }
+            override fun onActivityStarted(activity: Activity) {
+                currentActivityRef = WeakReference(activity)
+            }
+            override fun onActivityStopped(activity: Activity) {}
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+            override fun onActivityDestroyed(activity: Activity) {
+                if (currentActivityRef?.get() === activity) {
+                    currentActivityRef = null
+                }
+            }
+        })
     }
 
     // MARK: - Screen Tracking
@@ -256,6 +319,8 @@ object CypienSDK {
     @JvmStatic
     @JvmOverloads
     fun trackScreen(screenName: String, title: String? = null, params: Map<String, Any>? = null) {
+        studioPairing?.onScreenTracked(screenName)
+        inAppPresenter?.evaluateForScreen(screenName)
         if (!checkTracking()) return
         screenManager?.trackScreen(screenName, title, params)
     }
@@ -268,6 +333,8 @@ object CypienSDK {
         title: String? = null,
         params: Map<String, Any>? = null
     ) {
+        studioPairing?.onScreenTracked(screenName)
+        inAppPresenter?.evaluateForScreen(screenName)
         if (!checkTracking()) return
         val merged = mutableMapOf<String, Any>(
             "page_location" to path,
@@ -398,6 +465,12 @@ object CypienSDK {
     /** Native JSON Recommendations API (`GET /sdk/v1/recommendations/:slotKey` + local `RECENTLY_VIEWED`). */
     val recommendations: CypienRecommendationsAPI get() = CypienRecommendationsAPI
 
+    /** GenUI In-App Messaging API (`popup`, `bottomSheet`, `banner`, `toast`, `inlineSlot`). */
+    val inApp: CypienInAppAPI get() = CypienInAppAPI
+
+    /** Zero-Upload Studio Pair & Snap API (`cypien-studio?session=<token>`). */
+    val studio: CypienStudioAPI get() = CypienStudioAPI
+
     /** Dynamic content API — condition-based show/hide/replace. */
     val dynamicContent: CypienDynamicContentAPI get() = CypienDynamicContentAPI
 
@@ -416,6 +489,7 @@ object CypienSDK {
             log("Deep link stored pending workspace overrides: $uri")
         }
         experimentV2Manager?.applyDeepLinkOverride(uri)
+        studioPairing?.handleDeepLink(uri)
         DeepLinkManager.handle(uri)
     }
 
@@ -545,6 +619,8 @@ object CypienSDK {
         abTestManager?.reset()
         experimentV2Manager?.reset()
         recommendationManager?.reset()
+        inAppPresenter?.reset()
+        studioPairing?.unpair()
         dynamicContentManager?.reset()
         triggerManager?.reset()
         ProcessorManager.resetForNewSession()
@@ -1028,5 +1104,68 @@ object CypienRecommendationsAPI {
         listingUid: String? = null
     ) {
         CypienSDK.recommendationManager?.trackClick(slotKey, card, rank, strategy, listingUid)
+    }
+}
+
+/**
+ * GenUI In-App Messaging API (`popup`, `bottomSheet`, `banner`, `toast`, `inlineSlot`).
+ * Java-compatible via `Cypien.inApp()`.
+ */
+object CypienInAppAPI {
+
+    suspend fun refreshManifest(): List<CypienInAppMessage> =
+        CypienSDK.inAppPresenter?.refreshManifest() ?: emptyList()
+
+    fun refreshManifest(callback: CypienCallback<List<CypienInAppMessage>>) {
+        CypienSDK.sdkScope.launch {
+            val messages = CypienSDK.inAppPresenter?.refreshManifest() ?: emptyList()
+            callback.onResult(messages)
+        }
+    }
+
+    fun cachedMessages(): List<CypienInAppMessage> =
+        CypienSDK.inAppPresenter?.cachedMessages() ?: emptyList()
+
+    @JvmOverloads
+    fun present(message: CypienInAppMessage, ignoreFrequencyCap: Boolean = false) {
+        CypienSDK.inAppPresenter?.present(message, ignoreFrequencyCap)
+    }
+
+    @JvmOverloads
+    fun showPreview(
+        html: String,
+        presentation: CypienInAppPresentation = CypienInAppPresentation.POPUP,
+        layerUid: String = "studio_preview",
+        name: String = "Studio Preview"
+    ) {
+        CypienSDK.inAppPresenter?.presentPreview(html, presentation, layerUid, name)
+    }
+
+    fun dismiss() {
+        CypienSDK.inAppPresenter?.dismiss(emitCloseEvent = false)
+    }
+}
+
+/**
+ * Zero-Upload Studio Pair & Snap API (`cypien-studio?session=<token>`).
+ * Java-compatible via `Cypien.studio()`.
+ */
+object CypienStudioAPI {
+
+    fun isPaired(): Boolean = CypienSDK.studioPairing?.isPaired ?: false
+
+    fun getSessionToken(): String? = CypienSDK.studioPairing?.sessionToken
+
+    fun pair(sessionToken: String) {
+        CypienSDK.studioPairing?.pair(sessionToken)
+    }
+
+    fun unpair() {
+        CypienSDK.studioPairing?.unpair()
+    }
+
+    @JvmOverloads
+    fun snapCurrentScreen(screenName: String? = null) {
+        CypienSDK.studioPairing?.snapCurrentScreen(screenName)
     }
 }

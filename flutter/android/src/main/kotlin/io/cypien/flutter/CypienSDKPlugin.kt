@@ -102,6 +102,35 @@ class CypienSDKPlugin : FlutterPlugin, MethodCallHandler {
             // WebView Bridge
             "getWebViewBridgeContext"        -> onGetWebViewBridgeContext(result)
 
+            // GenUI In-App & Zero-Upload Studio
+            "showInAppPreview"               -> {
+                val html = args["html"] as? String ?: ""
+                val mode = io.cypien.sdk.inapp.CypienInAppPresentation.fromRaw(args["presentation"] as? String)
+                val layerUid = args["layerUid"] as? String ?: "studio_preview"
+                val name = args["name"] as? String ?: "Studio Preview"
+                CypienSDK.inApp.showPreview(html, mode, layerUid, name)
+                result.success(null)
+            }
+            "refreshInAppManifest"           -> {
+                CypienSDK.inApp.refreshManifest { _ -> result.success(null) }
+            }
+            "dismissInApp"                   -> {
+                CypienSDK.inApp.dismiss()
+                result.success(null)
+            }
+            "studioPair"                     -> {
+                (args["token"] as? String)?.let { CypienSDK.studio.pair(it) }
+                result.success(null)
+            }
+            "studioUnpair"                   -> {
+                CypienSDK.studio.unpair()
+                result.success(null)
+            }
+            "studioSnapCurrentScreen"        -> {
+                CypienSDK.studio.snapCurrentScreen(args["screenName"] as? String)
+                result.success(null)
+            }
+
             else -> result.notImplemented()
         }
     }

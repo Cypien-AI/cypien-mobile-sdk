@@ -544,3 +544,16 @@ class CypienWebViewBridgeContext {
         'apiKey': apiKey,
       };
 }
+
+// ── GenUI In-App & Zero-Upload Studio (Phase 3) ────────────────────────────
+
+enum CypienInAppPresentation {
+  popup('popup'),
+  bottomSheet('bottom_sheet'),
+  banner('banner'),
+  toast('toast'),
+  inlineSlot('inline_slot');
+
+  final String wireValue;
+  const CypienInAppPresentation(this.wireValue);
+}

@@ -366,6 +366,46 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
         CypienSDK.recommendations.trackClick(slotKey, parsed, rank?.toInt(), strategy, listingUid)
     }
 
+    // MARK: - GenUI In-App & Zero-Upload Studio (Phase 3)
+
+    @ReactMethod
+    fun showInAppPreview(html: String, presentation: String?, layerUid: String?, name: String?) {
+        val mode = io.cypien.sdk.inapp.CypienInAppPresentation.fromRaw(presentation)
+        CypienSDK.inApp.showPreview(
+            html = html,
+            presentation = mode,
+            layerUid = layerUid ?: "studio_preview",
+            name = name ?: "Studio Preview"
+        )
+    }
+
+    @ReactMethod
+    fun refreshInAppManifest(promise: Promise) {
+        CypienSDK.inApp.refreshManifest { _ ->
+            promise.resolve(null)
+        }
+    }
+
+    @ReactMethod
+    fun dismissInApp() {
+        CypienSDK.inApp.dismiss()
+    }
+
+    @ReactMethod
+    fun studioPair(token: String) {
+        CypienSDK.studio.pair(token)
+    }
+
+    @ReactMethod
+    fun studioUnpair() {
+        CypienSDK.studio.unpair()
+    }
+
+    @ReactMethod
+    fun studioSnapCurrentScreen(screenName: String?) {
+        CypienSDK.studio.snapCurrentScreen(screenName)
+    }
+
     // MARK: - Content result conversion
 
     private fun contentResultToMap(result: io.cypien.sdk.content.CypienContentResult): WritableMap {
