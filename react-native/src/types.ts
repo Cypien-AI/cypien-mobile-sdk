@@ -218,3 +218,61 @@ export interface CypienWebViewProps {
   injectedJavaScriptBeforeContentLoaded: string;
   onMessage: (event: CypienWebViewMessageEvent) => void;
 }
+
+
+// ── Experiment V2 (Phase 2) ───────────────────────────────────────────────
+
+export interface ExperimentV2Binding {
+  uid: string;
+  moduleType: string;
+  resourceUid: string;
+  resourceRevision?: string | null;
+  placementKeys: string[];
+  sortOrder: number;
+}
+
+export interface ExperimentV2ArmAssignment {
+  experimentUid: string;
+  experimentKey: string;
+  revisionUid: string;
+  armUid: string;
+  armKey: string;
+  armName: string;
+  isControl: boolean;
+  bucket: number;
+  normalizedBucket: number;
+  isPreviewOverride: boolean;
+  bindings: ExperimentV2Binding[];
+}
+
+// ── Recommendations (Phase 2) ─────────────────────────────────────────────
+
+export interface CypienProductCard {
+  id: string;
+  sku?: string;
+  name: string;
+  url?: string;
+  imageUrl?: string;
+  price?: number;
+  oldPrice?: number;
+  currency?: string;
+  priceLabel?: string;
+  category?: string;
+  brand?: string;
+  inStock?: boolean;
+  rank?: number;
+  score?: number;
+}
+
+export interface CypienRecommendationResult {
+  slotKey: string;
+  strategy?: string;
+  listingUid?: string;
+  title?: string;
+  cards: CypienProductCard[];
+}
+
+export interface FetchRecommendationsOptions {
+  sku?: string;
+  limit?: number;
+}

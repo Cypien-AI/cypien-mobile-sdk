@@ -46,6 +46,9 @@ internal final class DeepLinkManager {
         // Store UTM params for payload enrichment
         storeUTMParams(params)
 
+        // Apply Experiment V2 QA preview override (`cypien_ab_test_arm`) if present
+        Cypien.shared.experimentV2Manager?.applyDeepLinkOverride(url: url)
+
         // Check workspace override rules (mirror of utmOverride block in pageManager.ts)
         checkOverrideRules(url: url, components: components, trackScreen: trackScreen)
     }
