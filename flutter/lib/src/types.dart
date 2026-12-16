@@ -150,7 +150,14 @@ class CypienWorkspaceSettings {
 class CypienConfig {
   final String workspaceId;
   final String apiKey;
-  final String endpointURL;
+
+  /// Optional gateway base URL (e.g. `https://gateway.cypien.ai`).
+  /// Defaults to production (`https://gateway.cypien.ai`) when omitted.
+  final String? gatewayUrl;
+
+  /// Explicit collect endpoint URL (backwards-compatible with v1).
+  /// When provided, takes precedence over [gatewayUrl].
+  final String? endpointURL;
 
   /// Pass null to have the SDK fetch settings from the backend automatically.
   final CypienWorkspaceSettings? workspaceSettings;
@@ -158,31 +165,56 @@ class CypienConfig {
   final int emitInterval;
   final bool autoInterceptNetwork;
 
+  /// Require OS location permission before any telemetry starts. Default: false.
+  final bool requireLocationPermissionForTracking;
+
   /// Android geofence slots allocated by the host app. Zero disables geofencing.
   final int maxCypienGeofences;
 
   const CypienConfig({
     required this.workspaceId,
     required this.apiKey,
-    required this.endpointURL,
+    this.gatewayUrl,
+    this.endpointURL,
     this.workspaceSettings,
     this.debugMode = false,
     this.emitInterval = 15,
     this.autoInterceptNetwork = false,
+    this.requireLocationPermissionForTracking = false,
     this.maxCypienGeofences = 0,
   });
 
-  Map<String, dynamic> toMap() => {
-        'workspaceId': workspaceId,
-        'apiKey': apiKey,
-        'endpointURL': endpointURL,
-        if (workspaceSettings != null)
-          'workspaceSettings': workspaceSettings!.toMap(),
-        'debugMode': debugMode,
-        'emitInterval': emitInterval,
-        'autoInterceptNetwork': autoInterceptNetwork,
-        'maxCypienGeofences': maxCypienGeofences,
-      };
+  String? get resolvedEndpointURL {
+    if (endpointURL != null && endpointURL!.isNotEmpty) {
+      return endpointURL;
+    }
+    if (gatewayUrl == null || gatewayUrl!.isEmpty) {
+      return null;
+    }
+    final trimmed = gatewayUrl!.endsWith('/')
+        ? gatewayUrl!.substring(0, gatewayUrl!.length - 1)
+        : gatewayUrl!;
+    return trimmed.endsWith('/sdk/v1/collect')
+        ? trimmed
+        : '$trimmed/sdk/v1/collect';
+  }
+
+  Map<String, dynamic> toMap() {
+    final resolvedEndpoint = resolvedEndpointURL;
+    return {
+      'workspaceId': workspaceId,
+      'apiKey': apiKey,
+      if (resolvedEndpoint != null) 'endpointURL': resolvedEndpoint,
+      if (workspaceSettings != null)
+        'workspaceSettings': workspaceSettings!.toMap(),
+      'debugMode': debugMode,
+      'emitInterval': emitInterval,
+      'autoInterceptNetwork': autoInterceptNetwork,
+      'requireLocationPermissionForTracking':
+          requireLocationPermissionForTracking,
+      'maxCypienGeofences': maxCypienGeofences,
+    };
+  }
 }
 
 // ── E-Commerce ─────────────────────────────────────────────────────────────
@@ -232,5 +264,283 @@ class CypienItem {
         if (itemListName != null) 'itemListName': itemListName,
         if (discount != null) 'discount': discount,
         if (coupon != null) 'coupon': coupon,
+      };
+}
+
+// ── Experiment V2 ──────────────────────────────────────────────────────────
+
+class CypienExperimentBinding {
+  final String uid;
+  final String moduleType;
+  final String resourceUid;
+  final String? resourceRevision;
+  final List<String> placementKeys;
+  final int sortOrder;
+
+  const CypienExperimentBinding({
+    required this.uid,
+    required this.moduleType,
+    required this.resourceUid,
+    this.resourceRevision,
+    this.placementKeys = const [],
+    this.sortOrder = 0,
+  });
+
+  factory CypienExperimentBinding.fromMap(Map<Object?, Object?> map) {
+    final rawKeys = map['placementKeys'];
+    final placementKeys = rawKeys is List
+        ? rawKeys.whereType<String>().toList(growable: false)
+        : const <String>[];
+    return CypienExperimentBinding(
+      uid: map['uid'] as String? ?? '',
+      moduleType: map['moduleType'] as String? ?? '',
+      resourceUid: map['resourceUid'] as String? ?? '',
+      resourceRevision: map['resourceRevision'] as String?,
+      placementKeys: placementKeys,
+      sortOrder: (map['sortOrder'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'uid': uid,
+        'moduleType': moduleType,
+        'resourceUid': resourceUid,
+        if (resourceRevision != null) 'resourceRevision': resourceRevision,
+        'placementKeys': placementKeys,
+        'sortOrder': sortOrder,
+      };
+}
+
+class CypienExperimentArm {
+  final String experimentUid;
+  final String experimentKey;
+  final String revisionUid;
+  final String armUid;
+  final String armKey;
+  final String armName;
+  final bool isControl;
+  final int bucket;
+  final int normalizedBucket;
+  final bool isPreviewOverride;
+  final List<CypienExperimentBinding> bindings;
+
+  const CypienExperimentArm({
+    required this.experimentUid,
+    required this.experimentKey,
+    required this.revisionUid,
+    required this.armUid,
+    required this.armKey,
+    required this.armName,
+    required this.isControl,
+    required this.bucket,
+    required this.normalizedBucket,
+    this.isPreviewOverride = false,
+    this.bindings = const [],
+  });
+
+  factory CypienExperimentArm.fromMap(Map<Object?, Object?> map) {
+    final rawBindings = map['bindings'];
+    final bindings = rawBindings is List
+        ? rawBindings
+            .whereType<Map<Object?, Object?>>()
+            .map(CypienExperimentBinding.fromMap)
+            .toList(growable: false)
+        : const <CypienExperimentBinding>[];
+    return CypienExperimentArm(
+      experimentUid: map['experimentUid'] as String? ?? '',
+      experimentKey: map['experimentKey'] as String? ?? '',
+      revisionUid: map['revisionUid'] as String? ?? '',
+      armUid: map['armUid'] as String? ?? '',
+      armKey: map['armKey'] as String? ?? '',
+      armName: map['armName'] as String? ?? '',
+      isControl: map['isControl'] as bool? ?? false,
+      bucket: (map['bucket'] as num?)?.toInt() ?? 0,
+      normalizedBucket: (map['normalizedBucket'] as num?)?.toInt() ?? 0,
+      isPreviewOverride: map['isPreviewOverride'] as bool? ?? false,
+      bindings: bindings,
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'experimentUid': experimentUid,
+        'experimentKey': experimentKey,
+        'revisionUid': revisionUid,
+        'armUid': armUid,
+        'armKey': armKey,
+        'armName': armName,
+        'isControl': isControl,
+        'bucket': bucket,
+        'normalizedBucket': normalizedBucket,
+        'isPreviewOverride': isPreviewOverride,
+        'bindings': bindings.map((b) => b.toMap()).toList(),
+      };
+}
+
+// ── JSON Recommendations ───────────────────────────────────────────────────
+
+class CypienProductCard {
+  final String id;
+  final String? sku;
+  final String name;
+  final String? url;
+  final String? imageUrl;
+  final double? price;
+  final double? oldPrice;
+  final String? currency;
+  final String? priceLabel;
+  final String? category;
+  final String? brand;
+  final bool? inStock;
+  final int? rank;
+  final double? score;
+
+  const CypienProductCard({
+    required this.id,
+    this.sku,
+    required this.name,
+    this.url,
+    this.imageUrl,
+    this.price,
+    this.oldPrice,
+    this.currency,
+    this.priceLabel,
+    this.category,
+    this.brand,
+    this.inStock,
+    this.rank,
+    this.score,
+  });
+
+  factory CypienProductCard.fromMap(Map<Object?, Object?> map) {
+    return CypienProductCard(
+      id: map['id'] as String? ?? map['sku'] as String? ?? '',
+      sku: map['sku'] as String?,
+      name: map['name'] as String? ?? '',
+      url: map['url'] as String?,
+      imageUrl: map['imageUrl'] as String?,
+      price: (map['price'] as num?)?.toDouble(),
+      oldPrice: (map['oldPrice'] as num?)?.toDouble(),
+      currency: map['currency'] as String?,
+      priceLabel: map['priceLabel'] as String?,
+      category: map['category'] as String?,
+      brand: map['brand'] as String?,
+      inStock: map['inStock'] as bool?,
+      rank: (map['rank'] as num?)?.toInt(),
+      score: (map['score'] as num?)?.toDouble(),
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'name': name,
+        if (sku != null) 'sku': sku,
+        if (url != null) 'url': url,
+        if (imageUrl != null) 'imageUrl': imageUrl,
+        if (price != null) 'price': price,
+        if (oldPrice != null) 'oldPrice': oldPrice,
+        if (currency != null) 'currency': currency,
+        if (priceLabel != null) 'priceLabel': priceLabel,
+        if (category != null) 'category': category,
+        if (brand != null) 'brand': brand,
+        if (inStock != null) 'inStock': inStock,
+        if (rank != null) 'rank': rank,
+        if (score != null) 'score': score,
+      };
+}
+
+class CypienRecommendationResult {
+  final String slotKey;
+  final String? strategy;
+  final String? listingUid;
+  final String? title;
+  final List<CypienProductCard> cards;
+
+  const CypienRecommendationResult({
+    required this.slotKey,
+    this.strategy,
+    this.listingUid,
+    this.title,
+    this.cards = const [],
+  });
+
+  factory CypienRecommendationResult.fromMap(
+    Map<Object?, Object?> map, {
+    String fallbackSlotKey = '',
+  }) {
+    final rawCards = map['cards'];
+    final cards = rawCards is List
+        ? rawCards
+            .whereType<Map<Object?, Object?>>()
+            .map(CypienProductCard.fromMap)
+            .toList(growable: false)
+        : const <CypienProductCard>[];
+    return CypienRecommendationResult(
+      slotKey: map['slotKey'] as String? ?? fallbackSlotKey,
+      strategy: map['strategy'] as String?,
+      listingUid: map['listingUid'] as String?,
+      title: map['title'] as String?,
+      cards: cards,
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'slotKey': slotKey,
+        if (strategy != null) 'strategy': strategy,
+        if (listingUid != null) 'listingUid': listingUid,
+        if (title != null) 'title': title,
+        'cards': cards.map((c) => c.toMap()).toList(),
+      };
+}
+
+// ── WebView Bridge ─────────────────────────────────────────────────────────
+
+class CypienWebViewBridgeContext {
+  final int protocol;
+  final String platform;
+  final String anonymousId;
+  final String sessionId;
+  final String? userId;
+  final bool trackingConsent;
+  final String appVersion;
+  final String sdkVersion;
+  final String apiKey;
+
+  const CypienWebViewBridgeContext({
+    this.protocol = 1,
+    required this.platform,
+    required this.anonymousId,
+    required this.sessionId,
+    this.userId,
+    required this.trackingConsent,
+    this.appVersion = 'unknown',
+    this.sdkVersion = '2.0.0',
+    this.apiKey = '',
+  });
+
+  factory CypienWebViewBridgeContext.fromMap(Map<Object?, Object?> map) {
+    final rawUserId = map['userId'] as String?;
+    return CypienWebViewBridgeContext(
+      protocol: (map['protocol'] as num?)?.toInt() ?? 1,
+      platform: map['platform'] as String? ?? 'webview_flutter',
+      anonymousId: map['anonymousId'] as String? ?? '',
+      sessionId: map['sessionId'] as String? ?? '',
+      userId: (rawUserId != null && rawUserId.isNotEmpty) ? rawUserId : null,
+      trackingConsent: map['trackingConsent'] as bool? ?? false,
+      appVersion: map['appVersion'] as String? ?? 'unknown',
+      sdkVersion: map['sdkVersion'] as String? ?? '2.0.0',
+      apiKey: map['apiKey'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'protocol': protocol,
+        'platform': platform,
+        'anonymousId': anonymousId,
+        'sessionId': sessionId,
+        if (userId != null && userId!.isNotEmpty) 'userId': userId,
+        'trackingConsent': trackingConsent,
+        'appVersion': appVersion,
+        'sdkVersion': sdkVersion,
+        'apiKey': apiKey,
       };
 }
