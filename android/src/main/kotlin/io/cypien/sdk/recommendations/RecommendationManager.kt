@@ -158,12 +158,15 @@ class RecommendationManager(
         val body = loadText(url) ?: return CypienRecommendationResult(slotKey)
         return try {
             val root = JSONObject(body)
-            val strategy = root.optString("strategy", "").ifEmpty { null }
-            val listingUid = root.optString("listingUid", "").ifEmpty { null }
-            val title = root.optString("title", "").ifEmpty { null }
-            val rawArray = root.optJSONArray("cards")
-                ?: root.optJSONArray("items")
-                ?: root.optJSONArray("products")
+            val payload = root.optJSONObject("data") ?: root
+            val strategy = payload.optString("strategy", "").ifEmpty { null }
+            val listingUid = payload.optString("listingUid", "")
+                .ifEmpty { payload.optString("attributionId", "") }
+                .ifEmpty { null }
+            val title = payload.optString("title", "").ifEmpty { null }
+            val rawArray = payload.optJSONArray("cards")
+                ?: payload.optJSONArray("items")
+                ?: payload.optJSONArray("products")
                 ?: JSONArray()
             var cards = parseCardsArray(rawArray)
 
@@ -221,7 +224,8 @@ class RecommendationManager(
         val body = loadText(url) ?: return emptyList()
         return try {
             val root = JSONObject(body)
-            val cardsArr = root.optJSONArray("cards") ?: return emptyList()
+            val payload = root.optJSONObject("data") ?: root
+            val cardsArr = payload.optJSONArray("cards") ?: return emptyList()
             val byKey = mutableMapOf<String, CypienProductCard>()
             for (i in 0 until cardsArr.length()) {
                 val obj = cardsArr.optJSONObject(i) ?: continue
@@ -298,7 +302,9 @@ class RecommendationManager(
     private fun parseCardObject(obj: JSONObject, defaultRank: Int?): CypienProductCard? {
         val name = obj.optString("name", "").ifEmpty { obj.optString("title", "") }
         val sku = obj.optString("sku", "").ifEmpty { obj.optString("requestedId", "").ifEmpty { null } }
-        val id = obj.optString("id", "").ifEmpty { sku ?: return null }
+        val id = obj.optString("id", "")
+            .ifEmpty { obj.optString("itemId", "") }
+            .ifEmpty { sku ?: return null }
         val imageUrl = obj.optString("imageUrl", "").ifEmpty {
             val imgs = obj.optJSONArray("imageUrls")
             if (imgs != null && imgs.length() > 0) imgs.optString(0, "").ifEmpty { null } else null
