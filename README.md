@@ -2,45 +2,21 @@
 
 [![iOS](https://img.shields.io/badge/iOS-13.0%2B-blue?logo=apple)](https://developer.apple.com)
 [![Android](https://img.shields.io/badge/Android-API%2021%2B-green?logo=android)](https://developer.android.com)
-[![React Native](https://img.shields.io/badge/React%20Native-0.70%2B-61DAFB?logo=react)](https://reactnative.dev)
-[![Version](https://img.shields.io/badge/version-1.0.3-orange)](https://github.com/Cypien-AI/cypien-mobile-sdk/releases)
+[![React Native](https://img.shields.io/badge/React%20Native-0.70%2B-61DAFB?logo=react)](https://www.npmjs.com/package/@cypienai/react-native-sdk)
+[![Flutter](https://img.shields.io/badge/Flutter-3.10%2B-02569B?logo=flutter)](https://flutter.dev)
+[![Version](https://img.shields.io/badge/version-2.0.0-orange)](https://github.com/Cypien-AI/cypien-mobile-sdk/releases/tag/v2.0.0)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
-Mobile SDK for behavioral analytics and personalized content delivery. Tracks user interactions to build interest profiles and serves personalized product descriptions, images, and banners — bringing web-level personalization to native mobile apps.
+Official multi-platform Mobile SDK for **Cypien CRO & Behavioral Analytics** across **iOS (Swift)**, **Android (Kotlin & Java)**, **React Native**, **Flutter**, and **WebView Mobile Apps**.
 
-**How it works:** Screen views, product interactions, and purchase events are collected automatically. The backend processes this data to assign the user an interest segment (e.g. `sport`, `electronics`). On product detail pages, descriptions and images are filtered by that interest in real time.
-
----
-
-## Example App
-
-See the SDK in action with a full working integration for iOS and Android:
-
-**[Cypien SDK Test App](https://github.com/Cypien-AI/sdk-test-app)** — covers home, category, product detail, cart, and checkout screens.
-
----
-
-## Table of Contents
-
-- [Requirements](#requirements)
-- [Installation](#installation)
-- [Setup](#setup)
-- [Page Integration](#page-integration)
-  - [Home](#home)
-  - [Category / List](#category--list)
-  - [Product Detail](#product-detail)
-  - [Cart](#cart)
-  - [Checkout](#checkout)
-  - [Purchase](#purchase)
-  - [Search](#search)
-- [User Management](#user-management)
-- [Personalization](#personalization)
-- [Triggers & Dynamic Content](#triggers--dynamic-content)
-- [Debug & Testing](#debug--testing)
-- [Privacy / GDPR](#privacy--gdpr)
-- [How It Works](#how-it-works)
-- [Configuration](#configuration)
-- [API Reference](#api-reference)
+### What's Included in v2.0.0
+- **Behavioral & Commerce Analytics:** Durable offline event queue, automatic lifecycle & screen tracking (`cypien_screen_view`), GA4-compatible e-commerce events, and GDPR consent gating.
+- **Experiment V2 (A/B Testing):** Deterministic cross-platform MurmurHash3 (`MURMUR3_32_BPS_V1`) assignment with web-parity bucketing and deep-link preview overrides.
+- **Structured JSON Recommendations:** Named `slotKey` product recommendations (`GET /sdk/v1/recommendations/:slotKey`) plus on-device `RECENTLY_VIEWED` support.
+- **Generative UI (In-App Messaging):** 5 presentation modes (`popup`, `bottom_sheet`, `banner`, `toast`, `inline_slot`) via transparent embedded WebView with `window.cypienGenUi` JS bridge.
+- **Zero-Upload Mobile Studio (Pair & Snap):** Pair any physical device or simulator via QR / deep link (`<scheme>://cypien-studio?session=<token>`) to mirror masked screens and push live GenUI previews without uploading `.apk`/`.ipa` builds.
+- **WebView Mobile App Bridge:** Native-to-web `window.__cypienNativeBridge` forwarding for hybrid WebView apps (`attachWebView`).
+- **Remote Control & Diagnostics:** Server-driven Kill-Switch, per-module toggles (`tracking`, `experiments`, `recommendations`, `inAppGenUi`, `studioPairing`), SDK/app version blocking, dynamic flush/sampling tuning, OTA WebView bridge override, and PII-scrubbed throttled diagnostics (`POST /sdk/v1/diagnostics`).
 
 ---
 
@@ -48,86 +24,97 @@ See the SDK in action with a full working integration for iOS and Android:
 
 | Platform | Minimum |
 |----------|---------|
-| iOS | 13.0+, Swift 5.9+, Xcode 15+ |
-| Android | API 21+ (Android 5.0), Kotlin 2.2.10+ |
+| iOS | iOS 13.0+, Swift 5.9+, Xcode 15+ |
+| Android | API 21+ (Android 5.0), Kotlin & 100% Java-compatible API (`Cypien.java`) |
 | React Native | 0.70+ |
-
-Android host apps (including React Native and Flutter) need compile SDK 34+ and Kotlin 2.2.10+ to consume the native SDK. The minimum device API remains 21.
+| Flutter | Dart 3.0+, Flutter 3.10+ |
+| WebView Apps | WKWebView (iOS) / `android.webkit.WebView` (Android) |
 
 ---
 
 ## Installation
 
-### iOS — Swift Package Manager
+### iOS — Swift Package Manager (Zero-PAT)
 
 In Xcode, open **File → Add Package Dependencies** and enter:
 
-```
-https://github.com/Cypien-AI/cypien-ios-sdk.git
+```text
+https://github.com/Cypien-AI/cypien-mobile-sdk.git
 ```
 
 Or add to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/Cypien-AI/cypien-ios-sdk.git", from: "1.0.0"),
+    .package(url: "https://github.com/Cypien-AI/cypien-mobile-sdk.git", from: "2.0.0"),
 ],
 targets: [
     .target(
         name: "MyApp",
         dependencies: [
-            .product(name: "CypienSDK", package: "cypien-ios-sdk")
+            .product(name: "CypienSDK", package: "cypien-mobile-sdk")
         ]
     ),
 ]
 ```
 
----
+**CocoaPods (`Podfile`):**
 
-### Android — Gradle
-
-> **Note:** The Android package will be published to GitHub Packages (`https://maven.pkg.github.com/Cypien-AI/cypien-mobile-sdk`). Contact us for early access.
-
-Once published, add to `settings.gradle`:
-
-```gradle
-dependencyResolutionManagement {
-    repositories {
-        google()
-        mavenCentral()
-        maven {
-            url = uri("https://maven.pkg.github.com/Cypien-AI/cypien-mobile-sdk")
-            credentials {
-                username = providers.gradleProperty("gpr.user")
-                    .orElse(System.getenv("GITHUB_USERNAME") ?: "").get()
-                password = providers.gradleProperty("gpr.token")
-                    .orElse(System.getenv("GITHUB_TOKEN") ?: "").get()
-            }
-        }
-    }
-}
-```
-
-And to `app/build.gradle`:
-
-```gradle
-dependencies {
-    implementation 'io.cypien:sdk-android:1.0.0'
-}
+```ruby
+pod 'CypienSDK', :git => 'https://github.com/Cypien-AI/cypien-mobile-sdk.git', :tag => 'v2.0.0'
 ```
 
 ---
 
 ### React Native — npm
 
-> **Note:** `@cypienai/react-native-sdk` will be available on npm soon. Contact us for early access.
-
-Once published:
-
 ```bash
 npm install @cypienai/react-native-sdk
-# then
+# iOS
 cd ios && pod install
+```
+
+---
+
+### Flutter — `pubspec.yaml`
+
+```yaml
+dependencies:
+  cypien_sdk:
+    git:
+      url: https://github.com/Cypien-AI/cypien-mobile-sdk.git
+      ref: v2.0.0
+      path: flutter
+```
+
+---
+
+### Android — Gradle (Kotlin & Java)
+
+Add to `app/build.gradle`:
+
+```gradle
+dependencies {
+    implementation 'ai.cypien:cypien-sdk:2.0.0'
+}
+```
+
+> **Note:** While Maven Central (`ai.cypien`) namespace propagation completes, you can also consume `v2.0.0` directly from this public repository via JitPack or Gradle composite build. Full Java interoperability (`CypienConfig.Builder`, `@JvmStatic`, `CypienCallback<T>`) is included out of the box.
+
+---
+
+### WebView Mobile Apps (Hybrid Bridge)
+
+Attach any native `WKWebView` (iOS) or `android.webkit.WebView` (Android) so embedded web pages running `cro.js` share the native visitor/session identity and forward events seamlessly:
+
+```swift
+// iOS (Swift)
+Cypien.shared.attachWebView(webView)
+```
+
+```kotlin
+// Android (Kotlin / Java)
+Cypien.attachWebView(webView)
 ```
 
 ---
