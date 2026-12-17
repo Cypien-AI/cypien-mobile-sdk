@@ -120,12 +120,12 @@ dependencies {
 
 ### React Native — npm
 
-> **Note:** `@cypien/react-native-sdk` will be available on npm soon. Contact us for early access.
+> **Note:** `@cypienai/react-native-sdk` will be available on npm soon. Contact us for early access.
 
 Once published:
 
 ```bash
-npm install @cypien/react-native-sdk
+npm install @cypienai/react-native-sdk
 # then
 cd ios && pod install
 ```
@@ -234,7 +234,7 @@ Register it in `AndroidManifest.xml`:
 At the top of `index.js` or `App.tsx`:
 
 ```ts
-import { initialize } from '@cypien/react-native-sdk'
+import { initialize } from '@cypienai/react-native-sdk'
 
 initialize({ workspaceId: 'YOUR_WORKSPACE_ID' })
 ```
@@ -314,7 +314,7 @@ fun HomeScreen() {
 
 ```tsx
 import { useFocusEffect } from '@react-navigation/native'
-import { trackScreen, content } from '@cypien/react-native-sdk'
+import { trackScreen, content } from '@cypienai/react-native-sdk'
 
 function HomeScreen() {
     const [bannerUrl, setBannerUrl] = useState<string | null>(null)
@@ -532,7 +532,7 @@ fun Product.toCypienItem(quantity: Int = 1) = CypienItem(
 <summary><strong>React Native</strong></summary>
 
 ```tsx
-import { trackScreen, commerce, content } from '@cypien/react-native-sdk'
+import { trackScreen, commerce, content } from '@cypienai/react-native-sdk'
 
 function ProductDetailScreen({ route }) {
     const { product } = route.params
