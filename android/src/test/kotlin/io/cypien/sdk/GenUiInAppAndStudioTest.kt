@@ -192,4 +192,69 @@ class GenUiInAppAndStudioTest {
         assertFalse(studio.isPaired)
         assertNull(studio.sessionToken)
     }
+
+    @Test
+    fun inlineSlotLivePreviewRoutesToMountedListenerAndSupportsTargetingSlotKey() = runBlocking {
+        val received = mutableListOf<Pair<String, String?>>()
+        val presenter = CypienInAppPresenter(
+            workspaceId = "63",
+            apiKey = "cyp_key",
+            baseURL = "https://gateway.cypien.ai",
+            activityProvider = { null },
+            eventEmitter = { _, _ -> }
+        )
+
+        val listener = CypienInAppPresenter.InlinePreviewListener { slotKey, msg ->
+            received.add(slotKey to msg?.layerUid)
+        }
+        presenter.registerInlinePreviewListener("loyalty_home_hero", listener)
+        assertTrue(presenter.hasMountedInlineSlot("loyalty_home_hero"))
+        assertFalse(presenter.hasMountedInlineSlot("other_slot"))
+
+        val previewJson = """
+            {
+              "status": "active",
+              "activePreview": {
+                "previewId": "prev_inline_42",
+                "presentation": "inline_slot",
+                "html": "<div>Inline Hero</div>",
+                "name": "Hero Inline",
+                "targeting": {
+                  "slotKey": "loyalty_home_hero"
+                }
+              }
+            }
+        """.trimIndent()
+
+        val studio = CypienStudioPairing(
+            workspaceId = "63",
+            apiKey = "cyp_key",
+            baseURL = "https://gateway.cypien.ai",
+            presenter = presenter,
+            activityProvider = { null },
+            httpExecutor = { _, _, _, _ -> 200 to previewJson }
+        )
+
+        studio.pollOnce("tok_inline")
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+
+        assertEquals("prev_inline_42", presenter.messageForSlot("loyalty_home_hero")?.layerUid)
+        assertEquals("loyalty_home_hero" to "prev_inline_42", received.last())
+
+        // Wildcard inline preview matches any slot
+        presenter.presentPreview(
+            html = "<div>Wildcard</div>",
+            presentation = CypienInAppPresentation.INLINE_SLOT,
+            layerUid = "prev_wild"
+        )
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals("prev_wild", presenter.messageForSlot("other_slot")?.layerUid)
+
+        presenter.clearInlinePreview("loyalty_home_hero")
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertNull(presenter.messageForSlot("loyalty_home_hero"))
+
+        presenter.unregisterInlinePreviewListener("loyalty_home_hero", listener)
+        assertFalse(presenter.hasMountedInlineSlot("loyalty_home_hero"))
+    }
 }

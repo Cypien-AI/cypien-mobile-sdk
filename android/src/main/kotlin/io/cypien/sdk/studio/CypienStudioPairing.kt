@@ -180,12 +180,20 @@ class CypienStudioPairing(
                 .ifEmpty { preview.optString("layer_uid") }
                 .ifEmpty { previewId }
             val name = preview.optString("name", "Studio Preview").ifEmpty { "Studio Preview" }
+            val targeting = preview.optJSONObject("targeting")
+            val slotKey = preview.optString("slotKey")
+                .ifEmpty { preview.optString("slot_key") }
+                .ifEmpty { targeting?.optString("slotKey").orEmpty() }
+                .ifEmpty { targeting?.optString("slot_key").orEmpty() }
+                .trim()
+                .takeIf { it.isNotEmpty() }
 
             presenter?.presentPreview(
                 html = html,
                 presentation = presentation,
                 layerUid = layerUid,
-                name = name
+                name = name,
+                slotKey = slotKey
             )
         } catch (_: Throwable) {
         }

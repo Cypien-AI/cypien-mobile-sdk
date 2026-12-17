@@ -270,4 +270,60 @@ final class GenUiInAppAndStudioTests: XCTestCase {
         XCTAssertFalse(studio.isPaired)
         XCTAssertNil(studio.sessionToken)
     }
+
+    func testStudioInlineSlotPreviewDecodesTargetingSlotKeyAndRoutesInline() async throws {
+        let previewJSON = """
+        {
+          "status": "active",
+          "activePreview": {
+            "previewId": "prev_inline_1",
+            "presentation": "inline_slot",
+            "html": "<div>Inline Hero</div>",
+            "name": "Hero Inline",
+            "targeting": {
+              "slotKey": "loyalty_home_hero"
+            }
+          }
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(CypienStudioSessionResponse.self, from: previewJSON)
+        XCTAssertEqual(decoded.activePreview?.presentation, .inlineSlot)
+        XCTAssertEqual(decoded.activePreview?.slotKey, "loyalty_home_hero")
+
+        let presenter = CypienInAppPresenter(
+            workspaceId: "63",
+            apiKey: "cyp_test_key",
+            baseURL: URL(string: "https://gateway.cypien.ai")!,
+            eventEmitter: { _, _ in },
+            frequencyStore: CypienInAppFrequencyStore(defaults: testDefaults)
+        )
+
+        presenter.registerInlineSlot("loyalty_home_hero")
+        XCTAssertTrue(presenter.hasMountedInlineSlot(for: "loyalty_home_hero"))
+        XCTAssertFalse(presenter.hasMountedInlineSlot(for: "other_slot"))
+
+        let studio = CypienStudioPairing(
+            workspaceId: "63",
+            apiKey: "cyp_test_key",
+            baseURL: URL(string: "https://gateway.cypien.ai")!,
+            presenter: presenter,
+            requestExecutor: { _ in (previewJSON, 200) }
+        )
+
+        await studio.pollOnce(token: "tok_inline")
+        XCTAssertEqual(presenter.message(forSlotKey: "loyalty_home_hero")?.layerUid, "prev_inline_1")
+        XCTAssertEqual(presenter.activeInlinePreviewsSnapshot()["loyalty_home_hero"]?.html, "<div>Inline Hero</div>")
+
+        // Wildcard preview matches any slot
+        presenter.presentPreview(html: "<div>Wildcard</div>", presentation: .inlineSlot, layerUid: "prev_wild")
+        XCTAssertEqual(presenter.message(forSlotKey: "other_slot")?.layerUid, "prev_wild")
+
+        // Clearing removes preview
+        presenter.clearInlinePreview(forSlotKey: "loyalty_home_hero")
+        XCTAssertNil(presenter.message(forSlotKey: "loyalty_home_hero"))
+
+        presenter.unregisterInlineSlot("loyalty_home_hero")
+        XCTAssertFalse(presenter.hasMountedInlineSlot(for: "loyalty_home_hero"))
+    }
 }
