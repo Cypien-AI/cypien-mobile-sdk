@@ -271,7 +271,18 @@ public final class CypienStudioPairing {
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: .cypienStudioPairingDidChange, object: self)
         }
-        snapCurrentScreen()
+        // Delay initial auto-snap so deep-link / cold-launch UIWindow transition settles first
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self = self, self.sessionToken == trimmed else { return }
+            if CypienInAppPresenter.findKeyWindow() != nil {
+                self.snapCurrentScreen()
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                    guard let self = self, self.sessionToken == trimmed else { return }
+                    self.snapCurrentScreen()
+                }
+            }
+        }
     }
 
     public func unpair() {
@@ -422,6 +433,7 @@ public final class CypienStudioPairing {
         guard let url = snapURL() else { return }
 
         var payload: [String: Any] = [
+            "token": token,
             "sessionToken": token,
             "screenName": screenName,
             "platform": "ios",

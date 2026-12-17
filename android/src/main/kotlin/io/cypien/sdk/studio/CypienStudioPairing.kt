@@ -7,9 +7,11 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -86,7 +88,21 @@ class CypienStudioPairing(
         lastPreviewId = null
         logHandler?.invoke("Studio paired — session=$trimmed")
         startPolling(trimmed)
-        snapCurrentScreen()
+        // Delay initial auto-snap so deep-link / cold-launch Activity window settles first
+        try {
+            mainHandler.postDelayed({
+                if (sessionToken != trimmed) return@postDelayed
+                if (activityProvider() != null) {
+                    snapCurrentScreen()
+                } else {
+                    mainHandler.postDelayed({
+                        if (sessionToken == trimmed) snapCurrentScreen()
+                    }, 1200L)
+                }
+            }, 600L)
+        } catch (_: Throwable) {
+            snapCurrentScreen()
+        }
     }
 
     fun unpair() {
@@ -118,9 +134,12 @@ class CypienStudioPairing(
         try {
             mainHandler.post {
                 val activity = activityProvider() ?: return@post
-                val snapshot = capturePrivacySafeSnapshot(activity) ?: return@post
-                scope.launch {
-                    uploadSnapshot(token, resolvedScreen, snapshot.first, snapshot.second, snapshot.third)
+                capturePrivacySafeSnapshotAsync(activity, mainHandler) { snapshot ->
+                    if (snapshot != null) {
+                        scope.launch {
+                            uploadSnapshot(token, resolvedScreen, snapshot.first, snapshot.second, snapshot.third)
+                        }
+                    }
                 }
             }
         } catch (_: Throwable) {
@@ -207,6 +226,7 @@ class CypienStudioPairing(
         height: Int
     ) {
         val payload = JSONObject().apply {
+            put("token", token)
             put("sessionToken", token)
             put("screenName", screenName)
             put("platform", "android")
@@ -285,10 +305,11 @@ class CypienStudioPairing(
             }
 
             val schemeMatches = uri.scheme?.equals("cypien-studio", ignoreCase = true) == true
-            val hostMatches = uri.host?.equals("cypien-studio", ignoreCase = true) == true
+            val hostMatches = uri.host?.equals("cypien-studio", ignoreCase = true) == true ||
+                uri.host?.equals("studio", ignoreCase = true) == true
             val pathMatches = uri.path
                 ?.split("/")
-                ?.any { it.equals("cypien-studio", ignoreCase = true) } == true
+                ?.any { it.equals("cypien-studio", ignoreCase = true) || it.equals("studio", ignoreCase = true) } == true
 
             if (!schemeMatches && !hostMatches && !pathMatches) {
                 return null
@@ -299,12 +320,83 @@ class CypienStudioPairing(
                 val idx = pair.indexOf('=')
                 if (idx <= 0) continue
                 val key = URLDecoder.decode(pair.substring(0, idx), "UTF-8")
-                if (key.equals("session", ignoreCase = true)) {
+                if (key.equals("pair", ignoreCase = true) ||
+                    key.equals("session", ignoreCase = true) ||
+                    key.equals("token", ignoreCase = true)
+                ) {
                     val value = URLDecoder.decode(pair.substring(idx + 1), "UTF-8").trim()
                     if (value.isNotEmpty()) return value
                 }
             }
             return null
+        }
+
+        internal fun capturePrivacySafeSnapshotAsync(
+            activity: Activity,
+            handler: Handler,
+            onResult: (Triple<ByteArray, Int, Int>?) -> Unit
+        ) {
+            val window = activity.window
+            val root = window?.decorView?.rootView
+            if (window == null || root == null || root.width <= 0 || root.height <= 0) {
+                onResult(null)
+                return
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try {
+                    val fullBitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+                    PixelCopy.request(
+                        window,
+                        fullBitmap,
+                        { copyResult ->
+                            if (copyResult == PixelCopy.SUCCESS) {
+                                val encoded = scaleMaskAndEncode(fullBitmap, root)
+                                fullBitmap.recycle()
+                                onResult(encoded)
+                            } else {
+                                fullBitmap.recycle()
+                                onResult(capturePrivacySafeSnapshot(activity))
+                            }
+                        },
+                        handler
+                    )
+                    return
+                } catch (_: Throwable) {
+                    // Fall back to software capture below
+                }
+            }
+            onResult(capturePrivacySafeSnapshot(activity))
+        }
+
+        private fun scaleMaskAndEncode(fullBitmap: Bitmap, root: View): Triple<ByteArray, Int, Int>? {
+            if (root.width <= 0 || root.height <= 0) return null
+            val scale = min(1.0f, MAX_SNAPSHOT_WIDTH.toFloat() / root.width.toFloat())
+            val targetW = (root.width * scale).roundToInt().coerceAtLeast(1)
+            val targetH = (root.height * scale).roundToInt().coerceAtLeast(1)
+
+            val scaled = Bitmap.createScaledBitmap(fullBitmap, targetW, targetH, true)
+            val canvas = Canvas(scaled)
+            canvas.save()
+            canvas.scale(scale, scale)
+
+            val maskPaint = Paint().apply {
+                color = Color.parseColor("#CBD5E1")
+                style = Paint.Style.FILL
+            }
+            val rootLoc = IntArray(2)
+            root.getLocationOnScreen(rootLoc)
+            val sensitiveRects = ArrayList<Rect>()
+            collectSensitiveRects(root, rootLoc, sensitiveRects)
+            for (r in sensitiveRects) {
+                canvas.drawRect(r, maskPaint)
+            }
+            canvas.restore()
+
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+            if (scaled !== fullBitmap) scaled.recycle()
+            return Triple(out.toByteArray(), targetW, targetH)
         }
 
         internal fun capturePrivacySafeSnapshot(activity: Activity): Triple<ByteArray, Int, Int>? {
@@ -319,7 +411,12 @@ class CypienStudioPairing(
             val canvas = Canvas(bitmap)
             canvas.save()
             canvas.scale(scale, scale)
-            root.draw(canvas)
+            try {
+                root.draw(canvas)
+            } catch (_: Throwable) {
+                bitmap.recycle()
+                return null
+            }
 
             // Mask all visible EditText fields before JPEG encoding
             val maskPaint = Paint().apply {
