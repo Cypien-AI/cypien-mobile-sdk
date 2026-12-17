@@ -44,6 +44,53 @@ public final class Cypien {
     internal var runtimeCoordinator: RuntimeCoordinator?
     internal var emitter: Emitter?
     internal var storage: StorageProvider?
+    public internal(set) var diagnostics: CypienDiagnostics?
+
+    /// Current SDK version string.
+    public var sdkVersion: String { CypienWebViewBridge.sdkVersion }
+
+    /// Host app marketing version (`CFBundleShortVersionString`), or `"unknown"`.
+    public var appVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "unknown"
+    }
+
+    /// Current resolved remote config (kill-switch, per-module toggles, sampling, OTA bridge override).
+    public var remoteConfig: CypienRemoteConfig {
+        workspaceSettings.remoteConfig
+    }
+
+    /// Whether the SDK is globally enabled (kill-switch & version blocking).
+    public var isSdkEnabled: Bool {
+        remoteConfig.isSdkEnabled(sdkVersion: sdkVersion, appVersion: appVersion)
+    }
+
+    /// Whether a specific SDK module is enabled by remote config (also checks global kill-switch & version blocking).
+    public func isModuleEnabled(_ module: CypienRemoteModule) -> Bool {
+        remoteConfig.isModuleEnabled(module, sdkVersion: sdkVersion, appVersion: appVersion)
+    }
+
+    /// Whether verbose debug logging is enabled either locally (`config.debugMode`) or remotely (`debugDeviceIds`).
+    public var isRemoteDebugEnabled: Bool {
+        config?.debugMode == true || remoteConfig.isRemoteDebugEnabled(deviceId: anonymousId)
+    }
+
+    /// Sends a crash-proof, throttled, PII-free diagnostic report to `POST /sdk/v1/diagnostics`.
+    @discardableResult
+    public func reportDiagnostic(
+        module: String,
+        severity: CypienDiagnosticSeverity = .error,
+        errorCode: String,
+        message: String,
+        screenName: String? = nil
+    ) -> Bool {
+        diagnostics?.report(
+            module: module,
+            severity: severity,
+            errorCode: errorCode,
+            message: message,
+            screenName: screenName
+        ) ?? false
+    }
 
     /// Resolved workspace settings — starts as provided value or cached, then
     /// refreshed from remote in the background (stale-while-revalidate).
@@ -100,13 +147,33 @@ public final class Cypien {
             return
         }
 
+        let storage = StorageProvider()
+        let deviceId = storage.getOrCreateAnonymousId()
+        let currentAppVersion = appVersion
+        let currentSdkVersion = sdkVersion
+        let diag = CypienDiagnostics(
+            baseURL: config.workspaceBaseURL ?? config.endpointURL,
+            apiKey: config.apiKey,
+            sdkVersion: currentSdkVersion,
+            appVersion: currentAppVersion,
+            osVersion: DeviceTracker.shared.deviceTrack.osVersion,
+            deviceIdProvider: { [weak storage] in storage?.getOrCreateAnonymousId() ?? "" },
+            screenNameProvider: { [weak self] in self?.screenManager?.currentScreen?.screen },
+            enabledProvider: { [weak self] in self?.isSdkEnabled ?? true }
+        )
+        self.diagnostics = diag
+
         // ── Resolve workspace settings (stale-while-revalidate) ───────────────
         let fetcher = WorkspaceSettingsFetcher(
             workspaceId: config.workspaceId,
             endpointURL: config.endpointURL,
             workspaceBaseURL: config.workspaceBaseURL,
             apiKey: config.apiKey,
-            debugMode: config.debugMode
+            debugMode: config.debugMode,
+            sdkVersion: currentSdkVersion,
+            appVersion: currentAppVersion,
+            deviceId: deviceId,
+            diagnostics: diag
         )
         let settingsLoad = fetcher.load(
             manualSettings: config.workspaceSettings,
@@ -128,7 +195,6 @@ public final class Cypien {
         let resolvedConfig = config.resolved(with: initial)
         self.config = resolvedConfig
 
-        let storage = StorageProvider()
         let sessionMgr = SessionManager(storage: storage)
         let screenMgr = ScreenManager(settingsProvider: { [weak self] in
             self?.workspaceSettings ?? .empty
@@ -138,7 +204,16 @@ public final class Cypien {
             storage: storage,
             telemetryEnabled: { [weak self] in
                 self?.isTelemetryEnabled ?? false
-            }
+            },
+            flushIntervalProvider: { [weak self] in
+                guard let self else { return resolvedConfig.emitInterval }
+                let remoteFlush = self.workspaceSettings.remoteConfig.flushIntervalSec
+                return remoteFlush > 0 ? remoteFlush : (self.config?.emitInterval ?? 15.0)
+            },
+            maxBatchSizeProvider: { [weak self] in
+                self?.workspaceSettings.remoteConfig.maxBatchSize ?? 50
+            },
+            diagnostics: diag
         )
         let conversionMgr = ConversionManager(
             storage: storage,
@@ -177,14 +252,28 @@ public final class Cypien {
             config: resolvedConfig,
             eventEmitter: { [weak self] event, params in
                 self?.track(event: event, parameters: params)
-            }
+            },
+            isEnabledProvider: { [weak self] in
+                self?.isModuleEnabled(.inAppGenUi) ?? false
+            },
+            cooldownSecProvider: { [weak self] in
+                self?.workspaceSettings.remoteConfig.inAppCooldownSec ?? 0
+            },
+            bridgeOverrideJsProvider: { [weak self] in
+                self?.workspaceSettings.remoteConfig.webViewBridgeOverrideJs
+            },
+            diagnostics: diag
         )
         let studioMgr   = CypienStudioPairing(
             config: resolvedConfig,
             presenter: inAppMgr,
             logHandler: { [weak self] message in
                 self?.log(message)
-            }
+            },
+            isEnabledProvider: { [weak self] in
+                self?.isModuleEnabled(.studioPairing) ?? false
+            },
+            diagnostics: diag
         )
         let dynContentMgr = DynamicContentManager()
         let triggerMgr    = TriggerManager()
@@ -250,12 +339,14 @@ public final class Cypien {
         }
 
         // ── Background Experiment V2 manifest prefetch ─────────────────────────
-        Task.detached(priority: .utility) { [weak expV2Mgr] in
+        Task.detached(priority: .utility) { [weak self, weak expV2Mgr] in
+            guard self?.isModuleEnabled(.experiments) == true else { return }
             _ = await expV2Mgr?.refreshManifest()
         }
 
         // ── Background GenUI In-App manifest prefetch ──────────────────────────
-        Task.detached(priority: .utility) { [weak inAppMgr] in
+        Task.detached(priority: .utility) { [weak self, weak inAppMgr] in
+            guard self?.isModuleEnabled(.inAppGenUi) == true else { return }
             _ = await inAppMgr?.refreshManifest()
         }
     }
@@ -273,8 +364,12 @@ public final class Cypien {
         title: String? = nil,
         params: [String: Any]? = nil
     ) {
-        studioPairing?.onScreenTracked(screenName)
-        inAppPresenter?.evaluateForScreen(screenName)
+        if isModuleEnabled(.studioPairing) {
+            studioPairing?.onScreenTracked(screenName)
+        }
+        if isModuleEnabled(.inAppGenUi) {
+            inAppPresenter?.evaluateForScreen(screenName)
+        }
         guard checkTracking() else { return }
         screenManager?.trackScreen(screenName, title: title, params: params)
     }
@@ -286,8 +381,12 @@ public final class Cypien {
         title: String? = nil,
         params: [String: Any]? = nil
     ) {
-        studioPairing?.onScreenTracked(screenName)
-        inAppPresenter?.evaluateForScreen(screenName)
+        if isModuleEnabled(.studioPairing) {
+            studioPairing?.onScreenTracked(screenName)
+        }
+        if isModuleEnabled(.inAppGenUi) {
+            inAppPresenter?.evaluateForScreen(screenName)
+        }
         guard checkTracking() else { return }
         var merged = params ?? [:]
         merged["page_location"] = path
@@ -541,11 +640,15 @@ public final class Cypien {
 
     /// Whether remote telemetry collection and delivery are enabled.
     public var isTelemetryEnabled: Bool {
-        CypienTelemetryPolicy.allows(
+        let sampleIdentifier = storage?.getOrCreateAnonymousId() ?? sessionManager?.currentSession?.sessionId ?? ""
+        let remoteTrackingAllowed = workspaceSettings.mobileSettings.telemetryEnabled
+            && isModuleEnabled(.tracking)
+            && remoteConfig.shouldSample(identifier: sampleIdentifier)
+        return CypienTelemetryPolicy.allows(
             initialized: isInitialized,
             settingsResolved: telemetrySettingsResolved,
             optedOut: isOptedOut,
-            remoteEnabled: workspaceSettings.mobileSettings.telemetryEnabled,
+            remoteEnabled: remoteTrackingAllowed,
             trackingConsentGranted: locationController.trackingConsentGranted,
             locationPermissionGranted: CypienLocationAuthorization.isGranted,
             requireLocationPermissionForTracking: config?.requireLocationPermissionForTracking == true
@@ -615,10 +718,14 @@ public final class Cypien {
             pendingDeepLinkURL = url
             log("📎 Deep link stored pending workspace overrides: \(url.absoluteString)")
         }
-        // Always apply Experiment V2 QA preview override (`cypien_ab_test_arm`) immediately
-        experimentV2Manager?.applyDeepLinkOverride(url: url)
-        // Always handle Zero-Upload Studio pairing (`cypien-studio?session=<token>`) immediately
-        studioPairing?.handleDeepLink(url)
+        // Always apply Experiment V2 QA preview override (`cypien_ab_test_arm`) when experiments enabled
+        if isModuleEnabled(.experiments) {
+            experimentV2Manager?.applyDeepLinkOverride(url: url)
+        }
+        // Handle Zero-Upload Studio pairing (`cypien-studio?session=<token>`) when studioPairing enabled
+        if isModuleEnabled(.studioPairing) {
+            studioPairing?.handleDeepLink(url)
+        }
         // Always call handle immediately so UTM params are stored even without overrides
         DeepLinkManager.shared.handle(url: url)
     }
@@ -640,6 +747,12 @@ public final class Cypien {
         if networkActive { NetworkInterceptor.register() } else { NetworkInterceptor.unregister() }
         if active { emitter?.startPeriodicEmit() } else { emitter?.stopPeriodicEmit() }
         if active { triggerManager?.start() } else { triggerManager?.stop() }
+        if !isModuleEnabled(.studioPairing) && studioPairing?.isPaired == true {
+            studioPairing?.unpair()
+        }
+        if !isModuleEnabled(.inAppGenUi) {
+            inAppPresenter?.dismiss(emitCloseEvent: false)
+        }
         reconcileGeofences()
     }
 
@@ -687,7 +800,7 @@ public final class Cypien {
 
     internal func log(_ message: String) {
         let full = "[CypienSDK] \(message)"
-        if config?.debugMode == true {
+        if isRemoteDebugEnabled {
             print(full)
         }
         logObserver?(full)
@@ -1121,23 +1234,27 @@ public struct CypienExperimentsAPI {
     /// Fetches (or uses cached) Experiment V2 manifest and resolves the deterministic arm for `experimentKey`.
     /// Emits `cypien_experiment_assigned` once per session for non-preview assignments.
     public func getArm(experimentKey: String) async -> ExperimentV2ArmAssignment? {
-        await sdk?.experimentV2Manager?.getArm(experimentKey: experimentKey)
+        guard sdk?.isModuleEnabled(.experiments) == true else { return nil }
+        return await sdk?.experimentV2Manager?.getArm(experimentKey: experimentKey)
     }
 
     /// Synchronously resolves the arm from the cached manifest without network I/O.
     public func cachedArm(experimentKey: String) -> ExperimentV2ArmAssignment? {
-        sdk?.experimentV2Manager?.cachedArm(experimentKey: experimentKey)
+        guard sdk?.isModuleEnabled(.experiments) == true else { return nil }
+        return sdk?.experimentV2Manager?.cachedArm(experimentKey: experimentKey)
     }
 
     /// Refreshes the Experiment V2 manifest from the backend.
     @discardableResult
     public func refreshManifest(force: Bool = true) async -> ExperimentV2Manifest? {
-        await sdk?.experimentV2Manager?.refreshManifest(force: force)
+        guard sdk?.isModuleEnabled(.experiments) == true else { return nil }
+        return await sdk?.experimentV2Manager?.refreshManifest(force: force)
     }
 
     /// Returns all currently assigned arms from the cached manifest (read-only, for debug/inspection).
     public func allAssignedArms() -> [ExperimentV2ArmAssignment] {
-        sdk?.experimentV2Manager?.allAssignedArms() ?? []
+        guard sdk?.isModuleEnabled(.experiments) == true else { return [] }
+        return sdk?.experimentV2Manager?.allAssignedArms() ?? []
     }
 
     /// Tracks a canonical `cypien_experiment_exposed` event, deduplicated per session.
@@ -1148,6 +1265,7 @@ public struct CypienExperimentsAPI {
         bindingUid: String? = nil,
         moduleType: String? = nil
     ) {
+        guard sdk?.isModuleEnabled(.experiments) == true else { return }
         sdk?.experimentV2Manager?.trackExposure(
             experimentKey: experimentKey,
             surface: surface,
@@ -1165,6 +1283,7 @@ public struct CypienExperimentsAPI {
         bindingUid: String? = nil,
         moduleType: String? = nil
     ) {
+        guard sdk?.isModuleEnabled(.experiments) == true else { return }
         sdk?.experimentV2Manager?.trackExposure(
             assignment: assignment,
             surface: surface,
@@ -1206,7 +1325,8 @@ public struct CypienRecommendationsAPI {
         sku: String? = nil,
         limit: Int? = nil
     ) async -> CypienRecommendationResult {
-        guard let manager = sdk?.recommendationManager else {
+        guard sdk?.isModuleEnabled(.recommendations) == true,
+              let manager = sdk?.recommendationManager else {
             return CypienRecommendationResult(slotKey: slotKey)
         }
         return await manager.fetch(slotKey: slotKey, sku: sku, limit: limit)
@@ -1214,17 +1334,20 @@ public struct CypienRecommendationsAPI {
 
     /// Records a viewed product SKU into the local `RECENTLY_VIEWED` store (max 50, 30-day TTL).
     public func recordViewedProduct(sku: String) {
+        guard sdk?.isModuleEnabled(.recommendations) == true else { return }
         sdk?.recommendationManager?.recordViewedProduct(sku: sku)
     }
 
     /// Returns active locally tracked recently viewed SKUs, newest first.
     public func getRecentlyViewedSkus(limit: Int = RecommendationManager.maxRecentlyViewedCount) -> [String] {
-        sdk?.recommendationManager?.getRecentlyViewedSkus(limit: limit) ?? []
+        guard sdk?.isModuleEnabled(.recommendations) == true else { return [] }
+        return sdk?.recommendationManager?.getRecentlyViewedSkus(limit: limit) ?? []
     }
 
     /// Hydrates locally tracked recently viewed SKUs via `GET /script/products/v1/cards`.
     public func fetchRecentlyViewed(limit: Int = 10) async -> [CypienProductCard] {
-        await sdk?.recommendationManager?.fetchRecentlyViewed(limit: limit) ?? []
+        guard sdk?.isModuleEnabled(.recommendations) == true else { return [] }
+        return await sdk?.recommendationManager?.fetchRecentlyViewed(limit: limit) ?? []
     }
 
     /// Emits `cypien_recommendation_impression`.
@@ -1234,6 +1357,7 @@ public struct CypienRecommendationsAPI {
         strategy: String? = nil,
         listingUid: String? = nil
     ) {
+        guard sdk?.isModuleEnabled(.recommendations) == true else { return }
         sdk?.recommendationManager?.trackImpression(
             slotKey: slotKey,
             cards: cards,
@@ -1250,6 +1374,7 @@ public struct CypienRecommendationsAPI {
         strategy: String? = nil,
         listingUid: String? = nil
     ) {
+        guard sdk?.isModuleEnabled(.recommendations) == true else { return }
         sdk?.recommendationManager?.trackClick(
             slotKey: slotKey,
             card: card,
@@ -1273,16 +1398,19 @@ public struct CypienInAppAPI {
     /// Fetches `GET /sdk/v1/in-app/manifest` and updates cached messages.
     @discardableResult
     public func refreshManifest() async -> [CypienInAppMessage] {
-        await sdk?.inAppPresenter?.refreshManifest() ?? []
+        guard sdk?.isModuleEnabled(.inAppGenUi) == true else { return [] }
+        return await sdk?.inAppPresenter?.refreshManifest() ?? []
     }
 
     /// Returns currently cached manifest messages.
     public func cachedMessages() -> [CypienInAppMessage] {
-        sdk?.inAppPresenter?.cachedMessagesSnapshot() ?? []
+        guard sdk?.isModuleEnabled(.inAppGenUi) == true else { return [] }
+        return sdk?.inAppPresenter?.cachedMessagesSnapshot() ?? []
     }
 
     /// Presents a `CypienInAppMessage` using its configured presentation mode.
     public func present(_ message: CypienInAppMessage, ignoreFrequencyCap: Bool = false) {
+        guard sdk?.isModuleEnabled(.inAppGenUi) == true else { return }
         sdk?.inAppPresenter?.present(message, ignoreFrequencyCap: ignoreFrequencyCap)
     }
 
@@ -1293,6 +1421,7 @@ public struct CypienInAppAPI {
         layerUid: String = "studio_preview",
         name: String = "Studio Preview"
     ) {
+        guard sdk?.isModuleEnabled(.inAppGenUi) == true else { return }
         sdk?.inAppPresenter?.presentPreview(
             html: html,
             presentation: presentation,
@@ -1329,6 +1458,7 @@ public struct CypienStudioAPI {
 
     /// Pairs the SDK with a Studio session token and starts 2.5s preview polling.
     public func pair(sessionToken: String) {
+        guard sdk?.isModuleEnabled(.studioPairing) == true else { return }
         sdk?.studioPairing?.pair(sessionToken: sessionToken)
     }
 
@@ -1339,6 +1469,7 @@ public struct CypienStudioAPI {
 
     /// Captures a privacy-safe JPEG snapshot of the current key window and POSTs to `/sdk/v1/studio/snap`.
     public func snapCurrentScreen(screenName: String? = nil) {
+        guard sdk?.isModuleEnabled(.studioPairing) == true else { return }
         sdk?.studioPairing?.snapCurrentScreen(screenName: screenName)
     }
 }

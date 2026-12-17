@@ -22,6 +22,9 @@ import type {
   CypienInAppPresentation,
   CypienInAppMessage,
   ShowInAppPreviewOptions,
+  CypienRemoteModule,
+  CypienRemoteConfig,
+  CypienDiagnosticSeverity,
 } from './types';
 
 export * from './types';
@@ -596,6 +599,34 @@ export const studio = {
   },
 };
 
+// ── Remote Control & Diagnostics (CYP-2141) ────────────────────────────────
+
+/** Returns the current resolved remote config (kill-switch, module toggles, sampling, OTA bridge override). */
+export function getRemoteConfig(): Promise<CypienRemoteConfig> {
+  return CypienSDKNative.getRemoteConfig() as Promise<CypienRemoteConfig>;
+}
+
+/** Whether the SDK is globally enabled (kill-switch & version blocking). */
+export function isSdkEnabled(): Promise<boolean> {
+  return CypienSDKNative.isSdkEnabled() as Promise<boolean>;
+}
+
+/** Whether a specific SDK module is enabled by remote config. */
+export function isModuleEnabled(module: CypienRemoteModule): Promise<boolean> {
+  return CypienSDKNative.isModuleEnabled(module) as Promise<boolean>;
+}
+
+/** Reports a throttled, PII-free diagnostic event to `POST /sdk/v1/diagnostics`. */
+export function reportDiagnostic(
+  module: string,
+  severity: CypienDiagnosticSeverity,
+  errorCode: string,
+  message: string,
+  screenName?: string
+): void {
+  CypienSDKNative.reportDiagnostic(module, severity, errorCode, message, screenName ?? null);
+}
+
 // ── Namespace export ───────────────────────────────────────────────────────
 
 export const Cypien = {
@@ -626,6 +657,10 @@ export const Cypien = {
   fetchRecentlyViewed,
   trackRecommendationImpression,
   trackRecommendationClick,
+  getRemoteConfig,
+  isSdkEnabled,
+  isModuleEnabled,
+  reportDiagnostic,
   commerce,
   content,
   abTest,

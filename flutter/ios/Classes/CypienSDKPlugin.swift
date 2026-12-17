@@ -102,6 +102,32 @@ public class CypienSDKPlugin: NSObject, FlutterPlugin {
             Cypien.shared.studio.snapCurrentScreen(screenName: args["screenName"] as? String)
             result(nil)
 
+        // Remote Control & Diagnostics (CYP-2141)
+        case "getRemoteConfig":
+            result(Cypien.shared.remoteConfig.toDictionary())
+        case "isSdkEnabled":
+            result(Cypien.shared.isSdkEnabled)
+        case "isModuleEnabled":
+            if let raw = args["module"] as? String, let mod = CypienRemoteModule(wireName: raw) {
+                result(Cypien.shared.isModuleEnabled(mod))
+            } else {
+                result(false)
+            }
+        case "reportDiagnostic":
+            let module = args["module"] as? String ?? "flutter"
+            let severity = CypienDiagnosticSeverity(wireValue: args["severity"] as? String ?? "error")
+            let errorCode = args["errorCode"] as? String ?? "UNKNOWN"
+            let message = args["message"] as? String ?? ""
+            let screenName = args["screenName"] as? String
+            Cypien.shared.reportDiagnostic(
+                module: module,
+                severity: severity,
+                errorCode: errorCode,
+                message: message,
+                screenName: screenName
+            )
+            result(nil)
+
         default:
             result(FlutterMethodNotImplemented)
         }

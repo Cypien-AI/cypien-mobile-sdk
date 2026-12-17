@@ -32,7 +32,10 @@ internal class Emitter(
     private val config: CypienConfig,
     queueOverride: DurableEventQueue? = null,
     retryAttemptStart: Int = 0,
-    private val telemetryEnabled: () -> Boolean = { true }
+    private val telemetryEnabled: () -> Boolean = { true },
+    private val flushIntervalSecProvider: () -> Long = { config.emitInterval },
+    private val maxBatchSizeProvider: () -> Int = { 50 },
+    private val diagnostics: io.cypien.sdk.core.CypienDiagnostics? = null
 ) {
     private val queue = queueOverride ?: DurableEventQueue.shared(StorageProvider(ctx).prefs)
     private val executor = Executors.newSingleThreadScheduledExecutor()
@@ -48,10 +51,11 @@ internal class Emitter(
 
     fun startPeriodicEmit() {
         timerFuture?.cancel(false)
+        val intervalSec = flushIntervalSecProvider().coerceAtLeast(1L)
         timerFuture = executor.scheduleWithFixedDelay(
             ::flushBuffer,
-            config.emitInterval,
-            config.emitInterval,
+            intervalSec,
+            intervalSec,
             TimeUnit.SECONDS
         )
     }
@@ -210,7 +214,8 @@ internal class Emitter(
     }
 
     private fun nextBatch(): List<Map<String, Any>>? {
-        val events = queue.batch { candidate ->
+        val maxEvents = maxBatchSizeProvider().coerceAtLeast(1)
+        val events = queue.batch(maxEvents = maxEvents) { candidate ->
             buildBodyJson(candidate).toString().toByteArray(Charsets.UTF_8).size
         }
         return events.takeIf { it.isNotEmpty() }
@@ -236,6 +241,12 @@ internal class Emitter(
             }
         } catch (error: Exception) {
             log("Send setup error: ${error.message} — retaining queued events")
+            diagnostics?.report(
+                module = "emitter",
+                severity = io.cypien.sdk.core.CypienDiagnosticSeverity.ERROR,
+                errorCode = "COLLECT_SETUP_ERROR",
+                message = "Collect setup error: ${error.message ?: error.javaClass.simpleName}"
+            )
             return BatchResult.Retry(null)
         }
         activeConnection = connection

@@ -7,6 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
@@ -28,6 +29,10 @@ internal class WorkspaceSettingsFetcher(
     private val apiKey: String = "",
     private val appId: String = "",
     private val debugMode: Boolean = false,
+    private val sdkVersion: String = io.cypien.sdk.webview.CypienWebViewBridge.SDK_VERSION,
+    private val appVersion: String = "unknown",
+    private val deviceId: String = "",
+    private val diagnostics: CypienDiagnostics? = null,
     private val now: () -> Long = System::currentTimeMillis,
     private val endpointLoader: (suspend (String) -> EndpointResult)? = null
 ) {
@@ -157,8 +162,19 @@ internal class WorkspaceSettingsFetcher(
     private suspend fun loadEndpoint(path: String): EndpointResult =
         endpointLoader?.invoke(path) ?: fetchFromEndpoint(path)
 
+    internal fun buildEndpointUrl(path: String): String {
+        if (path != "/sdk/v1/config") {
+            return "$baseURL${path}?workspaceId=${URLEncoder.encode(workspaceId, "UTF-8")}"
+        }
+        val params = mutableListOf<String>()
+        if (sdkVersion.isNotEmpty()) params += "sdkVersion=${URLEncoder.encode(sdkVersion, "UTF-8")}"
+        if (appVersion.isNotEmpty()) params += "appVersion=${URLEncoder.encode(appVersion, "UTF-8")}"
+        if (deviceId.isNotEmpty()) params += "deviceId=${URLEncoder.encode(deviceId, "UTF-8")}"
+        return if (params.isEmpty()) "$baseURL$path" else "$baseURL$path?${params.joinToString("&")}"
+    }
+
     private fun fetchFromEndpoint(path: String): EndpointResult {
-        val url = if (path == "/sdk/v1/config") "$baseURL$path" else "$baseURL${path}?workspaceId=$workspaceId"
+        val url = buildEndpointUrl(path)
         val conn = try {
             (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod  = "GET"
@@ -193,9 +209,23 @@ internal class WorkspaceSettingsFetcher(
                     val etag = conn.getHeaderField("ETag")
                     EndpointResult.Success(parseResponse(JSONObject(body)), body, etag)
                 }
-                else -> EndpointResult.Unavailable
+                else -> {
+                    diagnostics?.report(
+                        module = "config",
+                        severity = CypienDiagnosticSeverity.WARN,
+                        errorCode = "CONFIG_HTTP_${conn.responseCode}",
+                        message = "Config fetch failed for $path with HTTP ${conn.responseCode}"
+                    )
+                    EndpointResult.Unavailable
+                }
             }
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            diagnostics?.report(
+                module = "config",
+                severity = CypienDiagnosticSeverity.ERROR,
+                errorCode = "CONFIG_FETCH_ERROR",
+                message = "Config fetch/decode failed for $path: ${err.message ?: err.javaClass.simpleName}"
+            )
             EndpointResult.Unavailable
         } finally {
             conn.disconnect()
@@ -592,7 +622,42 @@ internal class WorkspaceSettingsFetcher(
             moduleSettings = modSettings,
             cypienProductUrls = cypienProductUrls,
             workspaceSpace = root.optString("workspaceSpace").takeIf { it.isNotEmpty() && it != "null" },
-            geoZones = geoZones
+            geoZones = geoZones,
+            remoteConfig = parseRemoteConfig(root)
+        )
+    }
+
+    private fun parseRemoteConfig(root: JSONObject): CypienRemoteConfig {
+        val rc = root.optJSONObject("remoteConfig")
+        val mods = rc?.optJSONObject("modules")
+        val effectiveEnabled = when {
+            root.has("effectiveEnabled") && !root.isNull("effectiveEnabled") -> root.optBoolean("effectiveEnabled", true)
+            rc != null && rc.has("effectiveEnabled") && !rc.isNull("effectiveEnabled") -> rc.optBoolean("effectiveEnabled", true)
+            else -> true
+        }
+        fun JSONObject?.stringList(key: String): List<String> {
+            val arr = this?.optJSONArray(key) ?: return emptyList()
+            return (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotEmpty() } }
+        }
+        val overrideRaw = rc?.optString("webViewBridgeOverrideJs")?.takeIf { it.isNotEmpty() && it != "null" }
+        return CypienRemoteConfig(
+            sdkEnabled = rc?.optBoolean("sdkEnabled", true) ?: true,
+            effectiveEnabled = effectiveEnabled,
+            modules = CypienRemoteModulesConfig(
+                tracking = mods?.optBoolean("tracking", true) ?: true,
+                experiments = mods?.optBoolean("experiments", true) ?: true,
+                recommendations = mods?.optBoolean("recommendations", true) ?: true,
+                inAppGenUi = mods?.optBoolean("inAppGenUi", true) ?: true,
+                studioPairing = mods?.optBoolean("studioPairing", true) ?: true
+            ),
+            disabledSdkVersions = rc.stringList("disabledSdkVersions"),
+            disabledAppVersions = rc.stringList("disabledAppVersions"),
+            flushIntervalSec = rc?.optDouble("flushIntervalSec", 15.0)?.takeUnless { it.isNaN() } ?: 15.0,
+            maxBatchSize = rc?.optInt("maxBatchSize", 50) ?: 50,
+            sampleRate = rc?.optDouble("sampleRate", 1.0)?.takeUnless { it.isNaN() } ?: 1.0,
+            inAppCooldownSec = rc?.optDouble("inAppCooldownSec", 0.0)?.takeUnless { it.isNaN() } ?: 0.0,
+            debugDeviceIds = rc.stringList("debugDeviceIds"),
+            webViewBridgeOverrideJs = overrideRaw
         )
     }
 

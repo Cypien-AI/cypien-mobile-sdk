@@ -45,7 +45,9 @@ class CypienStudioPairing(
     private val presenter: CypienInAppPresenter?,
     private val activityProvider: () -> Activity?,
     private val logHandler: ((String) -> Unit)? = null,
-    private val httpExecutor: ((method: String, url: String, headers: Map<String, String>, body: String?) -> Pair<Int, String>?)? = null
+    private val httpExecutor: ((method: String, url: String, headers: Map<String, String>, body: String?) -> Pair<Int, String>?)? = null,
+    private val isEnabledProvider: () -> Boolean = { true },
+    private val diagnostics: io.cypien.sdk.core.CypienDiagnostics? = null
 ) {
     private val resolvedBaseURL: String = CypienInAppPresenter.deriveBaseURL(baseURL)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -70,12 +72,14 @@ class CypienStudioPairing(
     fun handleDeepLink(uri: Uri): Boolean = handleDeepLink(uri.toString())
 
     fun handleDeepLink(rawUrl: String): Boolean {
+        if (!isEnabledProvider()) return false
         val token = parseSessionToken(rawUrl) ?: return false
         pair(token)
         return true
     }
 
     fun pair(token: String) {
+        if (!isEnabledProvider()) return
         val trimmed = token.trim()
         if (trimmed.isEmpty()) return
         sessionToken = trimmed
@@ -94,6 +98,7 @@ class CypienStudioPairing(
     }
 
     fun onScreenTracked(screenName: String) {
+        if (!isEnabledProvider()) return
         val trimmed = screenName.trim()
         if (trimmed.isEmpty()) return
         currentScreenName = trimmed
@@ -107,6 +112,7 @@ class CypienStudioPairing(
 
     @JvmOverloads
     fun snapCurrentScreen(screenName: String? = null) {
+        if (!isEnabledProvider()) return
         val token = sessionToken ?: return
         val resolvedScreen = screenName ?: currentScreenName
         try {
@@ -207,7 +213,16 @@ class CypienStudioPairing(
         if (apiKey.isNotEmpty()) {
             headers["X-Cypien-Api-Key"] = apiKey
         }
-        execute("POST", snapUrl(), headers, payload.toString())
+        val res = execute("POST", snapUrl(), headers, payload.toString())
+        if (res == null || res.first !in 200..299) {
+            diagnostics?.report(
+                module = "studioPairing",
+                severity = io.cypien.sdk.core.CypienDiagnosticSeverity.WARN,
+                errorCode = "STUDIO_SNAP_HTTP_${res?.first ?: 0}",
+                message = "Studio snap upload failed (status=${res?.first ?: 0})",
+                screenName = screenName
+            )
+        }
     }
 
     private fun execute(

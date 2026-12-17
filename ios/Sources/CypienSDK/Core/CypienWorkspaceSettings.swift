@@ -28,6 +28,9 @@ public struct CypienWorkspaceSettings {
     /// Geo-zones published by the workspace dashboard for location context.
     public let geoZones: [CypienGeoZone]
 
+    /// Remote kill-switch, per-module toggles, version blocking, sampling, and OTA bridge override.
+    public let remoteConfig: CypienRemoteConfig
+
     // MARK: - Phase 2: Content & Interest
 
     /// Content slot definitions and description settings
@@ -89,13 +92,15 @@ public struct CypienWorkspaceSettings {
         cypienProductUrls: [String] = [],
         workspaceSpace: String? = nil,
         mobileSettings: CypienMobileTelemetrySettings = CypienMobileTelemetrySettings(),
-        geoZones: [CypienGeoZone] = []
+        geoZones: [CypienGeoZone] = [],
+        remoteConfig: CypienRemoteConfig = CypienRemoteConfig()
     ) {
         self.pageSettings = pageSettings
         self.conversionSettings = conversionSettings
         self.sdkSettings = sdkSettings
         self.mobileSettings = mobileSettings
         self.geoZones = geoZones
+        self.remoteConfig = remoteConfig
         self.contentSettings = contentSettings
         self.interestHierarchy = interestHierarchy
         self.interestDetectRules = interestDetectRules

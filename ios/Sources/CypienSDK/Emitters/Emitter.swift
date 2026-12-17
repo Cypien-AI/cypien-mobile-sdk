@@ -20,6 +20,9 @@ internal final class Emitter {
     private let config: CypienConfig
     private let enqueueObserver: (([String: Any]) -> Void)?
     private let telemetryEnabled: () -> Bool
+    private let flushIntervalProvider: () -> TimeInterval
+    private let maxBatchSizeProvider: () -> Int
+    private let diagnostics: CypienDiagnostics?
 
     private lazy var session: URLSession = {
         let cfg = URLSessionConfiguration.default
@@ -33,12 +36,18 @@ internal final class Emitter {
         config: CypienConfig,
         storage: StorageProvider = StorageProvider(),
         enqueueObserver: (([String: Any]) -> Void)? = nil,
-        telemetryEnabled: @escaping () -> Bool = { true }
+        telemetryEnabled: @escaping () -> Bool = { true },
+        flushIntervalProvider: (() -> TimeInterval)? = nil,
+        maxBatchSizeProvider: (() -> Int)? = nil,
+        diagnostics: CypienDiagnostics? = nil
     ) {
         self.config = config
         self.queue = DurableEventQueue(storage: storage.defaults)
         self.enqueueObserver = enqueueObserver
         self.telemetryEnabled = telemetryEnabled
+        self.flushIntervalProvider = flushIntervalProvider ?? { config.emitInterval }
+        self.maxBatchSizeProvider = maxBatchSizeProvider ?? { 50 }
+        self.diagnostics = diagnostics
         if queue.evictionCount > 0 { log("Evicted \(queue.evictionCount) expired/capacity event(s) while loading") }
     }
 
@@ -51,8 +60,9 @@ internal final class Emitter {
         retryWorkItem = nil
         DispatchQueue.main.async { [weak self] in
             guard let self, self.telemetryEnabled() else { return }
+            let interval = max(1.0, self.flushIntervalProvider())
             self.timer = Timer.scheduledTimer(
-                withTimeInterval: self.config.emitInterval,
+                withTimeInterval: interval,
                 repeats: true
             ) { [weak self] _ in
                 self?.flushBuffer()
@@ -136,11 +146,12 @@ internal final class Emitter {
         sendInProgress = true
         sendLock.unlock()
 
-        var events = queue.batch { [weak self] candidate in self?.bodyBytes(events: candidate) }
+        let batchLimit = max(1, maxBatchSizeProvider())
+        var events = queue.batch(maxEvents: batchLimit) { [weak self] candidate in self?.bodyBytes(events: candidate) }
         while events.isEmpty, let oversized = queue.events.first {
             queue.remove(events: [oversized])
             log("Removed queued event that exceeds the 256 KiB batch limit")
-            events = queue.batch { [weak self] candidate in self?.bodyBytes(events: candidate) }
+            events = queue.batch(maxEvents: batchLimit) { [weak self] candidate in self?.bodyBytes(events: candidate) }
         }
         guard !events.isEmpty else {
             finishSend()
@@ -183,6 +194,12 @@ internal final class Emitter {
                 completion(false, nil)
             } else if let error = error {
                 self?.log("❌ Backend send failed: \(error.localizedDescription)")
+                self?.diagnostics?.report(
+                    module: "emitter",
+                    severity: .error,
+                    errorCode: "COLLECT_NETWORK_ERROR",
+                    message: "Collect batch failed: \(error.localizedDescription)"
+                )
                 completion(true, nil)
             } else {
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -192,10 +209,22 @@ internal final class Emitter {
                         completion(false, nil)
                     } else {
                         self?.log("❌ Invalid backend result — retaining queued events")
+                        self?.diagnostics?.report(
+                            module: "emitter",
+                            severity: .warn,
+                            errorCode: "COLLECT_INVALID_RESPONSE",
+                            message: "Collect batch returned HTTP \(status) with invalid response payload"
+                        )
                         completion(true, nil)
                     }
                 } else {
                     self?.log("❌ Backend response HTTP \(status) — retaining queued events")
+                    self?.diagnostics?.report(
+                        module: "emitter",
+                        severity: status >= 500 ? .error : .warn,
+                        errorCode: "COLLECT_HTTP_\(status)",
+                        message: "Collect batch failed with HTTP \(status)"
+                    )
                     completion(true, self?.retryAfter(response: response))
                 }
             }
