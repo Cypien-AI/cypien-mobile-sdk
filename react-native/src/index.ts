@@ -32,7 +32,7 @@ export * from './types';
 // ── Native module resolution ───────────────────────────────────────────────
 
 const LINKING_ERROR =
-  `The package '@cypien/react-native-sdk' doesn't seem to be linked. ` +
+  `The package '@cypienai/react-native-sdk' doesn't seem to be linked. ` +
   `Make sure to run pod install (iOS) or rebuild the project (Android), ` +
   `and verify that the native module is registered.\n\n`;
 

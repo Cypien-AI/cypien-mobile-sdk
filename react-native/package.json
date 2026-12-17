@@ -1,5 +1,5 @@
 {
-  "name": "@cypien/react-native-sdk",
+  "name": "@cypienai/react-native-sdk",
   "version": "2.0.0",
   "description": "Cypien CRO & Analytics SDK — React Native wrapper over native iOS/Android v2 SDKs with WebView bridge",
   "main": "lib/index.js",
