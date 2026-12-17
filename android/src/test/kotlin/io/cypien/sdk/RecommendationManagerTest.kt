@@ -154,4 +154,48 @@ class RecommendationManagerTest {
         currentMs += RecommendationManager.RECENTLY_VIEWED_TTL_MS + 10_000L
         assertTrue(manager.getRecentlyViewedSkus().isEmpty())
     }
+
+    @Test
+    fun fetchUnwrapsGatewayDataEnvelopeAndItemId() = runBlocking {
+        val prefs = RuntimeEnvironment.getApplication()
+            .getSharedPreferences("reco_wrap_${System.nanoTime()}", Context.MODE_PRIVATE)
+        val wrappedJson = """
+            {
+              "status": "success",
+              "data": {
+                "workspaceId": 63,
+                "slotKey": "loyalty_home_campaigns",
+                "attributionId": "rec_63_loyalty_home_campaigns_abc",
+                "cards": [
+                  {
+                    "itemId": "132959",
+                    "sku": "8968783-TURKUAZ-XS",
+                    "name": "Kısa Sporcu Atleti - 500",
+                    "price": 750,
+                    "currency": null,
+                    "imageUrl": "https://dev-asset.cypien.ai/birtat/catalog/products/8968783-kisa-atlet-500.jpg",
+                    "url": "https://dev.birtatcypien.com/urun/test",
+                    "category": "Giyim"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val manager = RecommendationManager(
+            workspaceId = "63",
+            apiKey = "key",
+            baseURL = "https://preprod-user-watch.cypien.ai",
+            eventEmitter = { _, _ -> },
+            prefs = prefs,
+            dataLoader = { _, _ -> wrappedJson }
+        )
+
+        val result = manager.fetch("loyalty_home_campaigns", limit = 6)
+        assertEquals(1, result.cards.size)
+        assertEquals("132959", result.cards[0].id)
+        assertEquals("8968783-TURKUAZ-XS", result.cards[0].sku)
+        assertEquals("Kısa Sporcu Atleti - 500", result.cards[0].name)
+        assertEquals("rec_63_loyalty_home_campaigns_abc", result.listingUid)
+    }
 }

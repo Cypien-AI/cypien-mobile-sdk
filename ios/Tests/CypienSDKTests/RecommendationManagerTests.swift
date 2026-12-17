@@ -156,4 +156,46 @@ final class RecommendationManagerTests: XCTestCase {
         currentTime += RecommendationManager.recentlyViewedTTLSeconds + 10
         XCTAssertTrue(manager.getRecentlyViewedSkus().isEmpty)
     }
+
+    func testFetchUnwrapsGatewayDataEnvelopeAndItemId() async {
+        let wrappedJSON = """
+        {
+          "status": "success",
+          "data": {
+            "workspaceId": 63,
+            "slotKey": "loyalty_home_campaigns",
+            "attributionId": "rec_63_loyalty_home_campaigns_abc",
+            "cards": [
+              {
+                "itemId": "132959",
+                "sku": "8968783-TURKUAZ-XS",
+                "name": "Kısa Sporcu Atleti - 500",
+                "price": 750,
+                "currency": null,
+                "imageUrl": "https://dev-asset.cypien.ai/birtat/catalog/products/8968783-kisa-atlet-500.jpg",
+                "url": "https://dev.birtatcypien.com/urun/test",
+                "category": "Giyim"
+              }
+            ]
+          }
+        }
+        """.data(using: .utf8)!
+
+        let manager = RecommendationManager(
+            workspaceId: "63",
+            apiKey: "key",
+            baseURL: URL(string: "https://preprod-user-watch.cypien.ai")!,
+            eventEmitter: { _, _ in },
+            defaults: defaults,
+            dataLoader: { _, _ in wrappedJSON }
+        )
+
+        let result = await manager.fetch(slotKey: "loyalty_home_campaigns", limit: 6)
+        XCTAssertEqual(result.cards.count, 1)
+        XCTAssertEqual(result.cards[0].id, "132959")
+        XCTAssertEqual(result.cards[0].sku, "8968783-TURKUAZ-XS")
+        XCTAssertEqual(result.cards[0].name, "Kısa Sporcu Atleti - 500")
+        XCTAssertEqual(result.cards[0].price, 750)
+        XCTAssertEqual(result.listingUid, "rec_63_loyalty_home_campaigns_abc")
+    }
 }

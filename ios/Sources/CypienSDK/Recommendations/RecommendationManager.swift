@@ -52,7 +52,7 @@ public struct CypienProductCard: Codable, Equatable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, requestedId, sku, name, title, url, imageUrl, imageUrls
+        case id, itemId, requestedId, sku, name, title, url, imageUrl, imageUrls
         case price, oldPrice, currency, priceLabel, category, brand, inStock, rank, score
     }
 
@@ -60,7 +60,12 @@ public struct CypienProductCard: Codable, Equatable, Identifiable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let decodedSku = try c.decodeIfPresent(String.self, forKey: .sku)
         let decodedRequestedId = try c.decodeIfPresent(String.self, forKey: .requestedId)
-        id = try c.decodeIfPresent(String.self, forKey: .id) ?? decodedSku ?? decodedRequestedId ?? UUID().uuidString
+        let decodedItemId = try c.decodeIfPresent(String.self, forKey: .itemId)
+        id = try c.decodeIfPresent(String.self, forKey: .id)
+            ?? decodedItemId
+            ?? decodedSku
+            ?? decodedRequestedId
+            ?? UUID().uuidString
         sku = decodedSku ?? decodedRequestedId
         name = try c.decodeIfPresent(String.self, forKey: .name)
             ?? (try c.decodeIfPresent(String.self, forKey: .title))
@@ -195,9 +200,21 @@ public final class RecommendationManager {
         let viewedAt: TimeInterval
     }
 
-    private struct RecommendationEnvelope: Decodable {
+    private struct RecommendationPayload: Decodable {
         let strategy: String?
         let listingUid: String?
+        let attributionId: String?
+        let title: String?
+        let cards: [CypienProductCard]?
+        let items: [CypienProductCard]?
+        let products: [CypienProductCard]?
+    }
+
+    private struct RecommendationEnvelope: Decodable {
+        let data: RecommendationPayload?
+        let strategy: String?
+        let listingUid: String?
+        let attributionId: String?
         let title: String?
         let cards: [CypienProductCard]?
         let items: [CypienProductCard]?
@@ -315,7 +332,19 @@ public final class RecommendationManager {
             return CypienRecommendationResult(slotKey: slotKey)
         }
 
-        let rawCards = envelope.cards ?? envelope.items ?? envelope.products ?? []
+        let resolvedStrategy = envelope.data?.strategy ?? envelope.strategy
+        let resolvedListingUid = envelope.data?.listingUid
+            ?? envelope.data?.attributionId
+            ?? envelope.listingUid
+            ?? envelope.attributionId
+        let resolvedTitle = envelope.data?.title ?? envelope.title
+        let rawCards = envelope.data?.cards
+            ?? envelope.data?.items
+            ?? envelope.data?.products
+            ?? envelope.cards
+            ?? envelope.items
+            ?? envelope.products
+            ?? []
         var cards = rawCards.enumerated().map { idx, card in
             CypienProductCard(
                 id: card.id,
@@ -335,7 +364,7 @@ public final class RecommendationManager {
             )
         }
 
-        if cards.isEmpty, envelope.strategy?.uppercased() == "RECENTLY_VIEWED" {
+        if cards.isEmpty, resolvedStrategy?.uppercased() == "RECENTLY_VIEWED" {
             cards = await fetchRecentlyViewed(limit: limit ?? 10)
         }
 
@@ -345,9 +374,9 @@ public final class RecommendationManager {
 
         return CypienRecommendationResult(
             slotKey: slotKey,
-            strategy: envelope.strategy,
-            listingUid: envelope.listingUid,
-            title: envelope.title,
+            strategy: resolvedStrategy,
+            listingUid: resolvedListingUid,
+            title: resolvedTitle,
             cards: cards
         )
     }
