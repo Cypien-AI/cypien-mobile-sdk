@@ -13,19 +13,38 @@ public struct CypienStudioActivePreview: Codable, Equatable {
     public let presentation: CypienInAppPresentation
     public let layerUid: String?
     public let name: String?
+    public let slotKey: String?
 
     public init(
         previewId: String,
         html: String,
         presentation: CypienInAppPresentation = .popup,
         layerUid: String? = nil,
-        name: String? = nil
+        name: String? = nil,
+        slotKey: String? = nil
     ) {
         self.previewId = previewId
         self.html = html
         self.presentation = presentation
         self.layerUid = layerUid
         self.name = name
+        self.slotKey = slotKey
+    }
+
+    private struct TargetingPayload: Decodable {
+        let slotKey: String?
+        let slotKeySnake: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case slotKey
+            case slotKeySnake = "slot_key"
+        }
+
+        var resolvedSlotKey: String? {
+            let candidate = slotKey ?? slotKeySnake
+            let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? nil : trimmed
+        }
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -38,6 +57,9 @@ public struct CypienStudioActivePreview: Codable, Equatable {
         case layerUid
         case layerUidSnake = "layer_uid"
         case name
+        case slotKey
+        case slotKeySnake = "slot_key"
+        case targeting
     }
 
     public init(from decoder: Decoder) throws {
@@ -53,6 +75,15 @@ public struct CypienStudioActivePreview: Codable, Equatable {
         self.layerUid = try c.decodeIfPresent(String.self, forKey: .layerUid)
             ?? (try c.decodeIfPresent(String.self, forKey: .layerUidSnake))
         self.name = try c.decodeIfPresent(String.self, forKey: .name)
+        let directSlotKey = try c.decodeIfPresent(String.self, forKey: .slotKey)
+            ?? (try c.decodeIfPresent(String.self, forKey: .slotKeySnake))
+        let trimmedDirect = directSlotKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmedDirect, !trimmedDirect.isEmpty {
+            self.slotKey = trimmedDirect
+        } else {
+            let targeting = try c.decodeIfPresent(TargetingPayload.self, forKey: .targeting)
+            self.slotKey = targeting?.resolvedSlotKey
+        }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -62,6 +93,7 @@ public struct CypienStudioActivePreview: Codable, Equatable {
         try c.encode(presentation, forKey: .presentation)
         try c.encodeIfPresent(layerUid, forKey: .layerUid)
         try c.encodeIfPresent(name, forKey: .name)
+        try c.encodeIfPresent(slotKey, forKey: .slotKey)
     }
 }
 
@@ -516,7 +548,8 @@ public final class CypienStudioPairing {
                     html: preview.html,
                     presentation: preview.presentation,
                     layerUid: preview.layerUid ?? preview.previewId,
-                    name: preview.name ?? "Studio Preview"
+                    name: preview.name ?? "Studio Preview",
+                    slotKey: preview.slotKey
                 )
             }
         }

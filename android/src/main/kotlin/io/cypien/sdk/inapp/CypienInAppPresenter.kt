@@ -46,14 +46,22 @@ class CypienInAppPresenter(
     private val diagnostics: io.cypien.sdk.core.CypienDiagnostics? = null,
     private val nowMs: () -> Long = System::currentTimeMillis
 ) {
+    fun interface InlinePreviewListener {
+        fun onInlinePreviewChanged(slotKey: String, message: CypienInAppMessage?)
+    }
+
     val frequencyStore: CypienInAppFrequencyStore = CypienInAppFrequencyStore(prefs)
     private val resolvedBaseURL: String = deriveBaseURL(baseURL)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val cooldownLock = Any()
+    private val inlineLock = Any()
     private var lastGlobalShownAtMs: Long? = null
 
     @Volatile
     private var cachedMessages: List<CypienInAppMessage> = emptyList()
+
+    private val activeInlinePreviews = LinkedHashMap<String, CypienInAppMessage>()
+    private val inlineListeners = LinkedHashMap<String, MutableSet<InlinePreviewListener>>()
 
     private var activeDialog: Dialog? = null
     private var activeWebView: WebView? = null
@@ -110,7 +118,91 @@ class CypienInAppPresenter(
     fun messageForSlot(slotKey: String): CypienInAppMessage? {
         val trimmed = slotKey.trim()
         if (trimmed.isEmpty()) return null
+        val preview = synchronized(inlineLock) {
+            activeInlinePreviews[trimmed] ?: activeInlinePreviews[WILDCARD_SLOT_KEY]
+        }
+        if (preview != null) return preview
         return cachedMessages.firstOrNull { it.slotKey == trimmed }
+    }
+
+    fun registerInlinePreviewListener(slotKey: String, listener: InlinePreviewListener) {
+        val trimmed = slotKey.trim()
+        if (trimmed.isEmpty()) return
+        val existing: CypienInAppMessage? = synchronized(inlineLock) {
+            inlineListeners.getOrPut(trimmed) { LinkedHashSet() }.add(listener)
+            activeInlinePreviews[trimmed] ?: activeInlinePreviews[WILDCARD_SLOT_KEY]
+        }
+        if (existing != null) {
+            dispatchInlineNotification(listOf(trimmed to listOf(listener)), existing)
+        }
+    }
+
+    fun unregisterInlinePreviewListener(slotKey: String, listener: InlinePreviewListener) {
+        val trimmed = slotKey.trim()
+        if (trimmed.isEmpty()) return
+        synchronized(inlineLock) {
+            val set = inlineListeners[trimmed] ?: return
+            set.remove(listener)
+            if (set.isEmpty()) {
+                inlineListeners.remove(trimmed)
+            }
+        }
+    }
+
+    @JvmOverloads
+    fun hasMountedInlineSlot(slotKey: String? = null): Boolean {
+        val trimmed = slotKey?.trim().orEmpty()
+        return synchronized(inlineLock) {
+            if (trimmed.isEmpty() || trimmed == WILDCARD_SLOT_KEY) {
+                inlineListeners.values.any { it.isNotEmpty() }
+            } else {
+                inlineListeners[trimmed]?.isNotEmpty() == true
+            }
+        }
+    }
+
+    fun activeInlinePreviewsSnapshot(): Map<String, CypienInAppMessage> = synchronized(inlineLock) {
+        LinkedHashMap(activeInlinePreviews)
+    }
+
+    @JvmOverloads
+    fun clearInlinePreview(slotKey: String? = null) {
+        val trimmed = slotKey?.trim().orEmpty()
+        val targets: List<Pair<String, List<InlinePreviewListener>>> = synchronized(inlineLock) {
+            if (trimmed.isEmpty()) {
+                activeInlinePreviews.clear()
+                inlineListeners.map { (k, v) -> k to v.toList() }
+            } else {
+                activeInlinePreviews.remove(trimmed)
+                activeInlinePreviews.remove(WILDCARD_SLOT_KEY)
+                inlineListeners[trimmed]?.let { listOf(trimmed to it.toList()) } ?: emptyList()
+            }
+        }
+        if (targets.isNotEmpty()) {
+            dispatchInlineNotification(targets, null)
+        }
+    }
+
+    private fun dispatchInlineNotification(
+        targets: List<Pair<String, List<InlinePreviewListener>>>,
+        message: CypienInAppMessage?
+    ) {
+        val deliver = {
+            for ((key, listeners) in targets) {
+                for (listener in listeners) {
+                    listener.onInlinePreviewChanged(key, message)
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            deliver()
+        } else {
+            try {
+                mainHandler.post { deliver() }
+            } catch (_: Throwable) {
+                deliver()
+            }
+        }
     }
 
     fun evaluateForScreen(screenName: String) {
@@ -147,6 +239,24 @@ class CypienInAppPresenter(
         }
         emitImpression(message)
 
+        if (message.presentation == CypienInAppPresentation.INLINE_SLOT) {
+            val trimmedSlot = message.slotKey?.trim().orEmpty()
+            val targetKey = if (trimmedSlot.isEmpty()) WILDCARD_SLOT_KEY else trimmedSlot
+            val targets: List<Pair<String, List<InlinePreviewListener>>> = synchronized(inlineLock) {
+                activeInlinePreviews[targetKey] = message
+                if (targetKey == WILDCARD_SLOT_KEY) {
+                    inlineListeners.map { (k, v) -> k to v.toList() }
+                } else {
+                    inlineListeners[targetKey]?.let { listOf(targetKey to it.toList()) } ?: emptyList()
+                }
+            }
+            if (targets.isNotEmpty()) {
+                dispatchInlineNotification(targets, message)
+                dismiss(emitCloseEvent = false)
+                return
+            }
+        }
+
         mainHandler.post {
             presentOnMainThread(message)
         }
@@ -157,14 +267,16 @@ class CypienInAppPresenter(
         html: String,
         presentation: CypienInAppPresentation = CypienInAppPresentation.POPUP,
         layerUid: String = "studio_preview",
-        name: String = "Studio Preview"
+        name: String = "Studio Preview",
+        slotKey: String? = null
     ) {
         present(
             CypienInAppMessage(
                 layerUid = layerUid,
                 name = name,
                 presentation = presentation,
-                html = html
+                html = html,
+                slotKey = slotKey
             ),
             ignoreFrequencyCap = true
         )
@@ -180,6 +292,7 @@ class CypienInAppPresenter(
     fun reset() {
         cachedMessages = emptyList()
         synchronized(cooldownLock) { lastGlobalShownAtMs = null }
+        clearInlinePreview(slotKey = null)
         frequencyStore.reset()
         dismiss(emitCloseEvent = false)
     }
@@ -306,37 +419,38 @@ class CypienInAppPresenter(
             }
 
             CypienInAppPresentation.BOTTOM_SHEET -> {
-                val sheet = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER_HORIZONTAL
+                val sheet = FrameLayout(activity).apply {
                     background = GradientDrawable().apply {
                         cornerRadii = floatArrayOf(
                             20f * density, 20f * density,
                             20f * density, 20f * density,
                             0f, 0f, 0f, 0f
                         )
-                        setColor(Color.WHITE)
+                        setColor(Color.TRANSPARENT)
                     }
-                    setPadding(0, (10 * density).toInt(), 0, (12 * density).toInt())
+                    clipToOutline = true
                 }
-                val handle = View(activity).apply {
-                    background = GradientDrawable().apply {
-                        cornerRadius = 3f * density
-                        setColor(Color.parseColor("#CBD5E1"))
-                    }
-                }
-                sheet.addView(
-                    handle,
-                    LinearLayout.LayoutParams((36 * density).toInt(), (5 * density).toInt()).apply {
-                        bottomMargin = (8 * density).toInt()
-                    }
-                )
                 sheet.addView(
                     webView,
-                    LinearLayout.LayoutParams(
+                    FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         (320 * density).toInt()
                     )
+                )
+                val handle = View(activity).apply {
+                    background = GradientDrawable().apply {
+                        cornerRadius = 3f * density
+                        setColor(Color.argb(115, 148, 163, 184))
+                    }
+                    isClickable = false
+                    isFocusable = false
+                }
+                sheet.addView(
+                    handle,
+                    FrameLayout.LayoutParams((36 * density).toInt(), (5 * density).toInt()).apply {
+                        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                        topMargin = (10 * density).toInt()
+                    }
                 )
                 dialog.setContentView(sheet)
                 dialog.setCanceledOnTouchOutside(true)
@@ -480,6 +594,7 @@ class CypienInAppPresenter(
         const val MANIFEST_PATH = "/sdk/v1/in-app/manifest"
         const val JS_INTERFACE_NAME = "CypienGenUi"
         const val TOAST_DURATION_MS = 4_000L
+        const val WILDCARD_SLOT_KEY = "*"
 
         internal fun deriveBaseURL(raw: String): String {
             return try {

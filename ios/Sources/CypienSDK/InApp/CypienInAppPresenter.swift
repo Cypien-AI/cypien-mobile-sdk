@@ -7,6 +7,7 @@ import WebKit
 
 public extension Notification.Name {
     static let cypienInAppManifestDidUpdate = Notification.Name("io.cypien.sdk.inAppManifestDidUpdate")
+    static let cypienInAppInlinePreviewDidUpdate = Notification.Name("io.cypien.sdk.inAppInlinePreviewDidUpdate")
 }
 
 // MARK: - Weak WKScriptMessageHandler Proxy
@@ -65,7 +66,7 @@ internal enum CypienGenUiWebViewFactory {
           }
         }
       };
-      document.addEventListener('DOMContentLoaded', function() {
+      function reportHeight() {
         try {
           var h = Math.max(
             document.body ? document.body.scrollHeight : 0,
@@ -73,7 +74,9 @@ internal enum CypienGenUiWebViewFactory {
           );
           if (h > 0) { window.cypienGenUi.resize(h); }
         } catch (e) {}
-      });
+      }
+      document.addEventListener('DOMContentLoaded', reportHeight);
+      window.addEventListener('load', reportHeight);
     })();
     """
 
@@ -139,10 +142,13 @@ internal enum CypienGenUiWebViewFactory {
 // MARK: - Presenter
 
 /// Fetches `/sdk/v1/in-app/manifest` and renders GenUI in-app messages across all 5 presentation modes.
-public final class CypienInAppPresenter: NSObject {
+public final class CypienInAppPresenter: NSObject, ObservableObject {
 
     public static let manifestPath = "/sdk/v1/in-app/manifest"
     public static let toastDuration: TimeInterval = 4.0
+    public static let wildcardSlotKey = "*"
+
+    @Published public private(set) var activeInlinePreviews: [String: CypienInAppMessage] = [:]
 
     private let workspaceId: String
     private let apiKey: String
@@ -160,6 +166,8 @@ public final class CypienInAppPresenter: NSObject {
 
     private let lock = NSLock()
     private var cachedMessages: [CypienInAppMessage] = []
+    private var inlinePreviewCache: [String: CypienInAppMessage] = [:]
+    private var mountedInlineSlotCounts: [String: Int] = [:]
     private var lastGlobalShownAt: TimeInterval?
 
     // Active overlay state (MainActor / main thread only)
@@ -314,14 +322,91 @@ public final class CypienInAppPresenter: NSObject {
         }
     }
 
-    /// Returns the first cached message matching `slotKey` (used by `CypienGenUiSlot`).
+    /// Returns the first active inline preview or cached manifest message matching `slotKey`
+    /// (used by `CypienGenUiInlineView` and `CypienGenUiSlot`).
     public func message(forSlotKey slotKey: String) -> CypienInAppMessage? {
         let trimmed = slotKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+
+        lock.lock()
+        let preview = inlinePreviewCache[trimmed] ?? inlinePreviewCache[Self.wildcardSlotKey]
+        lock.unlock()
+        if let preview {
+            return preview
+        }
+
         let snapshot = cachedMessagesSnapshot()
         return snapshot.first(where: {
             $0.slotKey == trimmed && ($0.presentation == .inlineSlot || $0.slotKey != nil)
         })
+    }
+
+    /// Registers a mounted inline slot view so live `.inlineSlot` previews render directly in-feed.
+    public func registerInlineSlot(_ slotKey: String) {
+        let trimmed = slotKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        lock.lock()
+        mountedInlineSlotCounts[trimmed, default: 0] += 1
+        lock.unlock()
+    }
+
+    /// Unregisters a mounted inline slot view when it leaves the view hierarchy.
+    public func unregisterInlineSlot(_ slotKey: String) {
+        let trimmed = slotKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        lock.lock()
+        let next = (mountedInlineSlotCounts[trimmed] ?? 0) - 1
+        if next > 0 {
+            mountedInlineSlotCounts[trimmed] = next
+        } else {
+            mountedInlineSlotCounts.removeValue(forKey: trimmed)
+        }
+        lock.unlock()
+    }
+
+    /// Returns true if an inline slot view matching `slotKey` (or any slot when nil / `"*"`) is currently mounted.
+    public func hasMountedInlineSlot(for slotKey: String? = nil) -> Bool {
+        let trimmed = slotKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        lock.lock()
+        defer { lock.unlock() }
+        if trimmed.isEmpty || trimmed == Self.wildcardSlotKey {
+            return mountedInlineSlotCounts.values.contains(where: { $0 > 0 })
+        }
+        return (mountedInlineSlotCounts[trimmed] ?? 0) > 0
+    }
+
+    /// Returns a thread-safe snapshot of currently active live inline previews keyed by slotKey (or `"*"`).
+    public func activeInlinePreviewsSnapshot() -> [String: CypienInAppMessage] {
+        lock.lock()
+        defer { lock.unlock() }
+        return inlinePreviewCache
+    }
+
+    /// Clears the live inline preview for `slotKey` (and wildcard `"*"`), or all inline previews when `slotKey` is nil.
+    public func clearInlinePreview(forSlotKey slotKey: String? = nil) {
+        lock.lock()
+        if let raw = slotKey?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            inlinePreviewCache.removeValue(forKey: raw)
+            inlinePreviewCache.removeValue(forKey: Self.wildcardSlotKey)
+        } else {
+            inlinePreviewCache.removeAll()
+        }
+        let updated = inlinePreviewCache
+        lock.unlock()
+        publishInlinePreviews(updated)
+    }
+
+    private func publishInlinePreviews(_ updated: [String: CypienInAppMessage]) {
+        let apply = { [weak self] in
+            guard let self = self else { return }
+            self.activeInlinePreviews = updated
+            NotificationCenter.default.post(name: .cypienInAppInlinePreviewDidUpdate, object: self)
+        }
+        if Thread.isMainThread {
+            apply()
+        } else {
+            DispatchQueue.main.async(execute: apply)
+        }
     }
 
     /// Evaluates cached manifest messages for `screenName` and presents the first eligible overlay.
@@ -363,6 +448,21 @@ public final class CypienInAppPresenter: NSObject {
 
         emitImpression(for: message)
 
+        if message.presentation == .inlineSlot {
+            let trimmedSlot = message.slotKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let targetKey = trimmedSlot.isEmpty ? Self.wildcardSlotKey : trimmedSlot
+            lock.lock()
+            inlinePreviewCache[targetKey] = message
+            let updated = inlinePreviewCache
+            lock.unlock()
+            publishInlinePreviews(updated)
+
+            if hasMountedInlineSlot(for: targetKey) {
+                dismiss(emitCloseEvent: false)
+                return
+            }
+        }
+
         DispatchQueue.main.async { [weak self] in
             self?.presentOnMainThread(message)
         }
@@ -373,13 +473,15 @@ public final class CypienInAppPresenter: NSObject {
         html: String,
         presentation: CypienInAppPresentation = .popup,
         layerUid: String = "studio_preview",
-        name: String = "Studio Preview"
+        name: String = "Studio Preview",
+        slotKey: String? = nil
     ) {
         let msg = CypienInAppMessage(
             layerUid: layerUid,
             name: name,
             presentation: presentation,
-            html: html
+            html: html,
+            slotKey: slotKey
         )
         present(msg, ignoreFrequencyCap: true)
     }
@@ -391,12 +493,14 @@ public final class CypienInAppPresenter: NSObject {
         }
     }
 
-    /// Clears cached messages and frequency caps.
+    /// Clears cached messages, live inline previews, and frequency caps.
     public func reset() {
         lock.lock()
         cachedMessages = []
+        inlinePreviewCache = [:]
         lastGlobalShownAt = nil
         lock.unlock()
+        publishInlinePreviews([:])
         frequencyStore.reset()
         dismiss(emitCloseEvent: false)
     }
@@ -539,21 +643,24 @@ public final class CypienInAppPresenter: NSObject {
 
         let sheet = UIView()
         sheet.translatesAutoresizingMaskIntoConstraints = false
-        sheet.backgroundColor = UIColor.systemBackground
+        sheet.backgroundColor = .clear
         sheet.layer.cornerRadius = 20
         sheet.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         sheet.layer.masksToBounds = true
 
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+
         let handle = UIView()
         handle.translatesAutoresizingMaskIntoConstraints = false
-        handle.backgroundColor = UIColor.tertiaryLabel
+        handle.backgroundColor = UIColor.secondaryLabel.withAlphaComponent(0.45)
         handle.layer.cornerRadius = 2.5
+        handle.isUserInteractionEnabled = false
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleSheetPan(_:)))
         sheet.addGestureRecognizer(pan)
 
-        sheet.addSubview(handle)
         sheet.addSubview(webView)
+        sheet.addSubview(handle)
         backdrop.addSubview(sheet)
         window.addSubview(backdrop)
 
@@ -578,10 +685,10 @@ public final class CypienInAppPresenter: NSObject {
             handle.widthAnchor.constraint(equalToConstant: 36),
             handle.heightAnchor.constraint(equalToConstant: 5),
 
-            webView.topAnchor.constraint(equalTo: handle.bottomAnchor, constant: 8),
+            webView.topAnchor.constraint(equalTo: sheet.topAnchor),
             webView.leadingAnchor.constraint(equalTo: sheet.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: sheet.trailingAnchor),
-            webView.bottomAnchor.constraint(equalTo: sheet.safeAreaLayoutGuide.bottomAnchor, constant: -8),
+            webView.bottomAnchor.constraint(equalTo: sheet.bottomAnchor),
             heightConstraint,
         ])
 
@@ -819,20 +926,27 @@ private extension NSLayoutConstraint {
     }
 }
 
-// MARK: - SwiftUI Inline Slot View (iOS 14+)
+// MARK: - SwiftUI Inline Slot Views (iOS 14+)
 
-/// SwiftUI view that renders a GenUI `inlineSlot` message for `slotKey`.
-public struct CypienGenUiSlot: View {
+/// SwiftUI view that renders a GenUI `inlineSlot` campaign or live Studio preview for `slotKey`
+/// directly in-feed with auto-height, falling back to `placeholder` when no inline message is active.
+public struct CypienGenUiInlineView<Placeholder: View>: View {
     public let slotKey: String
     private let fallbackHeight: CGFloat
+    private let placeholder: () -> Placeholder
 
     @State private var message: CypienInAppMessage?
     @State private var contentHeight: CGFloat
     @State private var isDismissed: Bool = false
 
-    public init(slotKey: String, fallbackHeight: CGFloat = 140) {
+    public init(
+        slotKey: String,
+        fallbackHeight: CGFloat = 140,
+        @ViewBuilder placeholder: @escaping () -> Placeholder
+    ) {
         self.slotKey = slotKey
         self.fallbackHeight = fallbackHeight
+        self.placeholder = placeholder
         self._contentHeight = State(initialValue: fallbackHeight)
     }
 
@@ -845,28 +959,60 @@ public struct CypienGenUiSlot: View {
                         contentHeight = min(max(newHeight, 44), 600)
                     },
                     onClose: {
+                        Cypien.shared.inAppPresenter?.clearInlinePreview(forSlotKey: slotKey)
                         isDismissed = true
                     }
                 )
                 .frame(height: contentHeight)
             } else {
-                EmptyView()
+                placeholder()
             }
         }
         .onAppear {
+            Cypien.shared.inAppPresenter?.registerInlineSlot(slotKey)
             refreshMessage()
         }
+        .onDisappear {
+            Cypien.shared.inAppPresenter?.unregisterInlineSlot(slotKey)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .cypienInAppManifestDidUpdate)) { _ in
+            refreshMessage()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .cypienInAppInlinePreviewDidUpdate)) { _ in
             refreshMessage()
         }
     }
 
     private func refreshMessage() {
         let found = Cypien.shared.inAppPresenter?.message(forSlotKey: slotKey)
-        if found?.layerUid != message?.layerUid {
+        if found?.layerUid != message?.layerUid || found?.html != message?.html {
             isDismissed = false
+            contentHeight = fallbackHeight
         }
         message = found
+    }
+}
+
+public extension CypienGenUiInlineView where Placeholder == EmptyView {
+    init(slotKey: String, fallbackHeight: CGFloat = 140) {
+        self.init(slotKey: slotKey, fallbackHeight: fallbackHeight) {
+            EmptyView()
+        }
+    }
+}
+
+/// SwiftUI view that renders a GenUI `inlineSlot` message for `slotKey`.
+public struct CypienGenUiSlot: View {
+    public let slotKey: String
+    private let fallbackHeight: CGFloat
+
+    public init(slotKey: String, fallbackHeight: CGFloat = 140) {
+        self.slotKey = slotKey
+        self.fallbackHeight = fallbackHeight
+    }
+
+    public var body: some View {
+        CypienGenUiInlineView(slotKey: slotKey, fallbackHeight: fallbackHeight)
     }
 }
 
@@ -886,7 +1032,9 @@ private struct CypienGenUiInlineWebView: UIViewRepresentable {
             scrollEnabled: false,
             bridgeOverrideJs: overrideJs
         )
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
         context.coordinator.didLoadLayerUid = message.layerUid
+        context.coordinator.didLoadHtml = message.html
         webView.loadHTMLString(CypienGenUiWebViewFactory.wrapHTMLIfNeeded(message.html), baseURL: nil)
         if let presenter = Cypien.shared.inAppPresenter, presenter.frequencyStore.canShow(message) {
             presenter.frequencyStore.recordImpression(layerUid: message.layerUid)
@@ -899,8 +1047,9 @@ private struct CypienGenUiInlineWebView: UIViewRepresentable {
         context.coordinator.message = message
         context.coordinator.onResize = onResize
         context.coordinator.onClose = onClose
-        if context.coordinator.didLoadLayerUid != message.layerUid {
+        if context.coordinator.didLoadLayerUid != message.layerUid || context.coordinator.didLoadHtml != message.html {
             context.coordinator.didLoadLayerUid = message.layerUid
+            context.coordinator.didLoadHtml = message.html
             uiView.loadHTMLString(CypienGenUiWebViewFactory.wrapHTMLIfNeeded(message.html), baseURL: nil)
         }
     }
@@ -910,6 +1059,7 @@ private struct CypienGenUiInlineWebView: UIViewRepresentable {
         var onResize: (CGFloat) -> Void
         var onClose: () -> Void
         var didLoadLayerUid: String?
+        var didLoadHtml: String?
 
         init(message: CypienInAppMessage, onResize: @escaping (CGFloat) -> Void, onClose: @escaping () -> Void) {
             self.message = message
