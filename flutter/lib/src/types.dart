@@ -557,3 +557,103 @@ enum CypienInAppPresentation {
   final String wireValue;
   const CypienInAppPresentation(this.wireValue);
 }
+
+// ── Remote Control & Diagnostics (CYP-2141) ────────────────────────────────
+
+enum CypienRemoteModule {
+  tracking('tracking'),
+  experiments('experiments'),
+  recommendations('recommendations'),
+  inAppGenUi('inAppGenUi'),
+  studioPairing('studioPairing');
+
+  final String wireName;
+  const CypienRemoteModule(this.wireName);
+}
+
+enum CypienDiagnosticSeverity {
+  info('info'),
+  warn('warn'),
+  error('error');
+
+  final String wireValue;
+  const CypienDiagnosticSeverity(this.wireValue);
+}
+
+class CypienRemoteModulesConfig {
+  final bool tracking;
+  final bool experiments;
+  final bool recommendations;
+  final bool inAppGenUi;
+  final bool studioPairing;
+
+  const CypienRemoteModulesConfig({
+    this.tracking = true,
+    this.experiments = true,
+    this.recommendations = true,
+    this.inAppGenUi = true,
+    this.studioPairing = true,
+  });
+
+  factory CypienRemoteModulesConfig.fromMap(Map<Object?, Object?>? map) {
+    if (map == null) return const CypienRemoteModulesConfig();
+    return CypienRemoteModulesConfig(
+      tracking: map['tracking'] as bool? ?? true,
+      experiments: map['experiments'] as bool? ?? true,
+      recommendations: map['recommendations'] as bool? ?? true,
+      inAppGenUi: map['inAppGenUi'] as bool? ?? true,
+      studioPairing: map['studioPairing'] as bool? ?? true,
+    );
+  }
+}
+
+class CypienRemoteConfig {
+  final bool sdkEnabled;
+  final bool effectiveEnabled;
+  final CypienRemoteModulesConfig modules;
+  final List<String> disabledSdkVersions;
+  final List<String> disabledAppVersions;
+  final double flushIntervalSec;
+  final int maxBatchSize;
+  final double sampleRate;
+  final double inAppCooldownSec;
+  final List<String> debugDeviceIds;
+  final String? webViewBridgeOverrideJs;
+
+  const CypienRemoteConfig({
+    this.sdkEnabled = true,
+    this.effectiveEnabled = true,
+    this.modules = const CypienRemoteModulesConfig(),
+    this.disabledSdkVersions = const [],
+    this.disabledAppVersions = const [],
+    this.flushIntervalSec = 15.0,
+    this.maxBatchSize = 50,
+    this.sampleRate = 1.0,
+    this.inAppCooldownSec = 0.0,
+    this.debugDeviceIds = const [],
+    this.webViewBridgeOverrideJs,
+  });
+
+  factory CypienRemoteConfig.fromMap(Map<Object?, Object?> map) {
+    List<String> stringList(Object? raw) => raw is List
+        ? raw.whereType<String>().toList(growable: false)
+        : const <String>[];
+
+    final rawModules = map['modules'];
+    return CypienRemoteConfig(
+      sdkEnabled: map['sdkEnabled'] as bool? ?? true,
+      effectiveEnabled: map['effectiveEnabled'] as bool? ?? true,
+      modules: CypienRemoteModulesConfig.fromMap(
+        rawModules is Map<Object?, Object?> ? rawModules : null,
+      ),
+      disabledSdkVersions: stringList(map['disabledSdkVersions']),
+      disabledAppVersions: stringList(map['disabledAppVersions']),
+      flushIntervalSec: (map['flushIntervalSec'] as num?)?.toDouble() ?? 15.0,
+      maxBatchSize: (map['maxBatchSize'] as num?)?.toInt() ?? 50,
+      sampleRate: (map['sampleRate'] as num?)?.toDouble() ?? 1.0,
+      inAppCooldownSec: (map['inAppCooldownSec'] as num?)?.toDouble() ?? 0.0,
+      debugDeviceIds: stringList(map['debugDeviceIds']),
+      webViewBridgeOverrideJs: map['webViewBridgeOverrideJs'] as String?,
+    );
+  }
+}

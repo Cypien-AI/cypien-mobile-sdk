@@ -362,6 +362,50 @@ import React       // RCTEventEmitter
         Cypien.shared.studio.snapCurrentScreen(screenName: screenName)
     }
 
+    // MARK: - Remote Control & Diagnostics (CYP-2141)
+
+    @objc public static func getRemoteConfig(
+        _ resolve: RCTPromiseResolveBlock,
+        rejecter reject: RCTPromiseRejectBlock
+    ) {
+        resolve(Cypien.shared.remoteConfig.toDictionary())
+    }
+
+    @objc public static func isSdkEnabled(
+        _ resolve: RCTPromiseResolveBlock,
+        rejecter reject: RCTPromiseRejectBlock
+    ) {
+        resolve(Cypien.shared.isSdkEnabled)
+    }
+
+    @objc public static func isModuleEnabled(
+        _ moduleName: String,
+        resolver resolve: RCTPromiseResolveBlock,
+        rejecter reject: RCTPromiseRejectBlock
+    ) {
+        guard let mod = CypienRemoteModule(wireName: moduleName) else {
+            resolve(false)
+            return
+        }
+        resolve(Cypien.shared.isModuleEnabled(mod))
+    }
+
+    @objc public static func reportDiagnostic(
+        _ module: String,
+        severity: String,
+        errorCode: String,
+        message: String,
+        screenName: String?
+    ) {
+        Cypien.shared.reportDiagnostic(
+            module: module,
+            severity: CypienDiagnosticSeverity(wireValue: severity),
+            errorCode: errorCode,
+            message: message,
+            screenName: screenName
+        )
+    }
+
     // MARK: - Event Listeners (Phase 2-4)
 
     @objc public static func wireEventListeners(emitter: RCTEventEmitter) {

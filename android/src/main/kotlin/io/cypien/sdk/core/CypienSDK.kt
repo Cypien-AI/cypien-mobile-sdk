@@ -86,6 +86,49 @@ object CypienSDK {
     @SuppressLint("StaticFieldLeak")
     internal var emitter: Emitter? = null
     private var geofenceManager: CypienGeofenceManager? = null
+    var diagnostics: CypienDiagnostics? = null
+        internal set
+
+    /** Current SDK version string. */
+    val sdkVersion: String get() = io.cypien.sdk.webview.CypienWebViewBridge.SDK_VERSION
+
+    /** Host app versionName, or `"unknown"`. */
+    val appVersion: String
+        get() = try {
+            val app = application ?: return "unknown"
+            @Suppress("DEPRECATION")
+            app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "unknown"
+        } catch (_: Throwable) {
+            "unknown"
+        }
+
+    /** Current resolved remote config (kill-switch, per-module toggles, sampling, OTA bridge override). */
+    val remoteConfig: CypienRemoteConfig
+        get() = workspaceSettings.remoteConfig
+
+    /** Whether the SDK is globally enabled (kill-switch & version blocking). */
+    val isSdkEnabled: Boolean
+        get() = remoteConfig.isSdkEnabled(sdkVersion, appVersion)
+
+    /** Whether a specific SDK module is enabled by remote config (also checks global kill-switch & version blocking). */
+    @JvmStatic
+    fun isModuleEnabled(module: CypienRemoteModule): Boolean =
+        remoteConfig.isModuleEnabled(module, sdkVersion, appVersion)
+
+    /** Whether verbose debug logging is enabled either locally (`config.debugMode`) or remotely (`debugDeviceIds`). */
+    val isRemoteDebugEnabled: Boolean
+        get() = config?.debugMode == true || remoteConfig.isRemoteDebugEnabled(storage?.getOrCreateAnonymousId())
+
+    /** Sends a crash-proof, throttled, PII-free diagnostic report to `POST /sdk/v1/diagnostics`. */
+    @JvmStatic
+    @JvmOverloads
+    fun reportDiagnostic(
+        module: String,
+        severity: CypienDiagnosticSeverity = CypienDiagnosticSeverity.ERROR,
+        errorCode: String,
+        message: String,
+        screenName: String? = null
+    ): Boolean = diagnostics?.report(module, severity, errorCode, message, screenName) ?: false
 
     /** Resolved workspace settings — starts as provided or cached, refreshed in background. */
     @Volatile internal var workspaceSettings: CypienWorkspaceSettings = CypienWorkspaceSettings.empty
@@ -123,6 +166,22 @@ object CypienSDK {
         }
 
         val ctx = application.applicationContext
+        val storage = StorageProvider(ctx)
+        val deviceId = storage.getOrCreateAnonymousId()
+        val currentAppVersion = appVersion
+        val currentSdkVersion = sdkVersion
+        val diag = CypienDiagnostics(
+            baseURL = (config.workspaceBaseURL ?: config.endpointURL).toString(),
+            apiKey = config.apiKey,
+            appId = ctx.packageName ?: "",
+            sdkVersion = currentSdkVersion,
+            appVersion = currentAppVersion,
+            osVersion = android.os.Build.VERSION.RELEASE ?: "unknown",
+            deviceIdProvider = { storage.getOrCreateAnonymousId() },
+            screenNameProvider = { screenManager?.currentScreen?.screen },
+            enabledProvider = { isSdkEnabled }
+        )
+        this.diagnostics = diag
 
         // ── Resolve workspace settings (stale-while-revalidate) ───────────────
         val fetcher = WorkspaceSettingsFetcher(
@@ -131,7 +190,11 @@ object CypienSDK {
             prefs        = ctx.getSharedPreferences("io.cypien.sdk", Context.MODE_PRIVATE),
             apiKey       = config.apiKey,
             appId        = ctx.packageName,
-            debugMode    = config.debugMode
+            debugMode    = config.debugMode,
+            sdkVersion   = currentSdkVersion,
+            appVersion   = currentAppVersion,
+            deviceId     = deviceId,
+            diagnostics  = diag
         )
         val settingsLoad = fetcher.load(config.workspaceSettings) { fresh ->
             val runtime = runtimeCoordinator ?: return@load
@@ -151,10 +214,19 @@ object CypienSDK {
         val resolvedConfig = config.resolved(initial)
         this.config = resolvedConfig
 
-        val storage      = StorageProvider(ctx)
         val sessionMgr   = SessionManager(storage)
         val screenMgr    = ScreenManager(resolvedConfig)
-        val emitter      = Emitter(ctx, resolvedConfig, telemetryEnabled = { isTelemetryEnabled })
+        val emitter      = Emitter(
+            ctx,
+            resolvedConfig,
+            telemetryEnabled = { isTelemetryEnabled },
+            flushIntervalSecProvider = {
+                val remoteFlush = workspaceSettings.remoteConfig.effectiveFlushIntervalSec
+                if (remoteFlush > 0.0) remoteFlush.toLong().coerceAtLeast(1L) else resolvedConfig.emitInterval
+            },
+            maxBatchSizeProvider = { workspaceSettings.remoteConfig.effectiveMaxBatchSize },
+            diagnostics = diag
+        )
         val triggerMgr    = TriggerManager()
         val conversionMgr = ConversionManager(
             storage,
@@ -191,7 +263,11 @@ object CypienSDK {
             baseURL = (resolvedConfig.workspaceBaseURL ?: resolvedConfig.endpointURL).toString(),
             activityProvider = { currentActivityRef?.get() },
             eventEmitter = { event, params -> track(event, params) },
-            prefs = ctx.getSharedPreferences(TELEMETRY_PREFS_NAME, Context.MODE_PRIVATE)
+            prefs = ctx.getSharedPreferences(TELEMETRY_PREFS_NAME, Context.MODE_PRIVATE),
+            isEnabledProvider = { isModuleEnabled(CypienRemoteModule.IN_APP_GEN_UI) },
+            cooldownSecProvider = { workspaceSettings.remoteConfig.effectiveInAppCooldownSec },
+            bridgeOverrideJsProvider = { workspaceSettings.remoteConfig.effectiveWebViewBridgeOverrideJs },
+            diagnostics = diag
         )
         val studioMgr     = CypienStudioPairing(
             workspaceId = resolvedConfig.workspaceId,
@@ -199,7 +275,9 @@ object CypienSDK {
             baseURL = (resolvedConfig.workspaceBaseURL ?: resolvedConfig.endpointURL).toString(),
             presenter = inAppMgr,
             activityProvider = { currentActivityRef?.get() },
-            logHandler = { log(it) }
+            logHandler = { log(it) },
+            isEnabledProvider = { isModuleEnabled(CypienRemoteModule.STUDIO_PAIRING) },
+            diagnostics = diag
         )
         val dynContentMgr = DynamicContentManager()
 
@@ -277,12 +355,16 @@ object CypienSDK {
 
         // ── Background Experiment V2 manifest prefetch ─────────────────────────
         sdkScope.launch {
-            expV2Mgr.refreshManifest()
+            if (isModuleEnabled(CypienRemoteModule.EXPERIMENTS)) {
+                expV2Mgr.refreshManifest()
+            }
         }
 
         // ── Background GenUI In-App manifest prefetch ──────────────────────────
         sdkScope.launch {
-            inAppMgr.refreshManifest()
+            if (isModuleEnabled(CypienRemoteModule.IN_APP_GEN_UI)) {
+                inAppMgr.refreshManifest()
+            }
         }
     }
 
@@ -319,8 +401,12 @@ object CypienSDK {
     @JvmStatic
     @JvmOverloads
     fun trackScreen(screenName: String, title: String? = null, params: Map<String, Any>? = null) {
-        studioPairing?.onScreenTracked(screenName)
-        inAppPresenter?.evaluateForScreen(screenName)
+        if (isModuleEnabled(CypienRemoteModule.STUDIO_PAIRING)) {
+            studioPairing?.onScreenTracked(screenName)
+        }
+        if (isModuleEnabled(CypienRemoteModule.IN_APP_GEN_UI)) {
+            inAppPresenter?.evaluateForScreen(screenName)
+        }
         if (!checkTracking()) return
         screenManager?.trackScreen(screenName, title, params)
     }
@@ -333,8 +419,12 @@ object CypienSDK {
         title: String? = null,
         params: Map<String, Any>? = null
     ) {
-        studioPairing?.onScreenTracked(screenName)
-        inAppPresenter?.evaluateForScreen(screenName)
+        if (isModuleEnabled(CypienRemoteModule.STUDIO_PAIRING)) {
+            studioPairing?.onScreenTracked(screenName)
+        }
+        if (isModuleEnabled(CypienRemoteModule.IN_APP_GEN_UI)) {
+            inAppPresenter?.evaluateForScreen(screenName)
+        }
         if (!checkTracking()) return
         val merged = mutableMapOf<String, Any>(
             "page_location" to path,
@@ -488,8 +578,12 @@ object CypienSDK {
             pendingDeepLink = uri
             log("Deep link stored pending workspace overrides: $uri")
         }
-        experimentV2Manager?.applyDeepLinkOverride(uri)
-        studioPairing?.handleDeepLink(uri)
+        if (isModuleEnabled(CypienRemoteModule.EXPERIMENTS)) {
+            experimentV2Manager?.applyDeepLinkOverride(uri)
+        }
+        if (isModuleEnabled(CypienRemoteModule.STUDIO_PAIRING)) {
+            studioPairing?.handleDeepLink(uri)
+        }
         DeepLinkManager.handle(uri)
     }
 
@@ -537,15 +631,21 @@ object CypienSDK {
 
     /** Whether remote telemetry collection and delivery are enabled. */
     val isTelemetryEnabled: Boolean
-        get() = CypienTelemetryPolicy.allows(
-            initialized = isInitialized,
-            settingsResolved = telemetrySettingsResolved,
-            optedOut = isOptedOut,
-            remoteEnabled = workspaceSettings.mobileSettings.telemetryEnabled,
-            trackingConsentGranted = locationController.trackingConsentGranted,
-            locationPermissionGranted = CypienLocationAuthorization.isGranted(application),
-            requireLocationPermissionForTracking = config?.requireLocationPermissionForTracking == true
-        )
+        get() {
+            val sampleIdentifier = storage?.getOrCreateAnonymousId() ?: sessionManager?.currentSession?.sessionId ?: ""
+            val remoteTrackingAllowed = workspaceSettings.mobileSettings.telemetryEnabled &&
+                isModuleEnabled(CypienRemoteModule.TRACKING) &&
+                remoteConfig.shouldSample(sampleIdentifier)
+            return CypienTelemetryPolicy.allows(
+                initialized = isInitialized,
+                settingsResolved = telemetrySettingsResolved,
+                optedOut = isOptedOut,
+                remoteEnabled = remoteTrackingAllowed,
+                trackingConsentGranted = locationController.trackingConsentGranted,
+                locationPermissionGranted = CypienLocationAuthorization.isGranted(application),
+                requireLocationPermissionForTracking = config?.requireLocationPermissionForTracking == true
+            )
+        }
 
     /** Whether location work may be performed by host integrations. */
     val isLocationEnabled: Boolean
@@ -654,6 +754,12 @@ object CypienSDK {
             }
         }
         if (active) triggerManager?.start() else triggerManager?.stop()
+        if (!isModuleEnabled(CypienRemoteModule.STUDIO_PAIRING) && studioPairing?.isPaired == true) {
+            studioPairing?.unpair()
+        }
+        if (!isModuleEnabled(CypienRemoteModule.IN_APP_GEN_UI)) {
+            inAppPresenter?.dismiss(emitCloseEvent = false)
+        }
         reconcileGeofences()
     }
 
@@ -707,7 +813,7 @@ object CypienSDK {
         context.getSharedPreferences(TELEMETRY_PREFS_NAME, Context.MODE_PRIVATE)
 
     internal fun log(msg: String) {
-        if (config?.debugMode == true) {
+        if (isRemoteDebugEnabled) {
             Log.d("CypienSDK", msg)
             logObserver?.invoke(msg)
         }
@@ -946,33 +1052,46 @@ object CypienDebugAPI {
 object CypienExperimentsAPI {
 
     /** Kotlin coroutine API: fetches manifest if needed and returns assigned arm. */
-    suspend fun getArm(experimentKey: String): ExperimentV2ArmAssignment? =
-        CypienSDK.experimentV2Manager?.getArm(experimentKey)
+    suspend fun getArm(experimentKey: String): ExperimentV2ArmAssignment? {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.EXPERIMENTS)) return null
+        return CypienSDK.experimentV2Manager?.getArm(experimentKey)
+    }
 
     /** Java-friendly callback API: fetches manifest if needed and delivers assigned arm on Main dispatcher. */
     fun getArm(experimentKey: String, callback: CypienCallback<ExperimentV2ArmAssignment?>) {
         CypienSDK.sdkScope.launch {
-            callback.onResult(CypienSDK.experimentV2Manager?.getArm(experimentKey))
+            val result = if (CypienSDK.isModuleEnabled(CypienRemoteModule.EXPERIMENTS)) {
+                CypienSDK.experimentV2Manager?.getArm(experimentKey)
+            } else null
+            callback.onResult(result)
         }
     }
 
     /** Synchronously resolves the arm from the cached manifest without network I/O. */
-    fun cachedArm(experimentKey: String): ExperimentV2ArmAssignment? =
-        CypienSDK.experimentV2Manager?.cachedArm(experimentKey)
+    fun cachedArm(experimentKey: String): ExperimentV2ArmAssignment? {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.EXPERIMENTS)) return null
+        return CypienSDK.experimentV2Manager?.cachedArm(experimentKey)
+    }
 
     /** Returns all currently assigned arms from the cached manifest (read-only, for debug/inspection). */
-    fun allAssignedArms(): List<ExperimentV2ArmAssignment> =
-        CypienSDK.experimentV2Manager?.allAssignedArms() ?: emptyList()
+    fun allAssignedArms(): List<ExperimentV2ArmAssignment> {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.EXPERIMENTS)) return emptyList()
+        return CypienSDK.experimentV2Manager?.allAssignedArms() ?: emptyList()
+    }
 
     /** Refreshes the Experiment V2 manifest from the backend. */
-    suspend fun refreshManifest(force: Boolean = true): ExperimentV2Manifest? =
-        CypienSDK.experimentV2Manager?.refreshManifest(force)
+    suspend fun refreshManifest(force: Boolean = true): ExperimentV2Manifest? {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.EXPERIMENTS)) return null
+        return CypienSDK.experimentV2Manager?.refreshManifest(force)
+    }
 
     /** Java-friendly manifest refresh callback. */
     @JvmOverloads
     fun refreshManifest(force: Boolean = true, callback: CypienCallback<ExperimentV2Manifest?>? = null) {
         CypienSDK.sdkScope.launch {
-            val manifest = CypienSDK.experimentV2Manager?.refreshManifest(force)
+            val manifest = if (CypienSDK.isModuleEnabled(CypienRemoteModule.EXPERIMENTS)) {
+                CypienSDK.experimentV2Manager?.refreshManifest(force)
+            } else null
             callback?.onResult(manifest)
         }
     }
@@ -986,6 +1105,7 @@ object CypienExperimentsAPI {
         bindingUid: String? = null,
         moduleType: String? = null
     ) {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.EXPERIMENTS)) return
         CypienSDK.experimentV2Manager?.trackExposure(
             experimentKey = experimentKey,
             surface = surface,
@@ -1004,6 +1124,7 @@ object CypienExperimentsAPI {
         bindingUid: String? = null,
         moduleType: String? = null
     ) {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.EXPERIMENTS)) return
         CypienSDK.experimentV2Manager?.trackExposure(
             assignment = assignment,
             surface = surface,
@@ -1041,9 +1162,13 @@ object CypienRecommendationsAPI {
         slotKey: String,
         sku: String? = null,
         limit: Int? = null
-    ): CypienRecommendationResult =
-        CypienSDK.recommendationManager?.fetch(slotKey, sku, limit)
+    ): CypienRecommendationResult {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.RECOMMENDATIONS)) {
+            return CypienRecommendationResult(slotKey)
+        }
+        return CypienSDK.recommendationManager?.fetch(slotKey, sku, limit)
             ?: CypienRecommendationResult(slotKey)
+    }
 
     /** Java-friendly callback API for `fetch(slotKey, sku, limit, callback)`. */
     @JvmOverloads
@@ -1054,31 +1179,42 @@ object CypienRecommendationsAPI {
         callback: CypienCallback<CypienRecommendationResult>
     ) {
         CypienSDK.sdkScope.launch {
-            val result = CypienSDK.recommendationManager?.fetch(slotKey, sku, limit)
-                ?: CypienRecommendationResult(slotKey)
+            val result = if (CypienSDK.isModuleEnabled(CypienRemoteModule.RECOMMENDATIONS)) {
+                CypienSDK.recommendationManager?.fetch(slotKey, sku, limit)
+                    ?: CypienRecommendationResult(slotKey)
+            } else {
+                CypienRecommendationResult(slotKey)
+            }
             callback.onResult(result)
         }
     }
 
     /** Records a viewed product SKU into the local `RECENTLY_VIEWED` store (max 50, 30-day TTL). */
     fun recordViewedProduct(sku: String) {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.RECOMMENDATIONS)) return
         CypienSDK.recommendationManager?.recordViewedProduct(sku)
     }
 
     /** Returns active locally tracked recently viewed SKUs, newest first. */
     @JvmOverloads
-    fun getRecentlyViewedSkus(limit: Int = RecommendationManager.MAX_RECENTLY_VIEWED_COUNT): List<String> =
-        CypienSDK.recommendationManager?.getRecentlyViewedSkus(limit) ?: emptyList()
+    fun getRecentlyViewedSkus(limit: Int = RecommendationManager.MAX_RECENTLY_VIEWED_COUNT): List<String> {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.RECOMMENDATIONS)) return emptyList()
+        return CypienSDK.recommendationManager?.getRecentlyViewedSkus(limit) ?: emptyList()
+    }
 
     /** Kotlin coroutine API: hydrates recently viewed SKUs via `GET /script/products/v1/cards`. */
-    suspend fun fetchRecentlyViewed(limit: Int = 10): List<CypienProductCard> =
-        CypienSDK.recommendationManager?.fetchRecentlyViewed(limit) ?: emptyList()
+    suspend fun fetchRecentlyViewed(limit: Int = 10): List<CypienProductCard> {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.RECOMMENDATIONS)) return emptyList()
+        return CypienSDK.recommendationManager?.fetchRecentlyViewed(limit) ?: emptyList()
+    }
 
     /** Java-friendly callback API for `fetchRecentlyViewed`. */
     @JvmOverloads
     fun fetchRecentlyViewed(limit: Int = 10, callback: CypienCallback<List<CypienProductCard>>) {
         CypienSDK.sdkScope.launch {
-            val cards = CypienSDK.recommendationManager?.fetchRecentlyViewed(limit) ?: emptyList()
+            val cards = if (CypienSDK.isModuleEnabled(CypienRemoteModule.RECOMMENDATIONS)) {
+                CypienSDK.recommendationManager?.fetchRecentlyViewed(limit) ?: emptyList()
+            } else emptyList()
             callback.onResult(cards)
         }
     }
@@ -1091,6 +1227,7 @@ object CypienRecommendationsAPI {
         strategy: String? = null,
         listingUid: String? = null
     ) {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.RECOMMENDATIONS)) return
         CypienSDK.recommendationManager?.trackImpression(slotKey, cards, strategy, listingUid)
     }
 
@@ -1103,6 +1240,7 @@ object CypienRecommendationsAPI {
         strategy: String? = null,
         listingUid: String? = null
     ) {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.RECOMMENDATIONS)) return
         CypienSDK.recommendationManager?.trackClick(slotKey, card, rank, strategy, listingUid)
     }
 }
@@ -1113,21 +1251,28 @@ object CypienRecommendationsAPI {
  */
 object CypienInAppAPI {
 
-    suspend fun refreshManifest(): List<CypienInAppMessage> =
-        CypienSDK.inAppPresenter?.refreshManifest() ?: emptyList()
+    suspend fun refreshManifest(): List<CypienInAppMessage> {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.IN_APP_GEN_UI)) return emptyList()
+        return CypienSDK.inAppPresenter?.refreshManifest() ?: emptyList()
+    }
 
     fun refreshManifest(callback: CypienCallback<List<CypienInAppMessage>>) {
         CypienSDK.sdkScope.launch {
-            val messages = CypienSDK.inAppPresenter?.refreshManifest() ?: emptyList()
+            val messages = if (CypienSDK.isModuleEnabled(CypienRemoteModule.IN_APP_GEN_UI)) {
+                CypienSDK.inAppPresenter?.refreshManifest() ?: emptyList()
+            } else emptyList()
             callback.onResult(messages)
         }
     }
 
-    fun cachedMessages(): List<CypienInAppMessage> =
-        CypienSDK.inAppPresenter?.cachedMessages() ?: emptyList()
+    fun cachedMessages(): List<CypienInAppMessage> {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.IN_APP_GEN_UI)) return emptyList()
+        return CypienSDK.inAppPresenter?.cachedMessages() ?: emptyList()
+    }
 
     @JvmOverloads
     fun present(message: CypienInAppMessage, ignoreFrequencyCap: Boolean = false) {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.IN_APP_GEN_UI)) return
         CypienSDK.inAppPresenter?.present(message, ignoreFrequencyCap)
     }
 
@@ -1138,6 +1283,7 @@ object CypienInAppAPI {
         layerUid: String = "studio_preview",
         name: String = "Studio Preview"
     ) {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.IN_APP_GEN_UI)) return
         CypienSDK.inAppPresenter?.presentPreview(html, presentation, layerUid, name)
     }
 
@@ -1157,6 +1303,7 @@ object CypienStudioAPI {
     fun getSessionToken(): String? = CypienSDK.studioPairing?.sessionToken
 
     fun pair(sessionToken: String) {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.STUDIO_PAIRING)) return
         CypienSDK.studioPairing?.pair(sessionToken)
     }
 
@@ -1166,6 +1313,7 @@ object CypienStudioAPI {
 
     @JvmOverloads
     fun snapCurrentScreen(screenName: String? = null) {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.STUDIO_PAIRING)) return
         CypienSDK.studioPairing?.snapCurrentScreen(screenName)
     }
 }

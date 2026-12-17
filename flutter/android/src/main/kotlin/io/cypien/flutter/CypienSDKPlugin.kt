@@ -131,6 +131,27 @@ class CypienSDKPlugin : FlutterPlugin, MethodCallHandler {
                 result.success(null)
             }
 
+            // Remote Control & Diagnostics (CYP-2141)
+            "getRemoteConfig"                -> {
+                result.success(CypienSDK.remoteConfig.toMap())
+            }
+            "isSdkEnabled"                   -> {
+                result.success(CypienSDK.isSdkEnabled)
+            }
+            "isModuleEnabled"                -> {
+                val mod = io.cypien.sdk.core.CypienRemoteModule.fromWireName(args["module"] as? String)
+                result.success(mod != null && CypienSDK.isModuleEnabled(mod))
+            }
+            "reportDiagnostic"               -> {
+                val module = args["module"] as? String ?: "flutter"
+                val severity = io.cypien.sdk.core.CypienDiagnosticSeverity.fromWireValue(args["severity"] as? String)
+                val errorCode = args["errorCode"] as? String ?: "UNKNOWN"
+                val message = args["message"] as? String ?: ""
+                val screenName = args["screenName"] as? String
+                CypienSDK.reportDiagnostic(module, severity, errorCode, message, screenName)
+                result.success(null)
+            }
+
             else -> result.notImplemented()
         }
     }

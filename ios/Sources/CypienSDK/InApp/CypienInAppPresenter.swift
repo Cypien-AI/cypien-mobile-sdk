@@ -79,7 +79,9 @@ internal enum CypienGenUiWebViewFactory {
 
     static func makeWebView(
         handler: WKScriptMessageHandler,
-        scrollEnabled: Bool = true
+        scrollEnabled: Bool = true,
+        bridgeOverrideJs: String? = nil,
+        navigationDelegate: WKNavigationDelegate? = nil
     ) -> WKWebView {
         let userContent = WKUserContentController()
         let script = WKUserScript(
@@ -88,6 +90,14 @@ internal enum CypienGenUiWebViewFactory {
             forMainFrameOnly: true
         )
         userContent.addUserScript(script)
+        if let override = bridgeOverrideJs?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+            let overrideScript = WKUserScript(
+                source: override,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            )
+            userContent.addUserScript(overrideScript)
+        }
         userContent.add(CypienWeakScriptMessageHandler(delegate: handler), name: handlerName)
 
         let config = WKWebViewConfiguration()
@@ -95,6 +105,7 @@ internal enum CypienGenUiWebViewFactory {
         config.allowsInlineMediaPlayback = true
 
         let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = navigationDelegate
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
@@ -139,11 +150,17 @@ public final class CypienInAppPresenter: NSObject {
     private let eventEmitter: (String, [String: Any]) -> Void
     private let urlOpener: (URL) -> Void
     private let dataLoader: ((URLRequest) async -> (Data, Int)?)?
+    private let isEnabledProvider: () -> Bool
+    private let cooldownSecProvider: () -> Double
+    private let bridgeOverrideJsProvider: () -> String?
+    private let diagnostics: CypienDiagnostics?
+    private let now: () -> TimeInterval
 
     public let frequencyStore: CypienInAppFrequencyStore
 
     private let lock = NSLock()
     private var cachedMessages: [CypienInAppMessage] = []
+    private var lastGlobalShownAt: TimeInterval?
 
     // Active overlay state (MainActor / main thread only)
     private var activeOverlayView: UIView?
@@ -162,7 +179,12 @@ public final class CypienInAppPresenter: NSObject {
                 UIApplication.shared.open(url, options: [:], completionHandler: nil)
             }
         },
-        dataLoader: ((URLRequest) async -> (Data, Int)?)? = nil
+        dataLoader: ((URLRequest) async -> (Data, Int)?)? = nil,
+        isEnabledProvider: @escaping () -> Bool = { true },
+        cooldownSecProvider: @escaping () -> Double = { 0 },
+        bridgeOverrideJsProvider: @escaping () -> String? = { nil },
+        diagnostics: CypienDiagnostics? = nil,
+        now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 }
     ) {
         self.workspaceId = config.workspaceId
         self.apiKey = config.apiKey
@@ -171,6 +193,11 @@ public final class CypienInAppPresenter: NSObject {
         self.frequencyStore = frequencyStore
         self.urlOpener = urlOpener
         self.dataLoader = dataLoader
+        self.isEnabledProvider = isEnabledProvider
+        self.cooldownSecProvider = cooldownSecProvider
+        self.bridgeOverrideJsProvider = bridgeOverrideJsProvider
+        self.diagnostics = diagnostics
+        self.now = now
         super.init()
     }
 
@@ -185,7 +212,12 @@ public final class CypienInAppPresenter: NSObject {
                 UIApplication.shared.open(url, options: [:], completionHandler: nil)
             }
         },
-        dataLoader: ((URLRequest) async -> (Data, Int)?)? = nil
+        dataLoader: ((URLRequest) async -> (Data, Int)?)? = nil,
+        isEnabledProvider: @escaping () -> Bool = { true },
+        cooldownSecProvider: @escaping () -> Double = { 0 },
+        bridgeOverrideJsProvider: @escaping () -> String? = { nil },
+        diagnostics: CypienDiagnostics? = nil,
+        now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 }
     ) {
         self.workspaceId = workspaceId
         self.apiKey = apiKey
@@ -194,6 +226,11 @@ public final class CypienInAppPresenter: NSObject {
         self.frequencyStore = frequencyStore
         self.urlOpener = urlOpener
         self.dataLoader = dataLoader
+        self.isEnabledProvider = isEnabledProvider
+        self.cooldownSecProvider = cooldownSecProvider
+        self.bridgeOverrideJsProvider = bridgeOverrideJsProvider
+        self.diagnostics = diagnostics
+        self.now = now
         super.init()
     }
 
@@ -214,6 +251,7 @@ public final class CypienInAppPresenter: NSObject {
     /// Fetches `GET /sdk/v1/in-app/manifest` with `X-Cypien-Api-Key` and updates the local cache.
     @discardableResult
     public func refreshManifest() async -> [CypienInAppMessage] {
+        guard isEnabledProvider() else { return [] }
         guard let url = manifestURL() else { return cachedMessagesSnapshot() }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
@@ -230,8 +268,22 @@ public final class CypienInAppPresenter: NSObject {
             response = await Self.defaultLoad(request: request)
         }
 
-        guard let (data, statusCode) = response, (200..<300).contains(statusCode),
-              let manifest = try? JSONDecoder().decode(CypienInAppManifest.self, from: data) else {
+        guard let (data, statusCode) = response, (200..<300).contains(statusCode) else {
+            diagnostics?.report(
+                module: "inAppGenUi",
+                severity: .warn,
+                errorCode: "INAPP_MANIFEST_HTTP_\(response?.1 ?? 0)",
+                message: "In-App manifest fetch failed (status=\(response?.1 ?? 0))"
+            )
+            return cachedMessagesSnapshot()
+        }
+        guard let manifest = try? JSONDecoder().decode(CypienInAppManifest.self, from: data) else {
+            diagnostics?.report(
+                module: "inAppGenUi",
+                severity: .error,
+                errorCode: "INAPP_MANIFEST_DECODE_ERROR",
+                message: "Failed to decode In-App manifest JSON"
+            )
             return cachedMessagesSnapshot()
         }
 
@@ -274,6 +326,7 @@ public final class CypienInAppPresenter: NSObject {
 
     /// Evaluates cached manifest messages for `screenName` and presents the first eligible overlay.
     public func evaluateForScreen(_ screenName: String) {
+        guard isEnabledProvider() else { return }
         let snapshot = cachedMessagesSnapshot()
         guard let candidate = snapshot.first(where: { msg in
             msg.presentation != .inlineSlot
@@ -289,9 +342,22 @@ public final class CypienInAppPresenter: NSObject {
 
     /// Presents any `CypienInAppMessage` using its `presentation` mode.
     public func present(_ message: CypienInAppMessage, ignoreFrequencyCap: Bool = false) {
+        guard isEnabledProvider() else { return }
         guard ignoreFrequencyCap || frequencyStore.canShow(message) else { return }
 
         if !ignoreFrequencyCap {
+            let cooldown = cooldownSecProvider()
+            if cooldown > 0 {
+                lock.lock()
+                let last = lastGlobalShownAt
+                let current = now()
+                if let last, (current - last) < cooldown {
+                    lock.unlock()
+                    return
+                }
+                lastGlobalShownAt = current
+                lock.unlock()
+            }
             frequencyStore.recordImpression(layerUid: message.layerUid)
         }
 
@@ -329,6 +395,7 @@ public final class CypienInAppPresenter: NSObject {
     public func reset() {
         lock.lock()
         cachedMessages = []
+        lastGlobalShownAt = nil
         lock.unlock()
         frequencyStore.reset()
         dismiss(emitCloseEvent: false)
@@ -386,7 +453,12 @@ public final class CypienInAppPresenter: NSObject {
 
         guard let window = Self.findKeyWindow() else { return }
 
-        let webView = CypienGenUiWebViewFactory.makeWebView(handler: self, scrollEnabled: true)
+        let webView = CypienGenUiWebViewFactory.makeWebView(
+            handler: self,
+            scrollEnabled: true,
+            bridgeOverrideJs: bridgeOverrideJsProvider(),
+            navigationDelegate: self
+        )
         webView.loadHTMLString(CypienGenUiWebViewFactory.wrapHTMLIfNeeded(message.html), baseURL: nil)
 
         activeMessage = message
@@ -705,7 +777,24 @@ public final class CypienInAppPresenter: NSObject {
 
 // MARK: - WKScriptMessageHandler & UIGestureRecognizerDelegate
 
-extension CypienInAppPresenter: WKScriptMessageHandler, UIGestureRecognizerDelegate {
+extension CypienInAppPresenter: WKScriptMessageHandler, WKNavigationDelegate, UIGestureRecognizerDelegate {
+    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        diagnostics?.report(
+            module: "inAppGenUi",
+            severity: .error,
+            errorCode: "WEBVIEW_NAVIGATION_ERROR",
+            message: "GenUI WebView navigation failed: \(error.localizedDescription)"
+        )
+    }
+
+    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        diagnostics?.report(
+            module: "inAppGenUi",
+            severity: .error,
+            errorCode: "WEBVIEW_PROVISIONAL_ERROR",
+            message: "GenUI WebView provisional navigation failed: \(error.localizedDescription)"
+        )
+    }
     public func userContentController(
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
@@ -791,7 +880,12 @@ private struct CypienGenUiInlineWebView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> WKWebView {
-        let webView = CypienGenUiWebViewFactory.makeWebView(handler: context.coordinator, scrollEnabled: false)
+        let overrideJs = Cypien.shared.workspaceSettings.remoteConfig.webViewBridgeOverrideJs
+        let webView = CypienGenUiWebViewFactory.makeWebView(
+            handler: context.coordinator,
+            scrollEnabled: false,
+            bridgeOverrideJs: overrideJs
+        )
         context.coordinator.didLoadLayerUid = message.layerUid
         webView.loadHTMLString(CypienGenUiWebViewFactory.wrapHTMLIfNeeded(message.html), baseURL: nil)
         if let presenter = Cypien.shared.inAppPresenter, presenter.frequencyStore.canShow(message) {

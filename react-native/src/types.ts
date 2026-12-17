@@ -303,3 +303,36 @@ export interface ShowInAppPreviewOptions {
   layerUid?: string;
   name?: string;
 }
+
+// ── Remote Control & Diagnostics (CYP-2141) ───────────────────────────────
+
+export type CypienRemoteModule =
+  | 'tracking'
+  | 'experiments'
+  | 'recommendations'
+  | 'inAppGenUi'
+  | 'studioPairing';
+
+export interface CypienRemoteModulesConfig {
+  tracking: boolean;
+  experiments: boolean;
+  recommendations: boolean;
+  inAppGenUi: boolean;
+  studioPairing: boolean;
+}
+
+export interface CypienRemoteConfig {
+  sdkEnabled: boolean;
+  effectiveEnabled: boolean;
+  modules: CypienRemoteModulesConfig;
+  disabledSdkVersions: string[];
+  disabledAppVersions: string[];
+  flushIntervalSec: number;
+  maxBatchSize: number;
+  sampleRate: number;
+  inAppCooldownSec: number;
+  debugDeviceIds: string[];
+  webViewBridgeOverrideJs?: string | null;
+}
+
+export type CypienDiagnosticSeverity = 'info' | 'warn' | 'error';

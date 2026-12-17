@@ -347,4 +347,30 @@ RCT_EXPORT_METHOD(studioSnapCurrentScreen:(NSString * _Nullable)screenName) {
     [CypienRNBridge studioSnapCurrentScreen:screenName];
 }
 
+// MARK: - Remote Control & Diagnostics (CYP-2141)
+
+RCT_EXPORT_METHOD(getRemoteConfig:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject) {
+    [CypienRNBridge getRemoteConfig:resolve rejecter:reject];
+}
+
+RCT_EXPORT_METHOD(isSdkEnabled:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject) {
+    [CypienRNBridge isSdkEnabled:resolve rejecter:reject];
+}
+
+RCT_EXPORT_METHOD(isModuleEnabled:(NSString *)moduleName
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject) {
+    [CypienRNBridge isModuleEnabled:moduleName resolver:resolve rejecter:reject];
+}
+
+RCT_EXPORT_METHOD(reportDiagnostic:(NSString *)module
+                  severity:(NSString *)severity
+                  errorCode:(NSString *)errorCode
+                  message:(NSString *)message
+                  screenName:(NSString * _Nullable)screenName) {
+    [CypienRNBridge reportDiagnostic:module severity:severity errorCode:errorCode message:message screenName:screenName];
+}
+
 @end

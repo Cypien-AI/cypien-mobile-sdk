@@ -114,6 +114,8 @@ public final class CypienStudioPairing {
     private weak var presenter: CypienInAppPresenter?
     private let logHandler: ((String) -> Void)?
     private let requestExecutor: ((URLRequest) async -> (Data, Int)?)?
+    private let isEnabledProvider: () -> Bool
+    private let diagnostics: CypienDiagnostics?
 
     private let lock = NSLock()
     private var _sessionToken: String?
@@ -142,7 +144,9 @@ public final class CypienStudioPairing {
         config: CypienConfig,
         presenter: CypienInAppPresenter?,
         logHandler: ((String) -> Void)? = nil,
-        requestExecutor: ((URLRequest) async -> (Data, Int)?)? = nil
+        requestExecutor: ((URLRequest) async -> (Data, Int)?)? = nil,
+        isEnabledProvider: @escaping () -> Bool = { true },
+        diagnostics: CypienDiagnostics? = nil
     ) {
         self.workspaceId = config.workspaceId
         self.apiKey = config.apiKey
@@ -150,6 +154,8 @@ public final class CypienStudioPairing {
         self.presenter = presenter
         self.logHandler = logHandler
         self.requestExecutor = requestExecutor
+        self.isEnabledProvider = isEnabledProvider
+        self.diagnostics = diagnostics
     }
 
     public init(
@@ -158,7 +164,9 @@ public final class CypienStudioPairing {
         baseURL: URL,
         presenter: CypienInAppPresenter?,
         logHandler: ((String) -> Void)? = nil,
-        requestExecutor: ((URLRequest) async -> (Data, Int)?)? = nil
+        requestExecutor: ((URLRequest) async -> (Data, Int)?)? = nil,
+        isEnabledProvider: @escaping () -> Bool = { true },
+        diagnostics: CypienDiagnostics? = nil
     ) {
         self.workspaceId = workspaceId
         self.apiKey = apiKey
@@ -166,6 +174,8 @@ public final class CypienStudioPairing {
         self.presenter = presenter
         self.logHandler = logHandler
         self.requestExecutor = requestExecutor
+        self.isEnabledProvider = isEnabledProvider
+        self.diagnostics = diagnostics
     }
 
     // MARK: - Deep Link Parsing
@@ -204,6 +214,7 @@ public final class CypienStudioPairing {
     /// Handles an incoming deep link URL. Returns `true` if it was a Studio pairing link.
     @discardableResult
     public func handleDeepLink(_ url: URL) -> Bool {
+        guard isEnabledProvider() else { return false }
         guard let token = Self.parseSessionToken(from: url) else {
             return false
         }
@@ -214,6 +225,7 @@ public final class CypienStudioPairing {
     // MARK: - Pairing Lifecycle
 
     public func pair(sessionToken: String) {
+        guard isEnabledProvider() else { return }
         let trimmed = sessionToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
@@ -246,6 +258,7 @@ public final class CypienStudioPairing {
     // MARK: - Screen Tracking Hook
 
     public func onScreenTracked(_ screenName: String) {
+        guard isEnabledProvider() else { return }
         let trimmed = screenName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
@@ -266,6 +279,7 @@ public final class CypienStudioPairing {
     /// Captures a privacy-safe JPEG snapshot of the active key window (masking UITextField/UITextView)
     /// scaled to `<= 390pt` width at `0.55` JPEG quality and POSTs it to `/sdk/v1/studio/snap`.
     public func snapCurrentScreen(screenName: String? = nil) {
+        guard isEnabledProvider() else { return }
         lock.lock()
         let token = _sessionToken
         let resolvedScreen = screenName ?? _currentScreenName
@@ -404,6 +418,13 @@ public final class CypienStudioPairing {
             logHandler?("📸 Studio snap uploaded — screen=\(screenName) (\(width)x\(height), \(jpegData.count)B)")
         } else {
             logHandler?("⚠️ Studio snap upload failed — screen=\(screenName)")
+            diagnostics?.report(
+                module: "studioPairing",
+                severity: .warn,
+                errorCode: "STUDIO_SNAP_HTTP_\(result?.1 ?? 0)",
+                message: "Studio snap upload failed (status=\(result?.1 ?? 0))",
+                screenName: screenName
+            )
         }
     }
 
@@ -450,6 +471,10 @@ public final class CypienStudioPairing {
             lock.lock()
             isPollingRequestInFlight = false
             lock.unlock()
+        }
+        guard isEnabledProvider() else {
+            unpair()
+            return
         }
 
         guard let url = sessionURL(token: token) else { return }

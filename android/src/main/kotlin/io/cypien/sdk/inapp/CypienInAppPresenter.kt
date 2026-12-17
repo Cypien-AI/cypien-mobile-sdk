@@ -39,11 +39,18 @@ class CypienInAppPresenter(
     private val eventEmitter: (String, Map<String, Any>) -> Unit,
     prefs: SharedPreferences? = null,
     private val urlOpener: ((Activity, String) -> Unit)? = null,
-    private val httpFetcher: ((String, Map<String, String>) -> Pair<Int, String>?)? = null
+    private val httpFetcher: ((String, Map<String, String>) -> Pair<Int, String>?)? = null,
+    private val isEnabledProvider: () -> Boolean = { true },
+    private val cooldownSecProvider: () -> Double = { 0.0 },
+    private val bridgeOverrideJsProvider: () -> String? = { null },
+    private val diagnostics: io.cypien.sdk.core.CypienDiagnostics? = null,
+    private val nowMs: () -> Long = System::currentTimeMillis
 ) {
     val frequencyStore: CypienInAppFrequencyStore = CypienInAppFrequencyStore(prefs)
     private val resolvedBaseURL: String = deriveBaseURL(baseURL)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val cooldownLock = Any()
+    private var lastGlobalShownAtMs: Long? = null
 
     @Volatile
     private var cachedMessages: List<CypienInAppMessage> = emptyList()
@@ -62,6 +69,7 @@ class CypienInAppPresenter(
     }
 
     suspend fun refreshManifest(): List<CypienInAppMessage> = withContext(Dispatchers.IO) {
+        if (!isEnabledProvider()) return@withContext emptyList()
         val url = manifestUrl()
         val headers = LinkedHashMap<String, String>()
         headers["Accept"] = "application/json"
@@ -70,13 +78,25 @@ class CypienInAppPresenter(
         }
         val result = httpFetcher?.invoke(url, headers) ?: defaultGet(url, headers)
         if (result == null || result.first !in 200..299) {
+            diagnostics?.report(
+                module = "inAppGenUi",
+                severity = io.cypien.sdk.core.CypienDiagnosticSeverity.WARN,
+                errorCode = "INAPP_MANIFEST_HTTP_${result?.first ?: 0}",
+                message = "In-App manifest fetch failed (status=${result?.first ?: 0})"
+            )
             return@withContext cachedMessages
         }
         return@withContext try {
             val parsed = CypienInAppMessage.parseManifest(result.second)
             cachedMessages = parsed
             parsed
-        } catch (_: Throwable) {
+        } catch (err: Throwable) {
+            diagnostics?.report(
+                module = "inAppGenUi",
+                severity = io.cypien.sdk.core.CypienDiagnosticSeverity.ERROR,
+                errorCode = "INAPP_MANIFEST_DECODE_ERROR",
+                message = "Failed to decode In-App manifest JSON: ${err.message ?: err.javaClass.simpleName}"
+            )
             cachedMessages
         }
     }
@@ -94,6 +114,7 @@ class CypienInAppPresenter(
     }
 
     fun evaluateForScreen(screenName: String) {
+        if (!isEnabledProvider()) return
         val candidate = cachedMessages.firstOrNull { msg ->
             msg.presentation != CypienInAppPresentation.INLINE_SLOT &&
                 msg.matchesScreen(screenName) &&
@@ -104,9 +125,24 @@ class CypienInAppPresenter(
 
     @JvmOverloads
     fun present(message: CypienInAppMessage, ignoreFrequencyCap: Boolean = false) {
+        if (!isEnabledProvider()) return
         if (!ignoreFrequencyCap && !frequencyStore.canShow(message)) return
 
         if (!ignoreFrequencyCap) {
+            val cooldownMs = (cooldownSecProvider() * 1000.0).toLong()
+            if (cooldownMs > 0L) {
+                val allowed = synchronized(cooldownLock) {
+                    val current = nowMs()
+                    val last = lastGlobalShownAtMs
+                    if (last != null && (current - last) < cooldownMs) {
+                        false
+                    } else {
+                        lastGlobalShownAtMs = current
+                        true
+                    }
+                }
+                if (!allowed) return
+            }
             frequencyStore.recordImpression(message.layerUid)
         }
         emitImpression(message)
@@ -143,6 +179,7 @@ class CypienInAppPresenter(
 
     fun reset() {
         cachedMessages = emptyList()
+        synchronized(cooldownLock) { lastGlobalShownAtMs = null }
         frequencyStore.reset()
         dismiss(emitCloseEvent = false)
     }
@@ -216,11 +253,26 @@ class CypienInAppPresenter(
             setBackgroundColor(Color.TRANSPARENT)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                @Suppress("DEPRECATION")
+                override fun onReceivedError(
+                    view: WebView?,
+                    errorCode: Int,
+                    description: String?,
+                    failingUrl: String?
+                ) {
+                    diagnostics?.report(
+                        module = "inAppGenUi",
+                        severity = io.cypien.sdk.core.CypienDiagnosticSeverity.ERROR,
+                        errorCode = "WEBVIEW_ERROR_$errorCode",
+                        message = "GenUI WebView load failed: ${description ?: "unknown"}"
+                    )
+                }
+            }
             addJavascriptInterface(GenUiJsBridge(message), JS_INTERFACE_NAME)
         }
 
-        val wrappedHtml = wrapHtmlWithBridge(message.html)
+        val wrappedHtml = wrapHtmlWithBridge(message.html, bridgeOverrideJsProvider())
         webView.loadDataWithBaseURL(null, wrappedHtml, "text/html", "UTF-8", null)
 
         when (message.presentation) {
@@ -348,7 +400,13 @@ class CypienInAppPresenter(
         activeMessage = message
         try {
             dialog.show()
-        } catch (_: Throwable) {
+        } catch (err: Throwable) {
+            diagnostics?.report(
+                module = "inAppGenUi",
+                severity = io.cypien.sdk.core.CypienDiagnosticSeverity.ERROR,
+                errorCode = "INAPP_DIALOG_SHOW_ERROR",
+                message = "Failed to show GenUI dialog: ${err.message ?: err.javaClass.simpleName}"
+            )
             dismissOnMainThread(emitCloseEvent = false)
         }
     }
@@ -433,7 +491,9 @@ class CypienInAppPresenter(
             }
         }
 
-        internal fun wrapHtmlWithBridge(html: String): String {
+        internal fun wrapHtmlWithBridge(html: String, bridgeOverrideJs: String? = null): String {
+            val trimmedOverride = bridgeOverrideJs?.trim()?.takeIf { it.isNotEmpty() }
+            val overrideTag = if (trimmedOverride != null) "\n<script>\n$trimmedOverride\n</script>" else ""
             val bridgeScript = """
                 <script>
                 (function() {
@@ -448,7 +508,7 @@ class CypienInAppPresenter(
                     if (h > 0) window.cypienGenUi.resize(h);
                   });
                 })();
-                </script>
+                </script>$overrideTag
             """.trimIndent()
             val trimmed = html.trim()
             val lower = trimmed.lowercase()

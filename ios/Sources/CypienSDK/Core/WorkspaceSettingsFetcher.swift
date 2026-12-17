@@ -56,6 +56,10 @@ public final class WorkspaceSettingsFetcher {
     private let baseURL: URL                    // e.g. https://client-watch.cypien.ai
     private let defaults: UserDefaults?
     private let debugMode: Bool
+    private let sdkVersion: String
+    private let appVersion: String
+    private let deviceId: String
+    private let diagnostics: CypienDiagnostics?
     private let now: () -> TimeInterval
     private let endpointLoader: ((String) async -> EndpointResult)?
 
@@ -64,7 +68,11 @@ public final class WorkspaceSettingsFetcher {
         endpointURL: URL,
         workspaceBaseURL: URL? = nil,
         apiKey: String = "",
-        debugMode: Bool = false
+        debugMode: Bool = false,
+        sdkVersion: String = CypienWebViewBridge.sdkVersion,
+        appVersion: String = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "unknown",
+        deviceId: String = "",
+        diagnostics: CypienDiagnostics? = nil
     ) {
         self.workspaceId = workspaceId
         self.apiKey = apiKey
@@ -75,6 +83,10 @@ public final class WorkspaceSettingsFetcher {
         self.baseURL = comps?.url ?? sourceURL
         self.defaults = UserDefaults(suiteName: "io.cypien.sdk")
         self.debugMode = debugMode
+        self.sdkVersion = sdkVersion
+        self.appVersion = appVersion
+        self.deviceId = deviceId
+        self.diagnostics = diagnostics
         self.now = { Date().timeIntervalSince1970 }
         self.endpointLoader = nil
     }
@@ -85,6 +97,10 @@ public final class WorkspaceSettingsFetcher {
         apiKey: String = "",
         defaults: UserDefaults,
         debugMode: Bool = false,
+        sdkVersion: String = CypienWebViewBridge.sdkVersion,
+        appVersion: String = "unknown",
+        deviceId: String = "",
+        diagnostics: CypienDiagnostics? = nil,
         now: @escaping () -> TimeInterval,
         endpointLoader: @escaping (String) async -> EndpointResult
     ) {
@@ -93,6 +109,10 @@ public final class WorkspaceSettingsFetcher {
         self.baseURL = baseURL
         self.defaults = defaults
         self.debugMode = debugMode
+        self.sdkVersion = sdkVersion
+        self.appVersion = appVersion
+        self.deviceId = deviceId
+        self.diagnostics = diagnostics
         self.now = now
         self.endpointLoader = endpointLoader
     }
@@ -213,14 +233,29 @@ public final class WorkspaceSettingsFetcher {
         return await fetchFromEndpoint(path)
     }
 
-    private func fetchFromEndpoint(_ path: String) async -> EndpointResult {
+    internal func buildEndpointURL(for path: String) -> URL? {
         var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
         comps?.path = path
-        if path != "/sdk/v1/config" {
+        if path == "/sdk/v1/config" {
+            var items: [URLQueryItem] = []
+            if !sdkVersion.isEmpty {
+                items.append(URLQueryItem(name: "sdkVersion", value: sdkVersion))
+            }
+            if !appVersion.isEmpty {
+                items.append(URLQueryItem(name: "appVersion", value: appVersion))
+            }
+            if !deviceId.isEmpty {
+                items.append(URLQueryItem(name: "deviceId", value: deviceId))
+            }
+            comps?.queryItems = items.isEmpty ? nil : items
+        } else {
             comps?.queryItems = [URLQueryItem(name: "workspaceId", value: workspaceId)]
         }
+        return comps?.url
+    }
 
-        guard let url = comps?.url else { return .unavailable }
+    private func fetchFromEndpoint(_ path: String) async -> EndpointResult {
+        guard let url = buildEndpointURL(for: path) else { return .unavailable }
 
         sdkLog("📡 GET \(url.absoluteString)")
 
@@ -252,6 +287,12 @@ public final class WorkspaceSettingsFetcher {
             }
             guard statusCode == 200 else {
                 sdkLog("❌ \(path) → HTTP \(statusCode)")
+                diagnostics?.report(
+                    module: "config",
+                    severity: .warn,
+                    errorCode: "CONFIG_HTTP_\(statusCode)",
+                    message: "Config fetch failed for \(path) with HTTP \(statusCode)"
+                )
                 return .unavailable
             }
 
@@ -261,6 +302,12 @@ public final class WorkspaceSettingsFetcher {
             return .success(settings, data, etag)
         } catch {
             sdkLog("❌ \(path) → error: \(error.localizedDescription)")
+            diagnostics?.report(
+                module: "config",
+                severity: .error,
+                errorCode: "CONFIG_FETCH_ERROR",
+                message: "Config fetch/decode failed for \(path): \(error.localizedDescription)"
+            )
             return .unavailable
         }
     }
@@ -602,9 +649,33 @@ private struct WorkspaceSettingsDTO: Decodable {
     let moduleSettings:       [String: Bool]?
     let cypienProductUrls:    [String]?
     let productUrls:          [String]?
+    struct RemoteConfigDTO: Decodable {
+        struct ModulesDTO: Decodable {
+            let tracking: Bool?
+            let experiments: Bool?
+            let recommendations: Bool?
+            let inAppGenUi: Bool?
+            let studioPairing: Bool?
+        }
+
+        let sdkEnabled: Bool?
+        let effectiveEnabled: Bool?
+        let modules: ModulesDTO?
+        let disabledSdkVersions: [String]?
+        let disabledAppVersions: [String]?
+        let flushIntervalSec: Double?
+        let maxBatchSize: Int?
+        let sampleRate: Double?
+        let inAppCooldownSec: Double?
+        let debugDeviceIds: [String]?
+        let webViewBridgeOverrideJs: String?
+    }
+
     let mobileSettings:       MobileTelemetrySettingsDTO?
     let geoZones:             [GeoZoneDTO]?
     let zones:                [GeoZoneDTO]?
+    let remoteConfig:         RemoteConfigDTO?
+    let effectiveEnabled:     Bool?
 
     func toSettings() -> CypienWorkspaceSettings {
         // ── pageSettings ──────────────────────────────────────────────────────
@@ -781,6 +852,30 @@ private struct WorkspaceSettingsDTO: Decodable {
             )
         }
 
+        let resolvedRemoteConfig: CypienRemoteConfig = {
+            let rc = remoteConfig
+            let mods = CypienRemoteModulesConfig(
+                tracking: rc?.modules?.tracking ?? true,
+                experiments: rc?.modules?.experiments ?? true,
+                recommendations: rc?.modules?.recommendations ?? true,
+                inAppGenUi: rc?.modules?.inAppGenUi ?? true,
+                studioPairing: rc?.modules?.studioPairing ?? true
+            )
+            return CypienRemoteConfig(
+                sdkEnabled: rc?.sdkEnabled ?? true,
+                effectiveEnabled: effectiveEnabled ?? rc?.effectiveEnabled ?? true,
+                modules: mods,
+                disabledSdkVersions: rc?.disabledSdkVersions ?? [],
+                disabledAppVersions: rc?.disabledAppVersions ?? [],
+                flushIntervalSec: rc?.flushIntervalSec ?? 15.0,
+                maxBatchSize: rc?.maxBatchSize ?? 50,
+                sampleRate: rc?.sampleRate ?? 1.0,
+                inAppCooldownSec: rc?.inAppCooldownSec ?? 0.0,
+                debugDeviceIds: rc?.debugDeviceIds ?? [],
+                webViewBridgeOverrideJs: rc?.webViewBridgeOverrideJs
+            )
+        }()
+
         return CypienWorkspaceSettings(
             pageSettings: CypienWorkspacePageSettings(excludePaths: excludeList, pages: pages),
             conversionSettings: CypienWorkspaceConversionSettings(
@@ -799,7 +894,8 @@ private struct WorkspaceSettingsDTO: Decodable {
             cypienProductUrls: cypienProductUrls ?? productUrls ?? [],
             workspaceSpace: space ?? workspaceSpace,
             mobileSettings: mobileTelemetry,
-            geoZones: remoteGeoZones
+            geoZones: remoteGeoZones,
+            remoteConfig: resolvedRemoteConfig
         )
     }
 }

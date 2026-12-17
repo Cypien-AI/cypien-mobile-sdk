@@ -29,7 +29,9 @@ data class CypienWorkspaceSettings(
     /** Versioned telemetry controls published by the workspace dashboard. */
     val mobileSettings: CypienMobileTelemetrySettings = CypienMobileTelemetrySettings(),
     /** Geo-zones published by the workspace dashboard for location context. */
-    val geoZones: List<CypienGeoZone> = emptyList()
+    val geoZones: List<CypienGeoZone> = emptyList(),
+    /** Remote kill-switch, per-module toggles, version blocking, sampling, and OTA bridge override. */
+    val remoteConfig: CypienRemoteConfig = CypienRemoteConfig()
 ) {
     companion object {
         /** Empty settings — used as initial value while remote fetch is in flight. */

@@ -144,6 +144,46 @@ abstract final class Cypien {
       trackingConsent: false,
     );
   }
+
+  /// Fetch the current resolved remote config (kill-switch, module toggles, sampling, OTA bridge override).
+  static Future<CypienRemoteConfig> getRemoteConfig() async {
+    final raw = await _channel.invokeMethod<Object?>('getRemoteConfig');
+    if (raw is Map<Object?, Object?>) {
+      return CypienRemoteConfig.fromMap(raw);
+    }
+    return const CypienRemoteConfig();
+  }
+
+  /// Whether the SDK is globally enabled (kill-switch & version blocking).
+  static Future<bool> isSdkEnabled() async {
+    final enabled = await _channel.invokeMethod<bool>('isSdkEnabled');
+    return enabled ?? true;
+  }
+
+  /// Whether a specific SDK module is enabled by remote config.
+  static Future<bool> isModuleEnabled(CypienRemoteModule module) async {
+    final enabled = await _channel.invokeMethod<bool>(
+      'isModuleEnabled',
+      {'module': module.wireName},
+    );
+    return enabled ?? true;
+  }
+
+  /// Reports a throttled, PII-free diagnostic event to `POST /sdk/v1/diagnostics`.
+  static Future<void> reportDiagnostic(
+    String module,
+    CypienDiagnosticSeverity severity,
+    String errorCode,
+    String message, {
+    String? screenName,
+  }) =>
+      _channel.invokeMethod<void>('reportDiagnostic', {
+        'module': module,
+        'severity': severity.wireValue,
+        'errorCode': errorCode,
+        'message': message,
+        if (screenName != null) 'screenName': screenName,
+      });
 }
 
 // ── Experiment V2 API ──────────────────────────────────────────────────────

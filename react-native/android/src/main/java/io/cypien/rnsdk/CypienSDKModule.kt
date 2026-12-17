@@ -406,6 +406,62 @@ internal class CypienSDKModule(reactContext: ReactApplicationContext) :
         CypienSDK.studio.snapCurrentScreen(screenName)
     }
 
+    // MARK: - Remote Control & Diagnostics (CYP-2141)
+
+    @ReactMethod
+    fun getRemoteConfig(promise: Promise) {
+        val rc = CypienSDK.remoteConfig
+        val map = Arguments.createMap().apply {
+            putBoolean("sdkEnabled", rc.sdkEnabled)
+            putBoolean("effectiveEnabled", rc.effectiveEnabled)
+            val mods = Arguments.createMap().apply {
+                putBoolean("tracking", rc.modules.tracking)
+                putBoolean("experiments", rc.modules.experiments)
+                putBoolean("recommendations", rc.modules.recommendations)
+                putBoolean("inAppGenUi", rc.modules.inAppGenUi)
+                putBoolean("studioPairing", rc.modules.studioPairing)
+            }
+            putMap("modules", mods)
+            putArray("disabledSdkVersions", Arguments.fromList(rc.disabledSdkVersions))
+            putArray("disabledAppVersions", Arguments.fromList(rc.disabledAppVersions))
+            putDouble("flushIntervalSec", rc.effectiveFlushIntervalSec)
+            putInt("maxBatchSize", rc.effectiveMaxBatchSize)
+            putDouble("sampleRate", rc.effectiveSampleRate)
+            putDouble("inAppCooldownSec", rc.effectiveInAppCooldownSec)
+            putArray("debugDeviceIds", Arguments.fromList(rc.debugDeviceIds))
+            rc.effectiveWebViewBridgeOverrideJs?.let { putString("webViewBridgeOverrideJs", it) }
+        }
+        promise.resolve(map)
+    }
+
+    @ReactMethod
+    fun isSdkEnabled(promise: Promise) {
+        promise.resolve(CypienSDK.isSdkEnabled)
+    }
+
+    @ReactMethod
+    fun isModuleEnabled(moduleName: String, promise: Promise) {
+        val mod = io.cypien.sdk.core.CypienRemoteModule.fromWireName(moduleName)
+        promise.resolve(mod != null && CypienSDK.isModuleEnabled(mod))
+    }
+
+    @ReactMethod
+    fun reportDiagnostic(
+        module: String,
+        severity: String,
+        errorCode: String,
+        message: String,
+        screenName: String?
+    ) {
+        CypienSDK.reportDiagnostic(
+            module = module,
+            severity = io.cypien.sdk.core.CypienDiagnosticSeverity.fromWireValue(severity),
+            errorCode = errorCode,
+            message = message,
+            screenName = screenName
+        )
+    }
+
     // MARK: - Content result conversion
 
     private fun contentResultToMap(result: io.cypien.sdk.content.CypienContentResult): WritableMap {
