@@ -1290,6 +1290,30 @@ object CypienInAppAPI {
     fun dismiss() {
         CypienSDK.inAppPresenter?.dismiss(emitCloseEvent = false)
     }
+
+    fun messageForSlot(slotKey: String): CypienInAppMessage? {
+        if (!CypienSDK.isModuleEnabled(CypienRemoteModule.IN_APP_GEN_UI)) return null
+        return CypienSDK.inAppPresenter?.messageForSlot(slotKey)
+    }
+
+    fun registerInlinePreviewListener(
+        slotKey: String,
+        listener: CypienInAppPresenter.InlinePreviewListener
+    ) {
+        CypienSDK.inAppPresenter?.registerInlinePreviewListener(slotKey, listener)
+    }
+
+    fun unregisterInlinePreviewListener(
+        slotKey: String,
+        listener: CypienInAppPresenter.InlinePreviewListener
+    ) {
+        CypienSDK.inAppPresenter?.unregisterInlinePreviewListener(slotKey, listener)
+    }
+
+    @JvmOverloads
+    fun clearInlinePreview(slotKey: String? = null) {
+        CypienSDK.inAppPresenter?.clearInlinePreview(slotKey)
+    }
 }
 
 /**
