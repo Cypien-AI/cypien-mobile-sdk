@@ -134,6 +134,18 @@ class CypienInAppPresenter(
         }
         if (existing != null) {
             dispatchInlineNotification(listOf(trimmed to listOf(listener)), existing)
+            try {
+                mainHandler.post {
+                    val active = activeMessage
+                    if (active != null && active.presentation == CypienInAppPresentation.INLINE_SLOT &&
+                        (active.slotKey == trimmed || active.slotKey == null)
+                    ) {
+                        dismissOnMainThread(emitCloseEvent = false)
+                    }
+                }
+            } catch (_: Throwable) {
+                // Ignore in headless unit tests
+            }
         }
     }
 

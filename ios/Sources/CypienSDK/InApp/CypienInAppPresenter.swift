@@ -348,6 +348,14 @@ public final class CypienInAppPresenter: NSObject, ObservableObject {
         lock.lock()
         mountedInlineSlotCounts[trimmed, default: 0] += 1
         lock.unlock()
+        // If a cold-start modal fallback is currently showing for this inline slot, dismiss it now that the slot mounted.
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self,
+                  let active = self.activeMessage,
+                  active.presentation == .inlineSlot,
+                  active.slotKey == trimmed || active.slotKey == nil else { return }
+            self.dismissOnMainThread(emitCloseEvent: false)
+        }
     }
 
     /// Unregisters a mounted inline slot view when it leaves the view hierarchy.
