@@ -174,7 +174,14 @@ public struct CypienInAppManifest: Codable, Equatable {
         self.messages = messages
     }
 
+    private struct DataPayload: Decodable {
+        let messages: [CypienInAppMessage]?
+        let layers: [CypienInAppMessage]?
+        let items: [CypienInAppMessage]?
+    }
+
     private enum CodingKeys: String, CodingKey {
+        case data
         case messages
         case layers
         case items
@@ -186,6 +193,10 @@ public struct CypienInAppManifest: Codable, Equatable {
             return
         }
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let nested = try? c.decodeIfPresent(DataPayload.self, forKey: .data) {
+            self.messages = nested.messages ?? nested.layers ?? nested.items ?? []
+            return
+        }
         self.messages = try c.decodeIfPresent([CypienInAppMessage].self, forKey: .messages)
             ?? (try c.decodeIfPresent([CypienInAppMessage].self, forKey: .layers))
             ?? (try c.decodeIfPresent([CypienInAppMessage].self, forKey: .items))

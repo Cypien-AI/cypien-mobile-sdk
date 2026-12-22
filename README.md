@@ -4,7 +4,7 @@
 [![Android](https://img.shields.io/badge/Android-API%2021%2B-green?logo=android)](https://developer.android.com)
 [![React Native](https://img.shields.io/badge/React%20Native-0.70%2B-61DAFB?logo=react)](https://www.npmjs.com/package/@cypienai/react-native-sdk)
 [![Flutter](https://img.shields.io/badge/Flutter-3.10%2B-02569B?logo=flutter)](https://flutter.dev)
-[![Version](https://img.shields.io/badge/version-2.0.0-orange)](https://github.com/Cypien-AI/cypien-mobile-sdk/releases/tag/v2.0.0)
+[![Version](https://img.shields.io/badge/version-2.0.1-orange)](https://github.com/Cypien-AI/cypien-mobile-sdk/releases/tag/v2.0.1)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
 Official multi-platform Mobile SDK for **Cypien CRO & Behavioral Analytics** across **iOS (Swift)**, **Android (Kotlin & Java)**, **React Native**, **Flutter**, and **WebView Mobile Apps**.
@@ -46,7 +46,7 @@ Or add to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/Cypien-AI/cypien-mobile-sdk.git", from: "2.0.0"),
+    .package(url: "https://github.com/Cypien-AI/cypien-mobile-sdk.git", from: "2.0.1"),
 ],
 targets: [
     .target(
@@ -61,7 +61,7 @@ targets: [
 **CocoaPods (`Podfile`):**
 
 ```ruby
-pod 'CypienSDK', :git => 'https://github.com/Cypien-AI/cypien-mobile-sdk.git', :tag => 'v2.0.0'
+pod 'CypienSDK', :git => 'https://github.com/Cypien-AI/cypien-mobile-sdk.git', :tag => 'v2.0.1'
 ```
 
 ---
@@ -83,7 +83,7 @@ dependencies:
   cypien_sdk:
     git:
       url: https://github.com/Cypien-AI/cypien-mobile-sdk.git
-      ref: v2.0.0
+      ref: v2.0.1
       path: flutter
 ```
 
@@ -95,11 +95,11 @@ Add to `app/build.gradle`:
 
 ```gradle
 dependencies {
-    implementation 'ai.cypien:cypien-sdk:2.0.0'
+    implementation 'ai.cypien:cypien-sdk:2.0.1'
 }
 ```
 
-> **Note:** While Maven Central (`ai.cypien`) namespace propagation completes, you can also consume `v2.0.0` directly from this public repository via JitPack or Gradle composite build. Full Java interoperability (`CypienConfig.Builder`, `@JvmStatic`, `CypienCallback<T>`) is included out of the box.
+> **Note:** Full Java interoperability (`CypienConfig.Builder`, `@JvmStatic`, `CypienCallback<T>`) is included out of the box.
 
 ---
 

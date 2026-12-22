@@ -106,9 +106,10 @@ data class CypienInAppMessage @JvmOverloads constructor(
                 JSONArray(trimmed)
             } else {
                 val root = JSONObject(trimmed)
-                root.optJSONArray("messages")
-                    ?: root.optJSONArray("layers")
-                    ?: root.optJSONArray("items")
+                val payload = root.optJSONObject("data") ?: root
+                payload.optJSONArray("messages")
+                    ?: payload.optJSONArray("layers")
+                    ?: payload.optJSONArray("items")
                     ?: JSONArray()
             }
             val out = ArrayList<CypienInAppMessage>(array.length())
