@@ -1,6 +1,6 @@
 name: cypien_sdk
 description: Cypien CRO & Analytics SDK for Flutter — native iOS & Android v2 bridge with fail-closed consent, Experiment V2, JSON Recommendations, e-commerce tracking, and WebView bridge.
-version: 2.0.0
+version: 2.0.1
 homepage: https://cypien.ai
 repository: https://github.com/Cypien-AI/cypien-mobile-sdk/tree/main/flutter
 issue_tracker: https://github.com/Cypien-AI/cypien-mobile-sdk/issues
