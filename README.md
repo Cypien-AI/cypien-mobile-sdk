@@ -1,15 +1,15 @@
 # Cypien Mobile SDK
 
 [![iOS](https://img.shields.io/badge/iOS-13.0%2B-blue?logo=apple)](https://developer.apple.com)
-[![Android](https://img.shields.io/badge/Android-API%2021%2B-green?logo=android)](https://developer.android.com)
+[![Android](https://img.shields.io/badge/Android-API%2021%2B-green?logo=android)](https://central.sonatype.com/artifact/ai.cypien/cypien-sdk)
 [![React Native](https://img.shields.io/badge/React%20Native-0.70%2B-61DAFB?logo=react)](https://www.npmjs.com/package/@cypienai/react-native-sdk)
-[![Flutter](https://img.shields.io/badge/Flutter-3.10%2B-02569B?logo=flutter)](https://flutter.dev)
-[![Version](https://img.shields.io/badge/version-2.0.1-orange)](https://github.com/Cypien-AI/cypien-mobile-sdk/releases/tag/v2.0.1)
+[![Flutter](https://img.shields.io/badge/Flutter-3.10%2B-02569B?logo=flutter)](https://pub.dev/packages/cypien_sdk)
+[![Version](https://img.shields.io/badge/version-2.0.2-orange)](https://github.com/Cypien-AI/cypien-mobile-sdk/releases/tag/v2.0.2)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
 Official multi-platform Mobile SDK for **Cypien CRO & Behavioral Analytics** across **iOS (Swift)**, **Android (Kotlin & Java)**, **React Native**, **Flutter**, and **WebView Mobile Apps**.
 
-### What's Included in v2.0.0
+### What's Included in v2.0
 - **Behavioral & Commerce Analytics:** Durable offline event queue, automatic lifecycle & screen tracking (`cypien_screen_view`), GA4-compatible e-commerce events, and GDPR consent gating.
 - **Experiment V2 (A/B Testing):** Deterministic cross-platform MurmurHash3 (`MURMUR3_32_BPS_V1`) assignment with web-parity bucketing and deep-link preview overrides.
 - **Structured JSON Recommendations:** Named `slotKey` product recommendations (`GET /sdk/v1/recommendations/:slotKey`) plus on-device `RECENTLY_VIEWED` support.
@@ -46,7 +46,7 @@ Or add to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/Cypien-AI/cypien-mobile-sdk.git", from: "2.0.1"),
+    .package(url: "https://github.com/Cypien-AI/cypien-mobile-sdk.git", from: "2.0.2"),
 ],
 targets: [
     .target(
@@ -61,7 +61,7 @@ targets: [
 **CocoaPods (`Podfile`):**
 
 ```ruby
-pod 'CypienSDK', :git => 'https://github.com/Cypien-AI/cypien-mobile-sdk.git', :tag => 'v2.0.1'
+pod 'CypienSDK', :git => 'https://github.com/Cypien-AI/cypien-mobile-sdk.git', :tag => 'v2.0.2'
 ```
 
 ---
@@ -76,15 +76,17 @@ cd ios && pod install
 
 ---
 
-### Flutter — `pubspec.yaml`
+### Flutter — pub.dev
+
+```bash
+flutter pub add cypien_sdk
+```
+
+Or add to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  cypien_sdk:
-    git:
-      url: https://github.com/Cypien-AI/cypien-mobile-sdk.git
-      ref: v2.0.1
-      path: flutter
+  cypien_sdk: ^2.0.1
 ```
 
 ---
