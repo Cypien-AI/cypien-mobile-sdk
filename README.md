@@ -20,6 +20,23 @@ Official multi-platform Mobile SDK for **Cypien CRO & Behavioral Analytics** acr
 
 ---
 
+## Documentation / Dokümantasyon (English & Türkçe)
+
+Step-by-step integration guides for every mobile architecture (Existing Web Workspace vs Mobile-Only Workspace, Dashboard setup, Deep Links, Inline Slots, Mobile Studio QR, Vision `DESIGN.md`, and Remote Control):
+
+| Guide / Rehber | English | Türkçe |
+|---|---|---|
+| **Getting Started (Workspace, Platform & Go-Live)** | [docs/en/getting-started.md](docs/en/getting-started.md) | [docs/tr/getting-started.md](docs/tr/getting-started.md) |
+| **Native iOS (SwiftUI & UIKit)** | [docs/en/ios.md](docs/en/ios.md) | [docs/tr/ios.md](docs/tr/ios.md) |
+| **Native Android (Kotlin — Compose & XML)** | [docs/en/android-kotlin.md](docs/en/android-kotlin.md) | [docs/tr/android-kotlin.md](docs/tr/android-kotlin.md) |
+| **Native Android (Java)** | [docs/en/android-java.md](docs/en/android-java.md) | [docs/tr/android-java.md](docs/tr/android-java.md) |
+| **React Native** | [docs/en/react-native.md](docs/en/react-native.md) | [docs/tr/react-native.md](docs/tr/react-native.md) |
+| **Flutter** | [docs/en/flutter.md](docs/en/flutter.md) | [docs/tr/flutter.md](docs/tr/flutter.md) |
+| **WebView / Hybrid Mobile Apps** | [docs/en/webview-hybrid.md](docs/en/webview-hybrid.md) | [docs/tr/webview-hybrid.md](docs/tr/webview-hybrid.md) |
+| **Modules, Mobile Studio & Remote Control** | [docs/en/modules-studio-remote-control.md](docs/en/modules-studio-remote-control.md) | [docs/tr/modules-studio-remote-control.md](docs/tr/modules-studio-remote-control.md) |
+
+---
+
 ## Requirements
 
 | Platform | Minimum |
