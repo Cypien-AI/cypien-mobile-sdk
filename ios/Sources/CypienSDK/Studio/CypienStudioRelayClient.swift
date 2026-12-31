@@ -1,0 +1,807 @@
+import Foundation
+import SwiftUI
+import UIKit
+import WebKit
+
+// MARK: - Models
+
+public struct CypienStudioSlotRect: Codable, Equatable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+
+    public init(x: Double = 0, y: Double = 0, width: Double = 0, height: Double = 0) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    var roundedDictionary: [String: Int] {
+        [
+            "x": Int(x.rounded()),
+            "y": Int(y.rounded()),
+            "width": Int(width.rounded()),
+            "height": Int(height.rounded()),
+        ]
+    }
+}
+
+public struct CypienMobileSlotDescriptor: Codable, Equatable, Sendable {
+    public let slotTag: String
+    public let screenName: String
+    public let accessibilityId: String?
+    public let rect: CypienStudioSlotRect
+    /// True when the slot contains or borders sensitive input (masked on-device).
+    public let sensitive: Bool
+
+    public init(
+        slotTag: String,
+        screenName: String,
+        accessibilityId: String? = nil,
+        rect: CypienStudioSlotRect = CypienStudioSlotRect(),
+        sensitive: Bool = false
+    ) {
+        self.slotTag = slotTag
+        self.screenName = screenName
+        self.accessibilityId = accessibilityId
+        self.rect = rect
+        self.sensitive = sensitive
+    }
+}
+
+public struct CypienStudioPairingLink: Equatable, Sendable {
+    public let pairingCode: String
+    public let workspaceId: Int
+
+    public init(pairingCode: String, workspaceId: Int) {
+        self.pairingCode = pairingCode
+        self.workspaceId = workspaceId
+    }
+}
+
+public enum CypienStudioRelayStatus: Equatable, Sendable {
+    case disconnected
+    case connecting
+    case connected(sessionId: String)
+    case error(String)
+
+    public var isConnected: Bool {
+        if case .connected = self { return true }
+        return false
+    }
+}
+
+public enum CypienStudioPreviewPresentation: String, Codable, Equatable, Sendable {
+    case inlineSlot = "inline_slot"
+    case popup = "popup"
+    case bottomSheet = "bottom_sheet"
+    case banner = "banner"
+    case toast = "toast"
+
+    public static func from(rawValue: String?) -> CypienStudioPreviewPresentation? {
+        guard let raw = rawValue?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        switch raw.lowercased() {
+        case "popup", "modal", "dialog":
+            return .popup
+        case "bottom_sheet", "bottomsheet", "sheet":
+            return .bottomSheet
+        case "banner":
+            return .banner
+        case "toast":
+            return .toast
+        case "inline_slot", "inlineslot", "inline", "mobile-slot", "add", "replacelive":
+            return .inlineSlot
+        default:
+            return nil
+        }
+    }
+}
+
+public struct CypienStudioPreviewItem: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let slotTag: String?
+    public let html: String
+    public let presentation: CypienStudioPreviewPresentation
+    public let title: String?
+    public let rawKind: String?
+
+    public init(
+        id: String,
+        slotTag: String? = nil,
+        html: String,
+        presentation: CypienStudioPreviewPresentation = .inlineSlot,
+        title: String? = nil,
+        rawKind: String? = nil
+    ) {
+        self.id = id
+        self.slotTag = slotTag
+        self.html = html
+        self.presentation = presentation
+        self.title = title
+        self.rawKind = rawKind
+    }
+
+    static func parse(from dict: [String: Any], index: Int) -> CypienStudioPreviewItem? {
+        let html = (dict["html"] as? String) ?? ""
+        guard !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+
+        let id = firstNonEmptyString(
+            dict["key"],
+            dict["id"],
+            dict["previewId"],
+            dict["preview_id"],
+            dict["uid"]
+        ) ?? String(index)
+
+        let rawKind = firstNonEmptyString(dict["kind"])
+
+        let targeting = dict["targeting"] as? [String: Any]
+        let slotTag = firstNonEmptyString(
+            dict["slotTag"],
+            dict["slot_tag"],
+            dict["slotKey"],
+            dict["slot_key"],
+            targeting?["slotTag"],
+            targeting?["slot_tag"],
+            targeting?["slotKey"],
+            targeting?["slot_key"],
+            dict["xpath"],
+            dict["target"]
+        )
+
+        let explicitPresentation = CypienStudioPreviewPresentation.from(
+            rawValue: firstNonEmptyString(dict["presentation"], dict["presentation_mode"], rawKind)
+        )
+
+        let presentation: CypienStudioPreviewPresentation
+        if let explicitPresentation {
+            presentation = explicitPresentation
+        } else if slotTag != nil {
+            presentation = .inlineSlot
+        } else {
+            presentation = .popup
+        }
+
+        let title = firstNonEmptyString(dict["title"], dict["name"], dict["note"])
+
+        return CypienStudioPreviewItem(
+            id: id,
+            slotTag: slotTag,
+            html: html,
+            presentation: presentation,
+            title: title,
+            rawKind: rawKind
+        )
+    }
+
+    private static func firstNonEmptyString(_ candidates: Any?...) -> String? {
+        for candidate in candidates {
+            if let str = candidate as? String {
+                let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            }
+        }
+        return nil
+    }
+}
+
+public struct CypienClspEnvelope {
+    public let v: Int
+    public let id: String
+    public let sessionId: String
+    public let ts: Int64
+    public let from: String
+    public let method: String
+    public let params: [String: Any]?
+    public let sig: String?
+
+    public init(
+        v: Int = 2,
+        id: String,
+        sessionId: String,
+        ts: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        from: String,
+        method: String,
+        params: [String: Any]? = nil,
+        sig: String? = nil
+    ) {
+        self.v = v
+        self.id = id
+        self.sessionId = sessionId
+        self.ts = ts
+        self.from = from
+        self.method = method
+        self.params = params
+        self.sig = sig
+    }
+
+    public static func parse(from data: Data) -> CypienClspEnvelope? {
+        guard
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let v = json["v"] as? Int,
+            let id = json["id"] as? String,
+            let sessionId = json["sessionId"] as? String,
+            let from = json["from"] as? String,
+            let method = json["method"] as? String
+        else {
+            return nil
+        }
+
+        let ts: Int64
+        if let n = json["ts"] as? NSNumber {
+            ts = n.int64Value
+        } else {
+            ts = 0
+        }
+
+        let params = json["params"] as? [String: Any]
+        let sig = json["sig"] as? String
+
+        return CypienClspEnvelope(
+            v: v,
+            id: id,
+            sessionId: sessionId,
+            ts: ts,
+            from: from,
+            method: method,
+            params: params,
+            sig: sig
+        )
+    }
+}
+
+public enum CypienStudioRelayError: LocalizedError, Equatable {
+    case invalidDeepLink
+    case claimFailed(statusCode: Int, message: String?)
+    case malformedClaimResponse
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidDeepLink:
+            return "Invalid Cypien Studio pairing link. Expected cypien://cypien-studio?code=...&ws=..."
+        case .claimFailed(let code, let message):
+            if let message, !message.isEmpty {
+                return "Studio pairing claim failed (HTTP \(code)): \(message)"
+            }
+            return "Studio pairing claim failed (HTTP \(code))."
+        case .malformedClaimResponse:
+            return "Studio relay returned a malformed claim response."
+        }
+    }
+}
+
+// MARK: - Claim Response
+
+private struct StudioClaimResponse: Decodable {
+    let sessionId: String
+    let workspaceId: Int?
+    let agentToken: String
+    let expiresInSeconds: Int?
+}
+
+// MARK: - Client
+
+@MainActor
+public final class CypienStudioRelayClient: ObservableObject {
+    public typealias RequestExecutor = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+
+    public static let shared = CypienStudioRelayClient()
+
+    @Published public private(set) var status: CypienStudioRelayStatus = .disconnected
+    @Published public private(set) var activeSessionId: String?
+    @Published public private(set) var activePreviews: [CypienStudioPreviewItem] = []
+    @Published public private(set) var inlinePreviewsBySlot: [String: CypienStudioPreviewItem] = [:]
+    @Published public private(set) var overlayPreview: CypienStudioPreviewItem?
+    @Published public private(set) var currentScreen: String = "Unknown"
+
+    private var agentToken: String?
+    private var gatewayBaseUrl: URL?
+    private var slots: [String: CypienMobileSlotDescriptor] = [:]
+    private var sseTask: Task<Void, Never>?
+    private let executeRequest: RequestExecutor
+    private let enableSSEStream: Bool
+
+    private static let sensitiveFieldRegex: NSRegularExpression = {
+        try! NSRegularExpression(
+            pattern: "(?:password|passcode|pin|cvv|cvc|card|iban|ssn|otp|secret|token)",
+            options: [.caseInsensitive]
+        )
+    }()
+
+    public init(
+        requestExecutor: RequestExecutor? = nil,
+        enableSSEStream: Bool = true
+    ) {
+        self.executeRequest = requestExecutor ?? { request in
+            if #available(iOS 15.0, *) {
+                return try await URLSession.shared.data(for: request)
+            }
+            return try await withCheckedThrowingContinuation { continuation in
+                let task = URLSession.shared.dataTask(with: request) { data, response, error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else if let data, let response {
+                        continuation.resume(returning: (data, response))
+                    } else {
+                        continuation.resume(throwing: URLError(.unknown))
+                    }
+                }
+                task.resume()
+            }
+        }
+        self.enableSSEStream = enableSSEStream
+    }
+
+    // MARK: - Static Helpers
+
+    /// Parses `<scheme>://cypien-studio?code=<pairingCode>&ws=<workspaceId>`.
+    /// Returns nil for any non-studio deep link so normal app routing is untouched.
+    public static func parseDeepLink(_ url: URL) -> CypienStudioPairingLink? {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        let isStudioHost = components.host == "cypien-studio"
+        let isStudioPath = components.path == "/cypien-studio"
+        guard isStudioHost || isStudioPath else {
+            return nil
+        }
+
+        let queryItems = components.queryItems ?? []
+        let rawCode = queryItems.first(where: { $0.name == "code" })?.value ?? ""
+        let code = rawCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.isEmpty, code.count <= 256 else {
+            return nil
+        }
+
+        guard
+            let rawWs = queryItems.first(where: { $0.name == "ws" })?.value,
+            let ws = Int(rawWs.trimmingCharacters(in: .whitespacesAndNewlines)),
+            ws > 0
+        else {
+            return nil
+        }
+
+        return CypienStudioPairingLink(pairingCode: code, workspaceId: ws)
+    }
+
+    /// On-device PII guard: strips sensitive slots and redacts any sensitive accessibilityId before leaving the device.
+    public static func sanitizeSlots(_ slots: [CypienMobileSlotDescriptor]) -> [CypienMobileSlotDescriptor] {
+        slots.compactMap { slot in
+            guard !slot.sensitive, !isSensitiveIdentifier(slot.slotTag) else {
+                return nil
+            }
+            let safeAccessibilityId: String?
+            if let acc = slot.accessibilityId, !acc.isEmpty, !isSensitiveIdentifier(acc) {
+                safeAccessibilityId = acc
+            } else {
+                safeAccessibilityId = nil
+            }
+            return CypienMobileSlotDescriptor(
+                slotTag: slot.slotTag,
+                screenName: slot.screenName,
+                accessibilityId: safeAccessibilityId,
+                rect: CypienStudioSlotRect(
+                    x: slot.rect.x.rounded(),
+                    y: slot.rect.y.rounded(),
+                    width: slot.rect.width.rounded(),
+                    height: slot.rect.height.rounded()
+                ),
+                sensitive: false
+            )
+        }
+    }
+
+    private static func isSensitiveIdentifier(_ value: String) -> Bool {
+        let range = NSRange(value.startIndex..<value.endIndex, in: value)
+        return sensitiveFieldRegex.firstMatch(in: value, options: [], range: range) != nil
+    }
+
+    // MARK: - Slot & Screen Registration
+
+    public func registerSlot(_ slot: CypienMobileSlotDescriptor) {
+        slots[slot.slotTag] = slot
+    }
+
+    public func unregisterSlot(_ slotTag: String) {
+        slots.removeValue(forKey: slotTag)
+    }
+
+    public func setCurrentScreen(_ name: String) {
+        currentScreen = name
+        guard activeSessionId != nil, agentToken != nil else { return }
+        let safeSlots = Self.sanitizeSlots(Array(slots.values)).map { slot -> [String: Any] in
+            var dict: [String: Any] = [
+                "slotTag": slot.slotTag,
+                "screenName": slot.screenName,
+                "rect": slot.rect.roundedDictionary,
+            ]
+            if let acc = slot.accessibilityId {
+                dict["accessibilityId"] = acc
+            }
+            return dict
+        }
+        Task { [weak self] in
+            await self?.postAgentMessage(
+                method: "stage.navigated",
+                params: [
+                    "screenName": name,
+                    "slots": safeSlots,
+                ]
+            )
+        }
+    }
+
+    // MARK: - Pairing & SSE Lifecycle
+
+    @discardableResult
+    public func pair(
+        from url: URL,
+        gatewayBaseUrl: URL,
+        bundleId: String = Bundle.main.bundleIdentifier ?? "io.cypien.app"
+    ) async throws -> String {
+        guard let link = Self.parseDeepLink(url) else {
+            status = .error(CypienStudioRelayError.invalidDeepLink.localizedDescription)
+            throw CypienStudioRelayError.invalidDeepLink
+        }
+
+        // Cleanly tear down any previous relay connection before claiming a new session.
+        sseTask?.cancel()
+        sseTask = nil
+        clearPreviews()
+        status = .connecting
+
+        let normalizedBase = Self.stripTrailingSlash(gatewayBaseUrl)
+        let claimUrl = normalizedBase.appendingPathComponent("studio-relay/sessions/claim")
+
+        var request = URLRequest(url: claimUrl)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 15
+
+        let body: [String: Any] = [
+            "pairingCode": link.pairingCode,
+            "workspaceId": link.workspaceId,
+            "bundleId": bundleId,
+            "deviceInfo": [
+                "platform": "ios",
+                "screenName": currentScreen,
+            ],
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await executeRequest(request)
+        } catch {
+            status = .error(error.localizedDescription)
+            throw error
+        }
+
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            let msg = String(data: data, encoding: .utf8)
+            let err = CypienStudioRelayError.claimFailed(statusCode: http.statusCode, message: msg)
+            status = .error(err.localizedDescription)
+            throw err
+        }
+
+        guard
+            let claimed = try? JSONDecoder().decode(StudioClaimResponse.self, from: data),
+            !claimed.sessionId.isEmpty,
+            !claimed.agentToken.isEmpty
+        else {
+            status = .error(CypienStudioRelayError.malformedClaimResponse.localizedDescription)
+            throw CypienStudioRelayError.malformedClaimResponse
+        }
+
+        self.gatewayBaseUrl = normalizedBase
+        self.activeSessionId = claimed.sessionId
+        self.agentToken = claimed.agentToken
+        self.status = .connected(sessionId: claimed.sessionId)
+
+        if enableSSEStream {
+            startSSEListener(sessionId: claimed.sessionId, agentToken: claimed.agentToken, baseUrl: normalizedBase)
+        }
+
+        return claimed.sessionId
+    }
+
+    public func disconnect() {
+        sseTask?.cancel()
+        sseTask = nil
+        activeSessionId = nil
+        agentToken = nil
+        clearPreviews()
+        status = .disconnected
+    }
+
+    public func dismissOverlayPreview() {
+        overlayPreview = nil
+    }
+
+    // MARK: - Envelope Handling
+
+    @discardableResult
+    public func handleInboundEnvelope(_ envelope: CypienClspEnvelope) async -> Bool {
+        guard
+            let currentSessionId = activeSessionId,
+            envelope.v == 2,
+            envelope.sessionId == currentSessionId
+        else {
+            return false
+        }
+
+        switch envelope.method {
+        case "stage.discover":
+            let safeSlots = Self.sanitizeSlots(Array(slots.values)).sorted { $0.slotTag < $1.slotTag }
+            let items: [[String: Any]] = safeSlots.map { slot in
+                [
+                    "kind": "mobile-slot",
+                    "id": slot.slotTag,
+                    "baseId": slot.slotTag,
+                    "rect": slot.rect.roundedDictionary,
+                ]
+            }
+            await postAgentMessage(
+                method: "stage.discovered",
+                params: [
+                    "screenName": currentScreen,
+                    "items": items,
+                ],
+                id: envelope.id
+            )
+            return true
+
+        case "preview.apply":
+            // Zero-Trust: reject unsigned preview commands.
+            guard let sig = envelope.sig?.trimmingCharacters(in: .whitespacesAndNewlines), !sig.isEmpty else {
+                return false
+            }
+            let rawItems = (envelope.params?["items"] as? [[String: Any]]) ?? []
+            var parsedItems: [CypienStudioPreviewItem] = []
+            var newInline: [String: CypienStudioPreviewItem] = [:]
+            var newOverlay: CypienStudioPreviewItem?
+            var appliedIds: [String] = []
+            var missingIds: [String] = []
+
+            for (index, rawItem) in rawItems.enumerated() {
+                guard let item = CypienStudioPreviewItem.parse(from: rawItem, index: index) else {
+                    continue
+                }
+                parsedItems.append(item)
+
+                switch item.presentation {
+                case .popup, .bottomSheet:
+                    newOverlay = item
+                    appliedIds.append(item.id)
+                case .inlineSlot, .banner, .toast:
+                    if let slotTag = item.slotTag, slots[slotTag] != nil {
+                        newInline[slotTag] = item
+                        appliedIds.append(item.id)
+                    } else if let slotTag = item.slotTag, !slotTag.isEmpty {
+                        // Store by slotTag even if screen hasn't mounted the slot yet so it renders on navigation.
+                        newInline[slotTag] = item
+                        appliedIds.append(item.id)
+                    } else {
+                        newOverlay = item
+                        appliedIds.append(item.id)
+                    }
+                }
+            }
+
+            if rawItems.isEmpty {
+                clearPreviews()
+            } else {
+                activePreviews = parsedItems
+                inlinePreviewsBySlot = newInline
+                if let newOverlay {
+                    overlayPreview = newOverlay
+                }
+            }
+
+            await postAgentMessage(
+                method: "preview.applied",
+                params: [
+                    "applied": appliedIds,
+                    "missing": missingIds,
+                ],
+                id: envelope.id
+            )
+            return true
+
+        case "preview.clear":
+            // Zero-Trust: reject unsigned clear commands.
+            guard let sig = envelope.sig?.trimmingCharacters(in: .whitespacesAndNewlines), !sig.isEmpty else {
+                return false
+            }
+            clearPreviews()
+            return true
+
+        case "session.closed":
+            disconnect()
+            return true
+
+        default:
+            return false
+        }
+    }
+
+    // MARK: - Internal / Private Helpers
+
+    private func clearPreviews() {
+        activePreviews = []
+        inlinePreviewsBySlot = [:]
+        overlayPreview = nil
+    }
+
+    private func startSSEListener(sessionId: String, agentToken: String, baseUrl: URL) {
+        sseTask?.cancel()
+        sseTask = Task { [weak self] in
+            guard let self else { return }
+            if #available(iOS 15.0, *) {
+                await self.runSSELoop(sessionId: sessionId, agentToken: agentToken, baseUrl: baseUrl)
+            }
+        }
+    }
+
+    @available(iOS 15.0, *)
+    private func runSSELoop(sessionId: String, agentToken: String, baseUrl: URL) async {
+        var components = URLComponents(
+            url: baseUrl.appendingPathComponent("studio-relay/sessions/\(sessionId)/agent-events"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "token", value: agentToken)]
+        guard let streamUrl = components?.url else { return }
+
+        var request = URLRequest(url: streamUrl)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(agentToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        request.timeoutInterval = 60 * 35
+
+        var reconnectAttempt = 0
+        while !Task.isCancelled && self.activeSessionId == sessionId {
+            do {
+                let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    if http.statusCode == 401 || http.statusCode == 403 || http.statusCode == 404 {
+                        self.disconnect()
+                        return
+                    }
+                    throw URLError(.badServerResponse)
+                }
+
+                reconnectAttempt = 0
+                for try await line in bytes.lines {
+                    if Task.isCancelled || self.activeSessionId != sessionId { return }
+                    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard trimmed.hasPrefix("data:") else { continue }
+                    let payload = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+                    guard !payload.isEmpty, let data = payload.data(using: .utf8) else { continue }
+                    if let envelope = CypienClspEnvelope.parse(from: data) {
+                        _ = await self.handleInboundEnvelope(envelope)
+                    }
+                }
+            } catch {
+                if Task.isCancelled || self.activeSessionId != sessionId { return }
+            }
+
+            reconnectAttempt += 1
+            if reconnectAttempt > 5 {
+                self.status = .error("Studio relay connection lost.")
+                return
+            }
+            let delayNs = UInt64(min(reconnectAttempt * 2, 10)) * 1_000_000_000
+            try? await Task.sleep(nanoseconds: delayNs)
+        }
+    }
+
+    private func postAgentMessage(
+        method: String,
+        params: [String: Any],
+        id: String? = nil
+    ) async {
+        guard
+            let sessionId = activeSessionId,
+            let token = agentToken,
+            let baseUrl = gatewayBaseUrl
+        else {
+            return
+        }
+
+        let url = baseUrl.appendingPathComponent("studio-relay/sessions/\(sessionId)/agent-messages")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 15
+
+        var payload: [String: Any] = [
+            "method": method,
+            "params": params,
+        ]
+        if let id, !id.isEmpty {
+            payload["id"] = id
+        }
+
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+            return
+        }
+        request.httpBody = body
+        _ = try? await executeRequest(request)
+    }
+
+    private static func stripTrailingSlash(_ url: URL) -> URL {
+        var str = url.absoluteString
+        while str.hasSuffix("/") {
+            str.removeLast()
+        }
+        return URL(string: str) ?? url
+    }
+}
+
+// MARK: - SwiftUI HTML WebView Helper
+
+/// Lightweight reusable SwiftUI wrapper around `WKWebView` for rendering live Mobile Studio HTML previews.
+public struct CypienStudioHtmlWebView: UIViewRepresentable {
+    public let html: String
+    public let isScrollEnabled: Bool
+
+    public init(html: String, isScrollEnabled: Bool = false) {
+        self.html = html
+        self.isScrollEnabled = isScrollEnabled
+    }
+
+    public func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    public func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
+        webView.scrollView.isScrollEnabled = isScrollEnabled
+        return webView
+    }
+
+    public func updateUIView(_ uiView: WKWebView, context: Context) {
+        uiView.scrollView.isScrollEnabled = isScrollEnabled
+        guard context.coordinator.lastLoadedHtml != html else { return }
+        context.coordinator.lastLoadedHtml = html
+        uiView.loadHTMLString(Self.wrapIfNeeded(html), baseURL: nil)
+    }
+
+    public final class Coordinator {
+        var lastLoadedHtml: String?
+    }
+
+    private static func wrapIfNeeded(_ raw: String) -> String {
+        let lower = raw.lowercased()
+        if lower.contains("<html") || lower.contains("<!doctype") {
+            return raw
+        }
+        return """
+        <!doctype html>
+        <html>
+        <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+        <style>
+          * { box-sizing: border-box; }
+          html, body { margin: 0; padding: 0; background: transparent; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+        </style>
+        </head>
+        <body>\(raw)</body>
+        </html>
+        """
+    }
+}
