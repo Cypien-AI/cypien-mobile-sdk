@@ -349,4 +349,98 @@ class CypienStudioRelayClientTest {
         assertTrue(threw)
         assertEquals(1, http400Attempts)
     }
+
+    @Test
+    fun previewApply_unmountedSlotFallsBackToOverlayAndMountedSlotClearsOverlay() = runTest {
+        val logs = mutableListOf<String>()
+        val client = CypienStudioRelayClient(
+            httpExecutor = { _, url, _, _ ->
+                if (url.endsWith("/studio-relay/sessions/claim")) {
+                    200 to """{"sessionId":"sess_fb_android","workspaceId":63,"agentToken":"tok_fb","expiresInSeconds":1800}"""
+                } else {
+                    200 to """{"ok":true}"""
+                }
+            },
+            enableSseStream = false
+        ).apply {
+            onLog = { logs.add(it) }
+            registerSlot(
+                CypienMobileSlotDescriptor(
+                    slotTag = "hero_banner",
+                    screenName = "EcomHome",
+                    rect = CypienStudioSlotRect(0.0, 100.0, 390.0, 140.0)
+                )
+            )
+        }
+
+        val sessionId = client.pair(
+            rawUrl = "cypien://cypien-studio?code=fb_code&ws=63",
+            gatewayBaseUrl = "https://dev-gateway.cypien.ai"
+        )
+
+        // 1. Unmounted slot -> stored inline AND surfaced as overlay
+        val unmountedHandled = client.handleInboundEnvelope(
+            CypienClspEnvelope(
+                v = 2,
+                id = "req-unmounted",
+                sessionId = sessionId,
+                from = "dashboard",
+                method = "preview.apply",
+                params = JSONObject().put(
+                    "items",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("key", "loyalty_banner_1")
+                            .put("slotTag", "loyalty_hero_banner")
+                            .put("presentation", "inline_slot")
+                            .put("html", "<div>2x Puan</div>")
+                    )
+                ),
+                sig = "sig_1"
+            )
+        )
+        assertTrue(unmountedHandled)
+        assertEquals("loyalty_banner_1", client.inlinePreviewsBySlot["loyalty_hero_banner"]?.id)
+        assertEquals("loyalty_banner_1", client.overlayPreview?.id)
+
+        // 2. Mounted slot -> renders inline AND clears previous overlay
+        val mountedHandled = client.handleInboundEnvelope(
+            CypienClspEnvelope(
+                v = 2,
+                id = "req-mounted",
+                sessionId = sessionId,
+                from = "dashboard",
+                method = "preview.apply",
+                params = JSONObject().put(
+                    "items",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("key", "hero_mounted_1")
+                            .put("slotTag", "hero_banner")
+                            .put("presentation", "inline_slot")
+                            .put("html", "<div>Mounted Hero</div>")
+                    )
+                ),
+                sig = "sig_2"
+            )
+        )
+        assertTrue(mountedHandled)
+        assertEquals("hero_mounted_1", client.inlinePreviewsBySlot["hero_banner"]?.id)
+        assertNull(client.overlayPreview)
+        assertTrue(logs.any { it.contains("preview.apply alındı") })
+    }
+
+    @Test
+    fun wrapHtmlForMobile_injectsViewportMetaWhenMissing() {
+        val snippetWrapped = CypienStudioRelayClient.wrapHtmlForMobile("<div>Merhaba</div>")
+        assertTrue(snippetWrapped.contains("""name="viewport""""))
+        assertTrue(snippetWrapped.contains("<div>Merhaba</div>"))
+
+        val docWithoutViewport = "<!doctype html><html><head><title>Promo</title></head><body><h1>Hi</h1></body></html>"
+        val docWrapped = CypienStudioRelayClient.wrapHtmlForMobile(docWithoutViewport)
+        assertTrue(docWrapped.contains("""name="viewport""""))
+
+        val docWithViewport = """<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body><h1>Ok</h1></body></html>"""
+        assertEquals(docWithViewport, CypienStudioRelayClient.wrapHtmlForMobile(docWithViewport))
+    }
 }

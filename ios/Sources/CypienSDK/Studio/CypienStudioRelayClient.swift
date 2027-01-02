@@ -310,6 +310,9 @@ public final class CypienStudioRelayClient: ObservableObject {
     /// Defaults to capturing the active foreground `UIWindow` scaled to max `390px` width (JPEG 0.55).
     public var screenshotProvider: (() -> (dataUrl: String, width: Double, height: Double)?)?
 
+    /// Optional callback for surfacing Studio Relay protocol activity (e.g. `stage.discover`, `preview.apply`, `preview.clear`) in app debug logs.
+    public var onLog: ((String) -> Void)?
+
     private var agentToken: String?
     private var gatewayBaseUrl: URL?
     private var slots: [String: CypienMobileSlotDescriptor] = [:]
@@ -633,16 +636,19 @@ public final class CypienStudioRelayClient: ObservableObject {
         switch envelope.method {
         case "stage.discover":
             let params = buildStageSnapshotParams(screenName: currentScreen, includeLegacySlots: false)
+            let slotCount = (params["items"] as? [[String: Any]])?.count ?? 0
             await postAgentMessage(
                 method: "stage.discovered",
                 params: params,
                 id: envelope.id
             )
+            onLog?("Studio Relay: stage.discover yanıtlandı (\(currentScreen), \(slotCount) slot)")
             return true
 
         case "preview.apply":
             // Zero-Trust: reject unsigned preview commands.
             guard let sig = envelope.sig?.trimmingCharacters(in: .whitespacesAndNewlines), !sig.isEmpty else {
+                onLog?("Studio Relay: preview.apply reddedildi (imzasız)")
                 return false
             }
             let rawItems = (envelope.params?["items"] as? [[String: Any]]) ?? []
@@ -650,7 +656,7 @@ public final class CypienStudioRelayClient: ObservableObject {
             var newInline: [String: CypienStudioPreviewItem] = [:]
             var newOverlay: CypienStudioPreviewItem?
             var appliedIds: [String] = []
-            var missingIds: [String] = []
+            let missingIds: [String] = []
 
             for (index, rawItem) in rawItems.enumerated() {
                 guard let item = CypienStudioPreviewItem.parse(from: rawItem, index: index) else {
@@ -663,12 +669,12 @@ public final class CypienStudioRelayClient: ObservableObject {
                     newOverlay = item
                     appliedIds.append(item.id)
                 case .inlineSlot, .banner, .toast:
-                    if let slotTag = item.slotTag, slots[slotTag] != nil {
+                    if let slotTag = item.slotTag, !slotTag.isEmpty {
                         newInline[slotTag] = item
-                        appliedIds.append(item.id)
-                    } else if let slotTag = item.slotTag, !slotTag.isEmpty {
-                        // Store by slotTag even if screen hasn't mounted the slot yet so it renders on navigation.
-                        newInline[slotTag] = item
+                        if slots[slotTag] == nil, newOverlay == nil {
+                            // Slot is not mounted on the active screen: also surface as overlay so "Show on Phone" always renders immediately.
+                            newOverlay = item
+                        }
                         appliedIds.append(item.id)
                     } else {
                         newOverlay = item
@@ -682,9 +688,7 @@ public final class CypienStudioRelayClient: ObservableObject {
             } else {
                 activePreviews = parsedItems
                 inlinePreviewsBySlot = newInline
-                if let newOverlay {
-                    overlayPreview = newOverlay
-                }
+                overlayPreview = newOverlay
             }
 
             await postAgentMessage(
@@ -695,17 +699,21 @@ public final class CypienStudioRelayClient: ObservableObject {
                 ],
                 id: envelope.id
             )
+            onLog?("Studio Relay: preview.apply alındı (\(parsedItems.count) öğe)")
             return true
 
         case "preview.clear":
             // Zero-Trust: reject unsigned clear commands.
             guard let sig = envelope.sig?.trimmingCharacters(in: .whitespacesAndNewlines), !sig.isEmpty else {
+                onLog?("Studio Relay: preview.clear reddedildi (imzasız)")
                 return false
             }
             clearPreviews()
+            onLog?("Studio Relay: preview.clear alındı")
             return true
 
         case "session.closed":
+            onLog?("Studio Relay: session.closed alındı")
             disconnect()
             return true
 
@@ -892,16 +900,37 @@ public struct CypienStudioHtmlWebView: UIViewRepresentable {
         var lastLoadedHtml: String?
     }
 
-    private static func wrapIfNeeded(_ raw: String) -> String {
+    public static func wrapHtmlForMobile(_ raw: String) -> String {
+        let viewportMeta = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\">"
         let lower = raw.lowercased()
+        let hasViewport = lower.contains("name=\"viewport\"") || lower.contains("name='viewport'")
+
         if lower.contains("<html") || lower.contains("<!doctype") {
-            return raw
+            if hasViewport {
+                return raw
+            }
+            if let headRegex = try? NSRegularExpression(pattern: "<head[^>]*>", options: [.caseInsensitive]),
+               let match = headRegex.firstMatch(in: raw, options: [], range: NSRange(raw.startIndex..<raw.endIndex, in: raw)),
+               let range = Range(match.range, in: raw) {
+                var result = raw
+                result.insert(contentsOf: "\n\(viewportMeta)", at: range.upperBound)
+                return result
+            }
+            if let htmlRegex = try? NSRegularExpression(pattern: "<html[^>]*>", options: [.caseInsensitive]),
+               let match = htmlRegex.firstMatch(in: raw, options: [], range: NSRange(raw.startIndex..<raw.endIndex, in: raw)),
+               let range = Range(match.range, in: raw) {
+                var result = raw
+                result.insert(contentsOf: "\n<head>\(viewportMeta)</head>", at: range.upperBound)
+                return result
+            }
+            return "\(viewportMeta)\n\(raw)"
         }
+
         return """
         <!doctype html>
         <html>
         <head>
-        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+        \(viewportMeta)
         <style>
           * { box-sizing: border-box; }
           html, body { margin: 0; padding: 0; background: transparent; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
@@ -910,5 +939,9 @@ public struct CypienStudioHtmlWebView: UIViewRepresentable {
         <body>\(raw)</body>
         </html>
         """
+    }
+
+    private static func wrapIfNeeded(_ raw: String) -> String {
+        wrapHtmlForMobile(raw)
     }
 }

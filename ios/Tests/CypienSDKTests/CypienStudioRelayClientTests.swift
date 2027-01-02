@@ -257,4 +257,95 @@ final class CypienStudioRelayClientTests: XCTestCase {
         XCTAssertEqual(client.status, .disconnected)
         XCTAssertNil(client.activeSessionId)
     }
+
+    func testPreviewApplyUnmountedSlotFallsBackToOverlayAndMountedSlotClearsOverlay() async throws {
+        var logs: [String] = []
+        let client = CypienStudioRelayClient(
+            requestExecutor: { request in
+                let responseUrl = request.url ?? URL(string: "https://dev-gateway.cypien.ai")!
+                let http = HTTPURLResponse(url: responseUrl, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                if request.url?.path.hasSuffix("/studio-relay/sessions/claim") == true {
+                    let claimPayload = """
+                    {"sessionId":"sess_fallback_test","workspaceId":63,"agentToken":"tok_fb","expiresInSeconds":1800}
+                    """.data(using: .utf8)!
+                    return (claimPayload, http)
+                }
+                return ("{\"ok\":true}".data(using: .utf8)!, http)
+            },
+            enableSSEStream: false
+        )
+        client.onLog = { logs.append($0) }
+        client.registerSlot(CypienMobileSlotDescriptor(
+            slotTag: "hero_banner",
+            screenName: "EcomHome",
+            rect: CypienStudioSlotRect(x: 0, y: 100, width: 390, height: 140)
+        ))
+
+        let sessionId = try await client.pair(
+            from: URL(string: "cypien://cypien-studio?code=pair_fb&ws=63")!,
+            gatewayBaseUrl: URL(string: "https://dev-gateway.cypien.ai")!
+        )
+
+        // 1. Apply to an unmounted slot -> stored in inlinePreviewsBySlot AND shown in overlayPreview
+        let unmountedHandled = await client.handleInboundEnvelope(CypienClspEnvelope(
+            v: 2,
+            id: "req-unmounted",
+            sessionId: sessionId,
+            from: "dashboard",
+            method: "preview.apply",
+            params: [
+                "items": [
+                    [
+                        "key": "banner_other_screen",
+                        "slotTag": "loyalty_hero_banner",
+                        "presentation": "inline_slot",
+                        "html": "<div>Gold Kampanya</div>"
+                    ]
+                ]
+            ],
+            sig: "hmac_sig_1"
+        ))
+        XCTAssertTrue(unmountedHandled)
+        XCTAssertEqual(client.inlinePreviewsBySlot["loyalty_hero_banner"]?.id, "banner_other_screen")
+        XCTAssertEqual(client.overlayPreview?.id, "banner_other_screen")
+
+        // 2. Apply to a mounted slot -> renders inline AND clears previous overlayPreview
+        let mountedHandled = await client.handleInboundEnvelope(CypienClspEnvelope(
+            v: 2,
+            id: "req-mounted",
+            sessionId: sessionId,
+            from: "dashboard",
+            method: "preview.apply",
+            params: [
+                "items": [
+                    [
+                        "key": "banner_mounted",
+                        "slotTag": "hero_banner",
+                        "presentation": "inline_slot",
+                        "html": "<div>Mounted Hero</div>"
+                    ]
+                ]
+            ],
+            sig: "hmac_sig_2"
+        ))
+        XCTAssertTrue(mountedHandled)
+        XCTAssertEqual(client.inlinePreviewsBySlot["hero_banner"]?.id, "banner_mounted")
+        XCTAssertNil(client.overlayPreview)
+
+        // 3. onLog captured protocol activity
+        XCTAssertTrue(logs.contains(where: { $0.contains("preview.apply alındı") }))
+    }
+
+    func testWrapHtmlForMobileInjectsViewportMetaWhenMissing() {
+        let snippetWrapped = CypienStudioHtmlWebView.wrapHtmlForMobile("<div>Merhaba</div>")
+        XCTAssertTrue(snippetWrapped.contains("name=\"viewport\""))
+        XCTAssertTrue(snippetWrapped.contains("<div>Merhaba</div>"))
+
+        let docWithoutViewport = "<!doctype html><html><head><title>Promo</title></head><body><h1>Hi</h1></body></html>"
+        let docWrapped = CypienStudioHtmlWebView.wrapHtmlForMobile(docWithoutViewport)
+        XCTAssertTrue(docWrapped.contains("name=\"viewport\""))
+
+        let docWithViewport = "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width\"></head><body><h1>Ok</h1></body></html>"
+        XCTAssertEqual(CypienStudioHtmlWebView.wrapHtmlForMobile(docWithViewport), docWithViewport)
+    }
 }

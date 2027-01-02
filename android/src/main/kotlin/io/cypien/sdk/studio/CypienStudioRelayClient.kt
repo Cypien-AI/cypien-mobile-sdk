@@ -300,6 +300,12 @@ class CypienStudioRelayClient(
     @Volatile
     var screenshotProvider: (() -> LiveMirrorSnapshot?)? = null
 
+    /**
+     * Optional callback for surfacing Studio Relay protocol events (`stage.discover`, `preview.apply`, `preview.clear`).
+     */
+    @Volatile
+    var onLog: ((String) -> Unit)? = null
+
     private var agentToken: String? = null
     private var gatewayBaseUrl: String? = null
     private var sseJob: Job? = null
@@ -483,14 +489,20 @@ class CypienStudioRelayClient(
         return when (envelope.method) {
             "stage.discover" -> {
                 val params = buildStageSnapshotParams(currentScreen, includeLegacySlots = false)
+                val slotCount = params.optJSONArray("items")?.length() ?: 0
                 postAgentMessage("stage.discovered", params, envelope.id)
+                onLog?.invoke("Studio Relay: stage.discover yanıtlandı ($currentScreen, $slotCount slot)")
                 true
             }
 
             "preview.apply" -> {
                 // Zero-Trust: reject unsigned preview commands.
-                if (envelope.sig.isNullOrBlank()) return false
+                if (envelope.sig.isNullOrBlank()) {
+                    onLog?.invoke("Studio Relay: preview.apply reddedildi (imzasız)")
+                    return false
+                }
 
+                val mountedSlotTags = synchronized(slots) { slots.keys.toSet() }
                 val rawItems = envelope.params?.optJSONArray("items") ?: JSONArray()
                 val parsedItems = ArrayList<CypienStudioPreviewItem>()
                 val newInline = LinkedHashMap<String, CypienStudioPreviewItem>()
@@ -516,6 +528,10 @@ class CypienStudioRelayClient(
                             val tag = item.slotTag
                             if (!tag.isNullOrEmpty()) {
                                 newInline[tag] = item
+                                if (!mountedSlotTags.contains(tag) && newOverlay == null) {
+                                    // Slot is not mounted on the active screen: also surface as overlay so "Show on Phone" always renders immediately.
+                                    newOverlay = item
+                                }
                                 appliedIds.put(item.id)
                             } else {
                                 newOverlay = item
@@ -530,9 +546,7 @@ class CypienStudioRelayClient(
                 } else {
                     activePreviews = parsedItems
                     inlinePreviewsBySlot = newInline
-                    if (newOverlay != null) {
-                        overlayPreview = newOverlay
-                    }
+                    overlayPreview = newOverlay
                     onPreview?.invoke(parsedItems)
                 }
 
@@ -541,17 +555,23 @@ class CypienStudioRelayClient(
                     put("missing", missingIds)
                 }
                 postAgentMessage("preview.applied", ackParams, envelope.id)
+                onLog?.invoke("Studio Relay: preview.apply alındı (${parsedItems.size} öğe)")
                 true
             }
 
             "preview.clear" -> {
                 // Zero-Trust: reject unsigned clear commands.
-                if (envelope.sig.isNullOrBlank()) return false
+                if (envelope.sig.isNullOrBlank()) {
+                    onLog?.invoke("Studio Relay: preview.clear reddedildi (imzasız)")
+                    return false
+                }
                 clearPreviews()
+                onLog?.invoke("Studio Relay: preview.clear alındı")
                 true
             }
 
             "session.closed" -> {
+                onLog?.invoke("Studio Relay: session.closed alındı")
                 disconnect()
                 true
             }
@@ -812,6 +832,45 @@ class CypienStudioRelayClient(
             } catch (_: Throwable) {
                 null
             }
+        }
+
+        /**
+         * Ensures any incoming Studio preview HTML (snippet or full document) has a mobile-friendly viewport meta tag.
+         */
+        @JvmStatic
+        fun wrapHtmlForMobile(raw: String): String {
+            val viewportMeta = """<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">"""
+            val lower = raw.lowercase()
+            val hasViewport = lower.contains("""name="viewport"""") || lower.contains("name='viewport'")
+
+            if (lower.contains("<html") || lower.contains("<!doctype")) {
+                if (hasViewport) return raw
+                val headMatch = Regex("<head[^>]*>", RegexOption.IGNORE_CASE).find(raw)
+                if (headMatch != null) {
+                    val idx = headMatch.range.last + 1
+                    return raw.substring(0, idx) + "\n" + viewportMeta + raw.substring(idx)
+                }
+                val htmlMatch = Regex("<html[^>]*>", RegexOption.IGNORE_CASE).find(raw)
+                if (htmlMatch != null) {
+                    val idx = htmlMatch.range.last + 1
+                    return raw.substring(0, idx) + "\n<head>$viewportMeta</head>" + raw.substring(idx)
+                }
+                return "$viewportMeta\n$raw"
+            }
+
+            return """
+                <!doctype html>
+                <html>
+                <head>
+                  $viewportMeta
+                  <style>
+                    * { box-sizing: border-box; }
+                    html, body { margin: 0; padding: 0; background: transparent; font-family: -apple-system, Roboto, sans-serif; }
+                  </style>
+                </head>
+                <body>$raw</body>
+                </html>
+            """.trimIndent()
         }
 
         /**
