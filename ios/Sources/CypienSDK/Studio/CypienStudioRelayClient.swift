@@ -478,7 +478,7 @@ public final class CypienStudioRelayClient: ObservableObject {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await executeRequest(request)
+            (data, response) = try await executeClaimWithTransientRetry(request)
         } catch {
             status = .error(error.localizedDescription)
             throw error
@@ -633,6 +633,31 @@ public final class CypienStudioRelayClient: ObservableObject {
     }
 
     // MARK: - Internal / Private Helpers
+
+    /// Retries transient background-to-foreground socket drops (`NSURLErrorNetworkConnectionLost`
+    /// when iOS delivers `.onOpenURL` from Camera before suspended HTTP/2 sockets recover).
+    private func executeClaimWithTransientRetry(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        var lastError: Error?
+        for attempt in 0..<3 {
+            do {
+                return try await executeRequest(request)
+            } catch let urlError as URLError where
+                urlError.code == .networkConnectionLost ||
+                urlError.code == .notConnectedToInternet ||
+                urlError.code == .timedOut
+            {
+                lastError = urlError
+                if attempt < 2 {
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    continue
+                }
+                throw urlError
+            } catch {
+                throw error
+            }
+        }
+        throw lastError ?? URLError(.networkConnectionLost)
+    }
 
     private func clearPreviews() {
         activePreviews = []
