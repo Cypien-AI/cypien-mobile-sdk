@@ -142,7 +142,7 @@ public struct CypienStudioPreviewItem: Identifiable, Equatable, Sendable {
         let rawKind = firstNonEmptyString(dict["kind"])
 
         let targeting = dict["targeting"] as? [String: Any]
-        let slotTag = firstNonEmptyString(
+        let rawSlotTag = firstNonEmptyString(
             dict["slotTag"],
             dict["slot_tag"],
             dict["slotKey"],
@@ -154,6 +154,12 @@ public struct CypienStudioPreviewItem: Identifiable, Equatable, Sendable {
             dict["xpath"],
             dict["target"]
         )
+        let slotTag: String? = {
+            guard let candidate = rawSlotTag, candidate != "*", !candidate.hasPrefix("/") else {
+                return nil
+            }
+            return candidate
+        }()
 
         let explicitPresentation = CypienStudioPreviewPresentation.from(
             rawValue: firstNonEmptyString(dict["presentation"], dict["presentation_mode"], rawKind)
