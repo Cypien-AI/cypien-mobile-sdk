@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'src/types.dart';
 
 export 'src/types.dart';
+export 'src/studio_relay_client.dart';
 
 // ── Channel ────────────────────────────────────────────────────────────────
 
