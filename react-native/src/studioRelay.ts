@@ -113,20 +113,8 @@ export class MobileStudioRelayClient {
     const parsed = parseStudioDeepLink(rawUrl);
     if (!parsed) return null;
 
-    const res = await this.fetchFn(`${this.base}/studio-relay/sessions/claim`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        pairingCode: parsed.pairingCode,
-        workspaceId: parsed.workspaceId,
-        bundleId: this.options.bundleId,
-        deviceInfo: {
-          platform: this.options.platform,
-          screenName: this.currentScreen,
-        },
-      }),
-    });
-    if (!res.ok) return null;
+    const res = await this.claimWithTransientRetry(parsed.pairingCode, parsed.workspaceId);
+    if (!res || !res.ok) return null;
     const claimed = (await res.json()) as { sessionId?: string; agentToken?: string };
     if (!claimed.sessionId || !claimed.agentToken) return null;
 
@@ -134,6 +122,40 @@ export class MobileStudioRelayClient {
     this.agentToken = claimed.agentToken;
     this.options.onStatusChange?.('connected');
     return { sessionId: claimed.sessionId };
+  }
+
+  private async claimWithTransientRetry(
+    pairingCode: string,
+    workspaceId: number,
+    maxAttempts = 3,
+    backoffMs = 400,
+  ): Promise<Response | null> {
+    const url = `${this.base}/studio-relay/sessions/claim`;
+    const init: RequestInit = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairingCode,
+        workspaceId,
+        bundleId: this.options.bundleId,
+        deviceInfo: {
+          platform: this.options.platform,
+          screenName: this.currentScreen,
+        },
+      }),
+    };
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        // Never retry HTTP responses (2xx/4xx/5xx); only retry transient socket drops when fetch throws.
+        return await this.fetchFn(url, init);
+      } catch {
+        if (attempt < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, backoffMs));
+        }
+      }
+    }
+    return null;
   }
 
   async handleInboundEnvelope(envelope: ClspMobileEnvelope): Promise<boolean> {
