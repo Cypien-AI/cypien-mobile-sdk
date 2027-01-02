@@ -168,6 +168,11 @@ void main() {
         );
 
         client.setCurrentScreen('Home');
+        client.screenshotProvider = () => const CypienLiveMirrorSnapshot(
+              screenshotDataUrl: 'data:image/jpeg;base64,FlutterLiveMirrorMock',
+              width: 390,
+              height: 844,
+            );
         client.registerSlot(
           const CypienMobileSlotDescriptor(
             slotTag: 'hero_banner',
@@ -220,11 +225,17 @@ void main() {
         expect(recorded[1].auth, 'Bearer tok_secret_123');
         expect(recorded[1].body['method'], 'stage.discovered');
         expect(recorded[1].body['id'], 'req-discover-1');
-        final discoveredItems =
-            (recorded[1].body['params'] as Map)['items'] as List;
+        final discoveredParams = recorded[1].body['params'] as Map;
+        final discoveredItems = discoveredParams['items'] as List;
         expect(discoveredItems.length, 1);
         expect((discoveredItems.first as Map)['kind'], 'mobile-slot');
         expect((discoveredItems.first as Map)['id'], 'hero_banner');
+        expect(
+          discoveredParams['screenshotDataUrl'],
+          'data:image/jpeg;base64,FlutterLiveMirrorMock',
+        );
+        expect((discoveredParams['viewport'] as Map)['width'], 390);
+        expect((discoveredParams['viewport'] as Map)['height'], 844);
 
         // 2. preview.apply WITHOUT sig -> REJECTED (Zero-Trust)
         final unsignedApply = await client.handleInboundEnvelope(

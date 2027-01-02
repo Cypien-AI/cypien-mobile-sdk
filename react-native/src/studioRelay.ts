@@ -65,11 +65,18 @@ export function sanitizeMobileSlots(slots: MobileSlotDescriptor[]): MobileSlotDe
     }));
 }
 
+export interface LiveMirrorSnapshot {
+  screenshotDataUrl: string;
+  width: number;
+  height: number;
+}
+
 export interface MobileStudioRelayOptions {
   gatewayBaseUrl: string;
   platform: MobileStudioPlatform;
   bundleId: string;
   fetchImpl?: typeof fetch;
+  screenshotProvider?: () => LiveMirrorSnapshot | null | Promise<LiveMirrorSnapshot | null>;
   onPreview?: (items: unknown[]) => void;
   onClearPreview?: () => void;
   onStatusChange?: (status: 'connected' | 'disconnected') => void;
@@ -82,6 +89,7 @@ export class MobileStudioRelayClient {
   private readonly slots = new Map<string, MobileSlotDescriptor>();
   private readonly fetchFn: typeof fetch;
   private readonly base: string;
+  public screenshotProvider?: () => LiveMirrorSnapshot | null | Promise<LiveMirrorSnapshot | null>;
 
   private readonly options: MobileStudioRelayOptions;
 
@@ -89,16 +97,57 @@ export class MobileStudioRelayClient {
     this.options = options;
     this.fetchFn = options.fetchImpl ?? fetch;
     this.base = options.gatewayBaseUrl.replace(/\/+$/, '');
+    this.screenshotProvider = options.screenshotProvider;
+  }
+
+  private async buildStageSnapshotParams(
+    screenName: string,
+    includeLegacySlots: boolean,
+  ): Promise<Record<string, unknown>> {
+    const safeSlots = sanitizeMobileSlots(Array.from(this.slots.values())).sort((a, b) =>
+      a.slotTag.localeCompare(b.slotTag),
+    );
+    const items = safeSlots.map((slot) => ({
+      kind: 'mobile-slot',
+      id: slot.slotTag,
+      baseId: slot.slotTag,
+      rect: slot.rect,
+    }));
+    const params: Record<string, unknown> = {
+      screenName,
+      items,
+    };
+    if (includeLegacySlots) {
+      params.slots = safeSlots;
+    }
+    if (this.screenshotProvider) {
+      try {
+        const snapshot = await this.screenshotProvider();
+        if (snapshot && snapshot.screenshotDataUrl && snapshot.width > 0 && snapshot.height > 0) {
+          params.screenshotDataUrl = snapshot.screenshotDataUrl;
+          params.viewport = {
+            width: Math.round(snapshot.width),
+            height: Math.round(snapshot.height),
+          };
+        }
+      } catch {
+        // Best-effort live mirror screenshot capture.
+      }
+    }
+    return params;
   }
 
   setCurrentScreen(screenName: string): void {
     this.currentScreen = screenName;
     if (this.sessionId && this.agentToken) {
-      void this.postAgentMessage('stage.navigated', {
-        screenName,
-        slots: sanitizeMobileSlots(Array.from(this.slots.values())),
-      });
+      void this.sendLiveSnapshot();
     }
+  }
+
+  async sendLiveSnapshot(): Promise<void> {
+    if (!this.sessionId || !this.agentToken) return;
+    const params = await this.buildStageSnapshotParams(this.currentScreen, true);
+    await this.postAgentMessage('stage.navigated', params);
   }
 
   registerSlot(slot: MobileSlotDescriptor): void {
@@ -163,20 +212,8 @@ export class MobileStudioRelayClient {
 
     switch (envelope.method) {
       case 'stage.discover': {
-        const safeSlots = sanitizeMobileSlots(Array.from(this.slots.values()));
-        await this.postAgentMessage(
-          'stage.discovered',
-          {
-            screenName: this.currentScreen,
-            items: safeSlots.map((slot) => ({
-              kind: 'mobile-slot',
-              id: slot.slotTag,
-              baseId: slot.slotTag,
-              rect: slot.rect,
-            })),
-          },
-          envelope.id,
-        );
+        const params = await this.buildStageSnapshotParams(this.currentScreen, false);
+        await this.postAgentMessage('stage.discovered', params, envelope.id);
         return true;
       }
       case 'preview.apply': {

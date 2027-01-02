@@ -135,6 +135,13 @@ class CypienStudioRelayClientTest {
         )
 
         client.setCurrentScreen("Home")
+        client.screenshotProvider = {
+            io.cypien.sdk.studio.LiveMirrorSnapshot(
+                screenshotDataUrl = "data:image/jpeg;base64,AndroidLiveMirrorMock",
+                width = 390,
+                height = 844
+            )
+        }
         client.registerSlot(
             CypienMobileSlotDescriptor(
                 slotTag = "hero_banner",
@@ -181,10 +188,14 @@ class CypienStudioRelayClientTest {
         assertEquals("Bearer tok_secret_123", recorded[1].auth)
         assertEquals("stage.discovered", recorded[1].body.getString("method"))
         assertEquals("req-discover-1", recorded[1].body.getString("id"))
-        val discoveredItems = recorded[1].body.getJSONObject("params").getJSONArray("items")
+        val discoveredParams = recorded[1].body.getJSONObject("params")
+        val discoveredItems = discoveredParams.getJSONArray("items")
         assertEquals(1, discoveredItems.length())
         assertEquals("mobile-slot", discoveredItems.getJSONObject(0).getString("kind"))
         assertEquals("hero_banner", discoveredItems.getJSONObject(0).getString("id"))
+        assertEquals("data:image/jpeg;base64,AndroidLiveMirrorMock", discoveredParams.getString("screenshotDataUrl"))
+        assertEquals(390, discoveredParams.getJSONObject("viewport").getInt("width"))
+        assertEquals(844, discoveredParams.getJSONObject("viewport").getInt("height"))
 
         // 2. preview.apply WITHOUT sig -> REJECTED (Zero-Trust)
         val unsignedApply = client.handleInboundEnvelope(

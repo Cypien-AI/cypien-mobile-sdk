@@ -1,5 +1,11 @@
 package io.cypien.sdk.studio
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import android.view.View
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -11,14 +17,26 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+/**
+ * Compact Live Mirror screenshot + viewport dimensions sent in `stage.discovered` and `stage.navigated`.
+ */
+data class LiveMirrorSnapshot(
+    val screenshotDataUrl: String,
+    val width: Int,
+    val height: Int
+)
 
 /**
  * Bounding rect for a discoverable Mobile Studio slot.
@@ -275,6 +293,13 @@ class CypienStudioRelayClient(
     var currentScreen: String = "Unknown"
         private set
 
+    /**
+     * Optional hook returning a compact Live Mirror screenshot + viewport dimensions.
+     * Typically wired to `{ CypienStudioRelayClient.captureViewScreenshot(window.decorView.rootView) }`.
+     */
+    @Volatile
+    var screenshotProvider: (() -> LiveMirrorSnapshot?)? = null
+
     private var agentToken: String? = null
     private var gatewayBaseUrl: String? = null
     private var sseJob: Job? = null
@@ -300,24 +325,64 @@ class CypienStudioRelayClient(
 
     fun setCurrentScreen(screenName: String) {
         currentScreen = screenName
+        sendLiveSnapshot()
+    }
+
+    /**
+     * Pushes a fresh Live Mirror snapshot (`stage.navigated` with `items`, `screenshotDataUrl`, `viewport`)
+     * to the Mobile Studio Dashboard.
+     */
+    fun sendLiveSnapshot() {
         if (activeSessionId == null || agentToken == null) return
-        val safeSlots = sanitizeSlots(snapshotSlots())
-        val slotsJson = JSONArray()
+        val params = buildStageSnapshotParams(currentScreen, includeLegacySlots = true)
+        scope.launch {
+            postAgentMessage("stage.navigated", params)
+        }
+    }
+
+    private fun buildStageSnapshotParams(
+        screenName: String,
+        includeLegacySlots: Boolean
+    ): JSONObject {
+        val safeSlots = sanitizeSlots(snapshotSlots()).sortedBy { it.slotTag }
+        val items = JSONArray()
         for (slot in safeSlots) {
-            slotsJson.put(JSONObject().apply {
-                put("slotTag", slot.slotTag)
-                put("screenName", slot.screenName)
-                slot.accessibilityId?.let { put("accessibilityId", it) }
+            items.put(JSONObject().apply {
+                put("kind", "mobile-slot")
+                put("id", slot.slotTag)
+                put("baseId", slot.slotTag)
                 put("rect", slot.rect.toRoundedJson())
             })
         }
         val params = JSONObject().apply {
             put("screenName", screenName)
-            put("slots", slotsJson)
+            put("items", items)
+            if (includeLegacySlots) {
+                val slotsJson = JSONArray()
+                for (slot in safeSlots) {
+                    slotsJson.put(JSONObject().apply {
+                        put("slotTag", slot.slotTag)
+                        put("screenName", slot.screenName)
+                        slot.accessibilityId?.let { put("accessibilityId", it) }
+                        put("rect", slot.rect.toRoundedJson())
+                    })
+                }
+                put("slots", slotsJson)
+            }
         }
-        scope.launch {
-            postAgentMessage("stage.navigated", params)
+        val snapshot = try {
+            screenshotProvider?.invoke()
+        } catch (_: Throwable) {
+            null
         }
+        if (snapshot != null && snapshot.screenshotDataUrl.isNotEmpty() && snapshot.width > 0 && snapshot.height > 0) {
+            params.put("screenshotDataUrl", snapshot.screenshotDataUrl)
+            params.put("viewport", JSONObject().apply {
+                put("width", snapshot.width)
+                put("height", snapshot.height)
+            })
+        }
+        return params
     }
 
     // ── Pairing & SSE Lifecycle ────────────────────────────────────────────
@@ -417,20 +482,7 @@ class CypienStudioRelayClient(
 
         return when (envelope.method) {
             "stage.discover" -> {
-                val safeSlots = sanitizeSlots(snapshotSlots()).sortedBy { it.slotTag }
-                val items = JSONArray()
-                for (slot in safeSlots) {
-                    items.put(JSONObject().apply {
-                        put("kind", "mobile-slot")
-                        put("id", slot.slotTag)
-                        put("baseId", slot.slotTag)
-                        put("rect", slot.rect.toRoundedJson())
-                    })
-                }
-                val params = JSONObject().apply {
-                    put("screenName", currentScreen)
-                    put("items", items)
-                }
+                val params = buildStageSnapshotParams(currentScreen, includeLegacySlots = false)
                 postAgentMessage("stage.discovered", params, envelope.id)
                 true
             }
@@ -699,6 +751,67 @@ class CypienStudioRelayClient(
             val safeCode = code?.takeIf { it.isNotEmpty() && it.length <= 256 } ?: return null
             val ws = wsRaw?.toIntOrNull()?.takeIf { it > 0 } ?: return null
             return CypienStudioPairingLink(pairingCode = safeCode, workspaceId = ws)
+        }
+
+        /**
+         * Captures [rootView] scaled to [maxWidthPx] width as a compact JPEG data URL.
+         * Returned `width` and `height` are in screen pixels, matching `View.getLocationOnScreen`.
+         * Safe to invoke from background threads (automatically hops to the main thread for `View.draw`).
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun captureViewScreenshot(
+            rootView: View,
+            maxWidthPx: Int = 390,
+            quality: Int = 55
+        ): LiveMirrorSnapshot? {
+            return try {
+                val drawOnMain: () -> LiveMirrorSnapshot? = {
+                    val origW = rootView.width
+                    val origH = rootView.height
+                    if (origW <= 0 || origH <= 0) {
+                        null
+                    } else {
+                        val scale = if (origW > maxWidthPx) maxWidthPx.toFloat() / origW.toFloat() else 1f
+                        val targetW = (origW * scale).roundToInt().coerceAtLeast(1)
+                        val targetH = (origH * scale).roundToInt().coerceAtLeast(1)
+                        val bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                        try {
+                            val canvas = Canvas(bitmap)
+                            canvas.scale(targetW.toFloat() / origW.toFloat(), targetH.toFloat() / origH.toFloat())
+                            rootView.draw(canvas)
+                            val baos = ByteArrayOutputStream()
+                            bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(10, 100), baos)
+                            val base64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                            LiveMirrorSnapshot(
+                                screenshotDataUrl = "data:image/jpeg;base64,$base64",
+                                width = origW,
+                                height = origH
+                            )
+                        } finally {
+                            bitmap.recycle()
+                        }
+                    }
+                }
+
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    drawOnMain()
+                } else {
+                    var result: LiveMirrorSnapshot? = null
+                    val latch = CountDownLatch(1)
+                    Handler(Looper.getMainLooper()).post {
+                        try {
+                            result = drawOnMain()
+                        } finally {
+                            latch.countDown()
+                        }
+                    }
+                    latch.await(1500, TimeUnit.MILLISECONDS)
+                    result
+                }
+            } catch (_: Throwable) {
+                null
+            }
         }
 
         /**

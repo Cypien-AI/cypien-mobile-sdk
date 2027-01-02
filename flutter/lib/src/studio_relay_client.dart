@@ -4,6 +4,22 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+/// Compact Live Mirror screenshot + viewport dimensions sent in `stage.discovered` and `stage.navigated`.
+class CypienLiveMirrorSnapshot {
+  final String screenshotDataUrl;
+  final int width;
+  final int height;
+
+  const CypienLiveMirrorSnapshot({
+    required this.screenshotDataUrl,
+    required this.width,
+    required this.height,
+  });
+}
+
+typedef CypienStudioScreenshotProvider = FutureOr<CypienLiveMirrorSnapshot?>
+    Function();
+
 /// Bounding rect for a discoverable Mobile Studio slot.
 class CypienStudioSlotRect {
   final double x;
@@ -327,6 +343,9 @@ class CypienStudioRelayClient extends ChangeNotifier {
   final void Function(List<CypienStudioPreviewItem> items)? onPreview;
   final VoidCallback? onClearPreview;
 
+  /// Optional hook returning a compact Live Mirror screenshot + viewport dimensions.
+  CypienStudioScreenshotProvider? screenshotProvider;
+
   CypienStudioRelayState _state = CypienStudioRelayState.disconnected;
   String? _errorMessage;
   String? _activeSessionId;
@@ -346,6 +365,7 @@ class CypienStudioRelayClient extends ChangeNotifier {
   CypienStudioRelayClient({
     CypienStudioRelayHttpExecutor? httpExecutor,
     bool enableSseStream = true,
+    this.screenshotProvider,
     this.onPreview,
     this.onClearPreview,
   })  : _executeHttp = httpExecutor ?? _defaultHttpExecutor,
@@ -430,23 +450,75 @@ class CypienStudioRelayClient extends ChangeNotifier {
   void setCurrentScreen(String screenName) {
     _currentScreen = screenName;
     if (_activeSessionId == null || _agentToken == null) return;
-    final safeSlots = sanitizeSlots(_slots.values.toList());
-    unawaited(
-      _postAgentMessage('stage.navigated', <String, dynamic>{
-        'screenName': screenName,
-        'slots': safeSlots
-            .map(
-              (s) => <String, dynamic>{
-                'slotTag': s.slotTag,
-                'screenName': s.screenName,
-                if (s.accessibilityId != null)
-                  'accessibilityId': s.accessibilityId,
-                'rect': s.rect.toRoundedJson(),
-              },
-            )
-            .toList(),
-      }),
+    unawaited(sendLiveSnapshot());
+  }
+
+  /// Pushes a fresh Live Mirror snapshot (`stage.navigated` with `items`, `screenshotDataUrl`, `viewport`).
+  Future<void> sendLiveSnapshot() async {
+    if (_activeSessionId == null || _agentToken == null) return;
+    final params = await _buildStageSnapshotParams(
+      _currentScreen,
+      includeLegacySlots: true,
     );
+    await _postAgentMessage('stage.navigated', params);
+  }
+
+  Future<Map<String, dynamic>> _buildStageSnapshotParams(
+    String screenName, {
+    required bool includeLegacySlots,
+  }) async {
+    final safeSlots = sanitizeSlots(_slots.values.toList())
+      ..sort((a, b) => a.slotTag.compareTo(b.slotTag));
+    final items = safeSlots
+        .map(
+          (slot) => <String, dynamic>{
+            'kind': 'mobile-slot',
+            'id': slot.slotTag,
+            'baseId': slot.slotTag,
+            'rect': slot.rect.toRoundedJson(),
+          },
+        )
+        .toList();
+
+    final params = <String, dynamic>{
+      'screenName': screenName,
+      'items': items,
+    };
+
+    if (includeLegacySlots) {
+      params['slots'] = safeSlots
+          .map(
+            (s) => <String, dynamic>{
+              'slotTag': s.slotTag,
+              'screenName': s.screenName,
+              if (s.accessibilityId != null)
+                'accessibilityId': s.accessibilityId,
+              'rect': s.rect.toRoundedJson(),
+            },
+          )
+          .toList();
+    }
+
+    final provider = screenshotProvider;
+    if (provider != null) {
+      try {
+        final snapshot = await provider();
+        if (snapshot != null &&
+            snapshot.screenshotDataUrl.isNotEmpty &&
+            snapshot.width > 0 &&
+            snapshot.height > 0) {
+          params['screenshotDataUrl'] = snapshot.screenshotDataUrl;
+          params['viewport'] = <String, int>{
+            'width': snapshot.width,
+            'height': snapshot.height,
+          };
+        }
+      } catch (_) {
+        // Best-effort live mirror screenshot capture.
+      }
+    }
+
+    return params;
   }
 
   // ── Pairing & SSE Lifecycle ────────────────────────────────────────────
@@ -559,24 +631,13 @@ class CypienStudioRelayClient extends ChangeNotifier {
 
     switch (envelope.method) {
       case 'stage.discover':
-        final safeSlots = sanitizeSlots(_slots.values.toList())
-          ..sort((a, b) => a.slotTag.compareTo(b.slotTag));
-        final items = safeSlots
-            .map(
-              (slot) => <String, dynamic>{
-                'kind': 'mobile-slot',
-                'id': slot.slotTag,
-                'baseId': slot.slotTag,
-                'rect': slot.rect.toRoundedJson(),
-              },
-            )
-            .toList();
+        final params = await _buildStageSnapshotParams(
+          _currentScreen,
+          includeLegacySlots: false,
+        );
         await _postAgentMessage(
           'stage.discovered',
-          <String, dynamic>{
-            'screenName': _currentScreen,
-            'items': items,
-          },
+          params,
           id: envelope.id,
         );
         return true;

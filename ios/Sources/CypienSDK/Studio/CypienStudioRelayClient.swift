@@ -306,6 +306,10 @@ public final class CypienStudioRelayClient: ObservableObject {
     @Published public private(set) var overlayPreview: CypienStudioPreviewItem?
     @Published public private(set) var currentScreen: String = "Unknown"
 
+    /// Optional hook returning `(dataUrl, width, height)` in UIKit points for True Live Mirror.
+    /// Defaults to capturing the active foreground `UIWindow` scaled to max `390px` width (JPEG 0.55).
+    public var screenshotProvider: (() -> (dataUrl: String, width: Double, height: Double)?)?
+
     private var agentToken: String?
     private var gatewayBaseUrl: URL?
     private var slots: [String: CypienMobileSlotDescriptor] = [:]
@@ -342,6 +346,57 @@ public final class CypienStudioRelayClient: ObservableObject {
             }
         }
         self.enableSSEStream = enableSSEStream
+        self.screenshotProvider = {
+            CypienStudioRelayClient.captureActiveWindowScreenshot()
+        }
+    }
+
+    // MARK: - Live Mirror Screenshot Capture
+
+    /// Captures the active foreground `UIWindow` scaled to `maxWidthPx` width as a compact JPEG data URL.
+    /// Returned `width` and `height` are in UIKit points, matching `GeometryReader` `.global` coordinates.
+    public static func captureActiveWindowScreenshot(
+        maxWidthPx: CGFloat = 390,
+        compressionQuality: CGFloat = 0.55
+    ) -> (dataUrl: String, width: Double, height: Double)? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let activeScene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        guard let window = activeScene?.windows.first(where: { $0.isKeyWindow }) ?? activeScene?.windows.first else {
+            return nil
+        }
+
+        let bounds = window.bounds
+        guard bounds.width > 0, bounds.height > 0 else {
+            return nil
+        }
+
+        let scaleFactor = bounds.width > maxWidthPx ? (maxWidthPx / bounds.width) : 1.0
+        let targetSize = CGSize(
+            width: max(1, (bounds.width * scaleFactor).rounded()),
+            height: max(1, (bounds.height * scaleFactor).rounded())
+        )
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        let image = renderer.image { ctx in
+            let drawRect = CGRect(origin: .zero, size: targetSize)
+            if !window.drawHierarchy(in: drawRect, afterScreenUpdates: false) {
+                ctx.cgContext.scaleBy(
+                    x: targetSize.width / bounds.width,
+                    y: targetSize.height / bounds.height
+                )
+                window.layer.render(in: ctx.cgContext)
+            }
+        }
+
+        guard let jpegData = image.jpegData(compressionQuality: compressionQuality) else {
+            return nil
+        }
+        let dataUrl = "data:image/jpeg;base64,\(jpegData.base64EncodedString())"
+        return (dataUrl: dataUrl, width: Double(bounds.width), height: Double(bounds.height))
     }
 
     // MARK: - Static Helpers
@@ -420,27 +475,59 @@ public final class CypienStudioRelayClient: ObservableObject {
 
     public func setCurrentScreen(_ name: String) {
         currentScreen = name
+        sendLiveSnapshot()
+    }
+
+    /// Pushes a fresh Live Mirror snapshot (`stage.navigated` with `items`, `screenshotDataUrl`, `viewport`) to the Dashboard.
+    public func sendLiveSnapshot() {
         guard activeSessionId != nil, agentToken != nil else { return }
-        let safeSlots = Self.sanitizeSlots(Array(slots.values)).map { slot -> [String: Any] in
-            var dict: [String: Any] = [
-                "slotTag": slot.slotTag,
-                "screenName": slot.screenName,
-                "rect": slot.rect.roundedDictionary,
-            ]
-            if let acc = slot.accessibilityId {
-                dict["accessibilityId"] = acc
-            }
-            return dict
-        }
+        let params = buildStageSnapshotParams(screenName: currentScreen, includeLegacySlots: true)
         Task { [weak self] in
             await self?.postAgentMessage(
                 method: "stage.navigated",
-                params: [
-                    "screenName": name,
-                    "slots": safeSlots,
-                ]
+                params: params
             )
         }
+    }
+
+    private func buildStageSnapshotParams(screenName: String, includeLegacySlots: Bool) -> [String: Any] {
+        let safeSlots = Self.sanitizeSlots(Array(slots.values)).sorted { $0.slotTag < $1.slotTag }
+        let items: [[String: Any]] = safeSlots.map { slot in
+            [
+                "kind": "mobile-slot",
+                "id": slot.slotTag,
+                "baseId": slot.slotTag,
+                "rect": slot.rect.roundedDictionary,
+            ]
+        }
+        var params: [String: Any] = [
+            "screenName": screenName,
+            "items": items,
+        ]
+        if includeLegacySlots {
+            params["slots"] = safeSlots.map { slot -> [String: Any] in
+                var dict: [String: Any] = [
+                    "slotTag": slot.slotTag,
+                    "screenName": slot.screenName,
+                    "rect": slot.rect.roundedDictionary,
+                ]
+                if let acc = slot.accessibilityId {
+                    dict["accessibilityId"] = acc
+                }
+                return dict
+            }
+        }
+        if let snapshot = screenshotProvider?(),
+           !snapshot.dataUrl.isEmpty,
+           snapshot.width > 0,
+           snapshot.height > 0 {
+            params["screenshotDataUrl"] = snapshot.dataUrl
+            params["viewport"] = [
+                "width": Int(snapshot.width.rounded()),
+                "height": Int(snapshot.height.rounded()),
+            ]
+        }
+        return params
     }
 
     // MARK: - Pairing & SSE Lifecycle
@@ -545,21 +632,10 @@ public final class CypienStudioRelayClient: ObservableObject {
 
         switch envelope.method {
         case "stage.discover":
-            let safeSlots = Self.sanitizeSlots(Array(slots.values)).sorted { $0.slotTag < $1.slotTag }
-            let items: [[String: Any]] = safeSlots.map { slot in
-                [
-                    "kind": "mobile-slot",
-                    "id": slot.slotTag,
-                    "baseId": slot.slotTag,
-                    "rect": slot.rect.roundedDictionary,
-                ]
-            }
+            let params = buildStageSnapshotParams(screenName: currentScreen, includeLegacySlots: false)
             await postAgentMessage(
                 method: "stage.discovered",
-                params: [
-                    "screenName": currentScreen,
-                    "items": items,
-                ],
+                params: params,
                 id: envelope.id
             )
             return true

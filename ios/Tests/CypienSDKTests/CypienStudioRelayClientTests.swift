@@ -115,6 +115,9 @@ final class CypienStudioRelayClientTests: XCTestCase {
         )
 
         client.setCurrentScreen("Home")
+        client.screenshotProvider = {
+            (dataUrl: "data:image/jpeg;base64,iOSLiveMirrorMock", width: 390, height: 844)
+        }
         client.registerSlot(CypienMobileSlotDescriptor(
             slotTag: "hero_banner",
             screenName: "Home",
@@ -159,6 +162,10 @@ final class CypienStudioRelayClientTests: XCTestCase {
         XCTAssertEqual(discoveredItems?.count, 1)
         XCTAssertEqual(discoveredItems?.first?["kind"] as? String, "mobile-slot")
         XCTAssertEqual(discoveredItems?.first?["id"] as? String, "hero_banner")
+        XCTAssertEqual(discoveredParams?["screenshotDataUrl"] as? String, "data:image/jpeg;base64,iOSLiveMirrorMock")
+        let discoveredViewport = discoveredParams?["viewport"] as? [String: Any]
+        XCTAssertEqual(discoveredViewport?["width"] as? Int, 390)
+        XCTAssertEqual(discoveredViewport?["height"] as? Int, 844)
 
         // 2. preview.apply WITHOUT sig -> REJECTED (Zero-Trust)
         let unsignedApply = await client.handleInboundEnvelope(CypienClspEnvelope(
