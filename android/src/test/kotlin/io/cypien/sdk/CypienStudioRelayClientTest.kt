@@ -351,7 +351,7 @@ class CypienStudioRelayClientTest {
     }
 
     @Test
-    fun previewApply_unmountedSlotFallsBackToOverlayAndMountedSlotClearsOverlay() = runTest {
+    fun previewApply_inlineSlotPrefersTopMountedSlotAndFallsBackOnlyWhenZeroSlots() = runTest {
         val logs = mutableListOf<String>()
         val client = CypienStudioRelayClient(
             httpExecutor = { _, url, _, _ ->
@@ -364,11 +364,19 @@ class CypienStudioRelayClientTest {
             enableSseStream = false
         ).apply {
             onLog = { logs.add(it) }
+            setCurrentScreen("EcomHome")
+            registerSlot(
+                CypienMobileSlotDescriptor(
+                    slotTag = "cart_promo_slot",
+                    screenName = "EcomHome",
+                    rect = CypienStudioSlotRect(0.0, 420.0, 390.0, 120.0)
+                )
+            )
             registerSlot(
                 CypienMobileSlotDescriptor(
                     slotTag = "hero_banner",
                     screenName = "EcomHome",
-                    rect = CypienStudioSlotRect(0.0, 100.0, 390.0, 140.0)
+                    rect = CypienStudioSlotRect(0.0, 110.0, 390.0, 140.0)
                 )
             )
         }
@@ -378,8 +386,8 @@ class CypienStudioRelayClientTest {
             gatewayBaseUrl = "https://dev-gateway.cypien.ai"
         )
 
-        // 1. Unmounted slot -> stored inline AND surfaced as overlay
-        val unmountedHandled = client.handleInboundEnvelope(
+        // 1. Unmounted slotTag while EcomHome has mounted slots -> routes inline to top-most mounted slot (hero_banner) & clears overlay
+        val routedToTop = client.handleInboundEnvelope(
             CypienClspEnvelope(
                 v = 2,
                 id = "req-unmounted",
@@ -399,11 +407,35 @@ class CypienStudioRelayClientTest {
                 sig = "sig_1"
             )
         )
-        assertTrue(unmountedHandled)
-        assertEquals("loyalty_banner_1", client.inlinePreviewsBySlot["loyalty_hero_banner"]?.id)
-        assertEquals("loyalty_banner_1", client.overlayPreview?.id)
+        assertTrue(routedToTop)
+        assertEquals("loyalty_banner_1", client.inlinePreviewsBySlot["hero_banner"]?.id)
+        assertNull(client.overlayPreview)
 
-        // 2. Mounted slot -> renders inline AND clears previous overlay
+        // 2. Banner routes to overlayPreview
+        val bannerHandled = client.handleInboundEnvelope(
+            CypienClspEnvelope(
+                v = 2,
+                id = "req-banner",
+                sessionId = sessionId,
+                from = "dashboard",
+                method = "preview.apply",
+                params = JSONObject().put(
+                    "items",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("key", "top_banner_1")
+                            .put("presentation", "banner")
+                            .put("html", "<div>Ücretsiz Kargo</div>")
+                    )
+                ),
+                sig = "sig_2"
+            )
+        )
+        assertTrue(bannerHandled)
+        assertEquals("top_banner_1", client.overlayPreview?.id)
+        assertEquals(CypienStudioPreviewPresentation.BANNER, client.overlayPreview?.presentation)
+
+        // 3. Exact mounted slotTag -> renders inline in that slot AND clears previous overlay
         val mountedHandled = client.handleInboundEnvelope(
             CypienClspEnvelope(
                 v = 2,
@@ -415,18 +447,49 @@ class CypienStudioRelayClientTest {
                     "items",
                     JSONArray().put(
                         JSONObject()
-                            .put("key", "hero_mounted_1")
-                            .put("slotTag", "hero_banner")
+                            .put("key", "cart_promo_1")
+                            .put("slotTag", "cart_promo_slot")
                             .put("presentation", "inline_slot")
-                            .put("html", "<div>Mounted Hero</div>")
+                            .put("html", "<div>Sepet Kampanyası</div>")
                     )
                 ),
-                sig = "sig_2"
+                sig = "sig_3"
             )
         )
         assertTrue(mountedHandled)
-        assertEquals("hero_mounted_1", client.inlinePreviewsBySlot["hero_banner"]?.id)
+        assertEquals("cart_promo_1", client.inlinePreviewsBySlot["cart_promo_slot"]?.id)
         assertNull(client.overlayPreview)
+
+        // 4. Dismiss inline preview removes only that slot
+        client.dismissInlinePreview("cart_promo_slot")
+        assertNull(client.inlinePreviewsBySlot["cart_promo_slot"])
+
+        // 5. Zero mounted slots -> falls back to overlayPreview
+        client.unregisterSlot("hero_banner")
+        client.unregisterSlot("cart_promo_slot")
+        client.setCurrentScreen("Config")
+        val zeroSlotsHandled = client.handleInboundEnvelope(
+            CypienClspEnvelope(
+                v = 2,
+                id = "req-zero-slots",
+                sessionId = sessionId,
+                from = "dashboard",
+                method = "preview.apply",
+                params = JSONObject().put(
+                    "items",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("key", "fallback_overlay_1")
+                            .put("slotTag", "hero_banner")
+                            .put("presentation", "inline_slot")
+                            .put("html", "<div>Fallback</div>")
+                    )
+                ),
+                sig = "sig_4"
+            )
+        )
+        assertTrue(zeroSlotsHandled)
+        assertEquals("fallback_overlay_1", client.overlayPreview?.id)
         assertTrue(logs.any { it.contains("preview.apply alındı") })
     }
 

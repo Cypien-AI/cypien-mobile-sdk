@@ -478,6 +478,21 @@ class CypienStudioRelayClient(
         overlayPreview = null
     }
 
+    fun dismissInlinePreview(slotTag: String) {
+        val next = LinkedHashMap(inlinePreviewsBySlot)
+        next.remove(slotTag)
+        inlinePreviewsBySlot = next
+    }
+
+    private fun preferredMountedSlotTag(mountedSlots: List<CypienMobileSlotDescriptor>): String? {
+        if (mountedSlots.isEmpty()) return null
+        val activeScreenSlots = mountedSlots.filter { it.screenName == currentScreen }
+        val candidates = if (activeScreenSlots.isNotEmpty()) activeScreenSlots else mountedSlots
+        return candidates.minWithOrNull(
+            compareBy<CypienMobileSlotDescriptor>({ it.rect.y }, { it.slotTag })
+        )?.slotTag
+    }
+
     // ── Envelope Handling ──────────────────────────────────────────────────
 
     suspend fun handleInboundEnvelope(envelope: CypienClspEnvelope): Boolean {
@@ -502,7 +517,8 @@ class CypienStudioRelayClient(
                     return false
                 }
 
-                val mountedSlotTags = synchronized(slots) { slots.keys.toSet() }
+                val mountedSlots = snapshotSlots()
+                val mountedSlotTags = mountedSlots.map { it.slotTag }.toSet()
                 val rawItems = envelope.params?.optJSONArray("items") ?: JSONArray()
                 val parsedItems = ArrayList<CypienStudioPreviewItem>()
                 val newInline = LinkedHashMap<String, CypienStudioPreviewItem>()
@@ -517,24 +533,31 @@ class CypienStudioRelayClient(
 
                     when (item.presentation) {
                         CypienStudioPreviewPresentation.POPUP,
-                        CypienStudioPreviewPresentation.BOTTOM_SHEET -> {
+                        CypienStudioPreviewPresentation.BOTTOM_SHEET,
+                        CypienStudioPreviewPresentation.BANNER,
+                        CypienStudioPreviewPresentation.TOAST -> {
                             newOverlay = item
                             appliedIds.put(item.id)
                         }
 
-                        CypienStudioPreviewPresentation.INLINE_SLOT,
-                        CypienStudioPreviewPresentation.BANNER,
-                        CypienStudioPreviewPresentation.TOAST -> {
+                        CypienStudioPreviewPresentation.INLINE_SLOT -> {
                             val tag = item.slotTag
-                            if (!tag.isNullOrEmpty()) {
+                            val fallbackTag = preferredMountedSlotTag(mountedSlots)
+                            if (!tag.isNullOrEmpty() && mountedSlotTags.contains(tag)) {
                                 newInline[tag] = item
-                                if (!mountedSlotTags.contains(tag) && newOverlay == null) {
-                                    // Slot is not mounted on the active screen: also surface as overlay so "Show on Phone" always renders immediately.
-                                    newOverlay = item
-                                }
+                                appliedIds.put(item.id)
+                            } else if (fallbackTag != null) {
+                                // Prefer rendering inline in the top-most mounted slot on the active screen instead of falling back to a modal overlay.
+                                newInline[fallbackTag] = item
                                 appliedIds.put(item.id)
                             } else {
-                                newOverlay = item
+                                // Active screen has zero mounted slots (e.g. Config/Events): fall back to overlay so "Show on Phone" still renders.
+                                if (!tag.isNullOrEmpty()) {
+                                    newInline[tag] = item
+                                }
+                                if (newOverlay == null) {
+                                    newOverlay = item
+                                }
                                 appliedIds.put(item.id)
                             }
                         }

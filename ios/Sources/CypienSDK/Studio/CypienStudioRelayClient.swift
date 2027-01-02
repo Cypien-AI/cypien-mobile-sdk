@@ -621,6 +621,21 @@ public final class CypienStudioRelayClient: ObservableObject {
         overlayPreview = nil
     }
 
+    public func dismissInlinePreview(for slotTag: String) {
+        inlinePreviewsBySlot.removeValue(forKey: slotTag)
+    }
+
+    private func preferredMountedSlotTag() -> String? {
+        let activeScreenSlots = slots.values.filter { $0.screenName == currentScreen }
+        let candidates = activeScreenSlots.isEmpty ? Array(slots.values) : activeScreenSlots
+        return candidates.min { lhs, rhs in
+            if lhs.rect.y != rhs.rect.y {
+                return lhs.rect.y < rhs.rect.y
+            }
+            return lhs.slotTag < rhs.slotTag
+        }?.slotTag
+    }
+
     // MARK: - Envelope Handling
 
     @discardableResult
@@ -665,19 +680,25 @@ public final class CypienStudioRelayClient: ObservableObject {
                 parsedItems.append(item)
 
                 switch item.presentation {
-                case .popup, .bottomSheet:
+                case .popup, .bottomSheet, .banner, .toast:
                     newOverlay = item
                     appliedIds.append(item.id)
-                case .inlineSlot, .banner, .toast:
-                    if let slotTag = item.slotTag, !slotTag.isEmpty {
+                case .inlineSlot:
+                    if let slotTag = item.slotTag, !slotTag.isEmpty, slots[slotTag] != nil {
                         newInline[slotTag] = item
-                        if slots[slotTag] == nil, newOverlay == nil {
-                            // Slot is not mounted on the active screen: also surface as overlay so "Show on Phone" always renders immediately.
-                            newOverlay = item
-                        }
+                        appliedIds.append(item.id)
+                    } else if let fallbackSlotTag = preferredMountedSlotTag() {
+                        // Prefer rendering inline in the top-most mounted slot on the active screen instead of falling back to a modal overlay.
+                        newInline[fallbackSlotTag] = item
                         appliedIds.append(item.id)
                     } else {
-                        newOverlay = item
+                        // Active screen has zero mounted slots (e.g. Config/Events): fall back to overlay so "Show on Phone" still renders.
+                        if let slotTag = item.slotTag, !slotTag.isEmpty {
+                            newInline[slotTag] = item
+                        }
+                        if newOverlay == nil {
+                            newOverlay = item
+                        }
                         appliedIds.append(item.id)
                     }
                 }
@@ -868,36 +889,110 @@ public final class CypienStudioRelayClient: ObservableObject {
 public struct CypienStudioHtmlWebView: UIViewRepresentable {
     public let html: String
     public let isScrollEnabled: Bool
+    public let minHeight: CGFloat
+    public let maxHeight: CGFloat
+    private let contentHeight: Binding<CGFloat>?
 
-    public init(html: String, isScrollEnabled: Bool = false) {
+    public init(
+        html: String,
+        isScrollEnabled: Bool = false,
+        contentHeight: Binding<CGFloat>? = nil,
+        minHeight: CGFloat = 120,
+        maxHeight: CGFloat = 520
+    ) {
         self.html = html
         self.isScrollEnabled = isScrollEnabled
+        self.contentHeight = contentHeight
+        self.minHeight = minHeight
+        self.maxHeight = maxHeight
     }
 
     public func makeCoordinator() -> Coordinator {
-        Coordinator()
+        Coordinator(parent: self)
     }
 
     public func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
         webView.scrollView.isScrollEnabled = isScrollEnabled
+        webView.scrollView.bounces = isScrollEnabled
         return webView
     }
 
     public func updateUIView(_ uiView: WKWebView, context: Context) {
-        uiView.scrollView.isScrollEnabled = isScrollEnabled
-        guard context.coordinator.lastLoadedHtml != html else { return }
-        context.coordinator.lastLoadedHtml = html
-        uiView.loadHTMLString(Self.wrapIfNeeded(html), baseURL: nil)
+        context.coordinator.parent = self
+        if context.coordinator.lastLoadedHtml != html {
+            uiView.scrollView.isScrollEnabled = isScrollEnabled
+            uiView.scrollView.bounces = isScrollEnabled
+            context.coordinator.lastLoadedHtml = html
+            uiView.loadHTMLString(Self.wrapIfNeeded(html), baseURL: nil)
+        }
     }
 
-    public final class Coordinator {
+    public final class Coordinator: NSObject, WKNavigationDelegate {
+        var parent: CypienStudioHtmlWebView
         var lastLoadedHtml: String?
+
+        init(parent: CypienStudioHtmlWebView) {
+            self.parent = parent
+        }
+
+        public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            measureContentHeight(in: webView, htmlSnapshot: lastLoadedHtml)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self, weak webView] in
+                guard let self, let webView else { return }
+                self.measureContentHeight(in: webView, htmlSnapshot: self.lastLoadedHtml)
+            }
+        }
+
+        private func measureContentHeight(in webView: WKWebView, htmlSnapshot: String?) {
+            guard htmlSnapshot == lastLoadedHtml else { return }
+            let js = """
+            (function() {
+              var body = document.body;
+              var docEl = document.documentElement;
+              if (!body) return 0;
+              var maxBottom = 0;
+              var children = body.children;
+              for (var i = 0; i < children.length; i++) {
+                var r = children[i].getBoundingClientRect();
+                if (r && r.bottom > maxBottom) maxBottom = r.bottom;
+              }
+              var style = window.getComputedStyle(body);
+              var pb = parseFloat(style.paddingBottom) || 0;
+              var bodyScroll = body.scrollHeight || 0;
+              var docScroll = docEl ? (docEl.scrollHeight || 0) : 0;
+              var natural = maxBottom > 0 ? Math.ceil(maxBottom + pb) : Math.ceil(Math.max(bodyScroll, docScroll));
+              return Math.ceil(Math.max(natural, bodyScroll));
+            })();
+            """
+            webView.evaluateJavaScript(js) { [weak self, weak webView] result, _ in
+                guard let self, let webView, htmlSnapshot == self.lastLoadedHtml else { return }
+                let rawHeight: CGFloat
+                if let num = result as? NSNumber {
+                    rawHeight = CGFloat(num.doubleValue)
+                } else if let dbl = result as? Double {
+                    rawHeight = CGFloat(dbl)
+                } else {
+                    return
+                }
+                guard rawHeight > 0 else { return }
+                let clamped = min(max(rawHeight, self.parent.minHeight), self.parent.maxHeight)
+                let needsScroll = self.parent.isScrollEnabled || rawHeight > self.parent.maxHeight + 2
+                DispatchQueue.main.async {
+                    webView.scrollView.isScrollEnabled = needsScroll
+                    webView.scrollView.bounces = needsScroll
+                    if let binding = self.parent.contentHeight, abs(binding.wrappedValue - clamped) > 1 {
+                        binding.wrappedValue = clamped
+                    }
+                }
+            }
+        }
     }
 
     public static func wrapHtmlForMobile(_ raw: String) -> String {

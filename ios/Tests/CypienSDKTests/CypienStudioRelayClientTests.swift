@@ -258,7 +258,7 @@ final class CypienStudioRelayClientTests: XCTestCase {
         XCTAssertNil(client.activeSessionId)
     }
 
-    func testPreviewApplyUnmountedSlotFallsBackToOverlayAndMountedSlotClearsOverlay() async throws {
+    func testPreviewApplyInlineSlotPrefersTopMountedSlotAndFallsBackOnlyWhenZeroSlots() async throws {
         var logs: [String] = []
         let client = CypienStudioRelayClient(
             requestExecutor: { request in
@@ -275,10 +275,16 @@ final class CypienStudioRelayClientTests: XCTestCase {
             enableSSEStream: false
         )
         client.onLog = { logs.append($0) }
+        client.setCurrentScreen("EcomHome")
+        client.registerSlot(CypienMobileSlotDescriptor(
+            slotTag: "cart_promo_slot",
+            screenName: "EcomHome",
+            rect: CypienStudioSlotRect(x: 0, y: 420, width: 390, height: 120)
+        ))
         client.registerSlot(CypienMobileSlotDescriptor(
             slotTag: "hero_banner",
             screenName: "EcomHome",
-            rect: CypienStudioSlotRect(x: 0, y: 100, width: 390, height: 140)
+            rect: CypienStudioSlotRect(x: 0, y: 110, width: 390, height: 140)
         ))
 
         let sessionId = try await client.pair(
@@ -286,10 +292,11 @@ final class CypienStudioRelayClientTests: XCTestCase {
             gatewayBaseUrl: URL(string: "https://dev-gateway.cypien.ai")!
         )
 
-        // 1. Apply to an unmounted slot -> stored in inlinePreviewsBySlot AND shown in overlayPreview
-        let unmountedHandled = await client.handleInboundEnvelope(CypienClspEnvelope(
+        // 1. Apply inline_slot targeting an unmounted slot while EcomHome has mounted slots
+        //    -> routes inline into top-most mounted slot (hero_banner, smallest rect.y) and clears overlayPreview
+        let routedToTopSlot = await client.handleInboundEnvelope(CypienClspEnvelope(
             v: 2,
-            id: "req-unmounted",
+            id: "req-unmounted-fallback-inline",
             sessionId: sessionId,
             from: "dashboard",
             method: "preview.apply",
@@ -305,34 +312,107 @@ final class CypienStudioRelayClientTests: XCTestCase {
             ],
             sig: "hmac_sig_1"
         ))
-        XCTAssertTrue(unmountedHandled)
-        XCTAssertEqual(client.inlinePreviewsBySlot["loyalty_hero_banner"]?.id, "banner_other_screen")
-        XCTAssertEqual(client.overlayPreview?.id, "banner_other_screen")
+        XCTAssertTrue(routedToTopSlot)
+        XCTAssertEqual(client.inlinePreviewsBySlot["hero_banner"]?.id, "banner_other_screen")
+        XCTAssertNil(client.overlayPreview)
 
-        // 2. Apply to a mounted slot -> renders inline AND clears previous overlayPreview
-        let mountedHandled = await client.handleInboundEnvelope(CypienClspEnvelope(
+        // 2. Apply inline_slot with nil slotTag -> routes inline into top-most mounted slot (hero_banner)
+        let nilTagRouted = await client.handleInboundEnvelope(CypienClspEnvelope(
             v: 2,
-            id: "req-mounted",
+            id: "req-nil-slot-tag",
             sessionId: sessionId,
             from: "dashboard",
             method: "preview.apply",
             params: [
                 "items": [
                     [
-                        "key": "banner_mounted",
-                        "slotTag": "hero_banner",
+                        "key": "love_envelope_inline",
                         "presentation": "inline_slot",
-                        "html": "<div>Mounted Hero</div>"
+                        "html": "<div>Aşk Zarfını Seç</div>"
                     ]
                 ]
             ],
             sig: "hmac_sig_2"
         ))
-        XCTAssertTrue(mountedHandled)
-        XCTAssertEqual(client.inlinePreviewsBySlot["hero_banner"]?.id, "banner_mounted")
+        XCTAssertTrue(nilTagRouted)
+        XCTAssertEqual(client.inlinePreviewsBySlot["hero_banner"]?.id, "love_envelope_inline")
         XCTAssertNil(client.overlayPreview)
 
-        // 3. onLog captured protocol activity
+        // 3. Banner & Toast presentations route to overlayPreview (floating native overlays)
+        let bannerHandled = await client.handleInboundEnvelope(CypienClspEnvelope(
+            v: 2,
+            id: "req-banner",
+            sessionId: sessionId,
+            from: "dashboard",
+            method: "preview.apply",
+            params: [
+                "items": [
+                    [
+                        "key": "top_banner_1",
+                        "presentation": "banner",
+                        "html": "<div>Ücretsiz Kargo</div>"
+                    ]
+                ]
+            ],
+            sig: "hmac_sig_3"
+        ))
+        XCTAssertTrue(bannerHandled)
+        XCTAssertEqual(client.overlayPreview?.id, "top_banner_1")
+        XCTAssertEqual(client.overlayPreview?.presentation, .banner)
+
+        // 4. Exact mounted slotTag -> renders in that exact slot and clears previous overlayPreview
+        let exactSlotHandled = await client.handleInboundEnvelope(CypienClspEnvelope(
+            v: 2,
+            id: "req-exact-slot",
+            sessionId: sessionId,
+            from: "dashboard",
+            method: "preview.apply",
+            params: [
+                "items": [
+                    [
+                        "key": "cart_promo_item",
+                        "slotTag": "cart_promo_slot",
+                        "presentation": "inline_slot",
+                        "html": "<div>Sepet Kampanyası</div>"
+                    ]
+                ]
+            ],
+            sig: "hmac_sig_4"
+        ))
+        XCTAssertTrue(exactSlotHandled)
+        XCTAssertEqual(client.inlinePreviewsBySlot["cart_promo_slot"]?.id, "cart_promo_item")
+        XCTAssertNil(client.overlayPreview)
+
+        // 5. Dismiss inline preview removes only that slot
+        client.dismissInlinePreview(for: "cart_promo_slot")
+        XCTAssertNil(client.inlinePreviewsBySlot["cart_promo_slot"])
+
+        // 6. Zero mounted slots (e.g. Config/Events screen) -> falls back to overlayPreview
+        client.unregisterSlot("hero_banner")
+        client.unregisterSlot("cart_promo_slot")
+        client.setCurrentScreen("Config")
+        let zeroSlotsHandled = await client.handleInboundEnvelope(CypienClspEnvelope(
+            v: 2,
+            id: "req-zero-slots",
+            sessionId: sessionId,
+            from: "dashboard",
+            method: "preview.apply",
+            params: [
+                "items": [
+                    [
+                        "key": "fallback_overlay_inline",
+                        "slotTag": "hero_banner",
+                        "presentation": "inline_slot",
+                        "html": "<div>Fallback</div>"
+                    ]
+                ]
+            ],
+            sig: "hmac_sig_5"
+        ))
+        XCTAssertTrue(zeroSlotsHandled)
+        XCTAssertEqual(client.overlayPreview?.id, "fallback_overlay_inline")
+
+        // 7. onLog captured protocol activity
         XCTAssertTrue(logs.contains(where: { $0.contains("preview.apply alındı") }))
     }
 
